@@ -1668,6 +1668,10 @@ async fn authenticate(
     let mut methods_left: Vec<String> = Vec::new();
     let mut attempts = 0u8;
     let mut withheld = false;
+    // Why the agent had nothing to offer. It is the answer only when no other
+    // method was tried: an agent without a usable key is one method fewer, the
+    // way OpenSSH treats it, and macOS always runs one that starts empty.
+    let mut agent_fault: Option<SshError> = None;
     for step in &plan.steps {
         // **A changed key nobody confirmed gets no secret** (OpenSSH
         // parity): neither the password nor a keyboard-interactive answer is
@@ -1731,10 +1735,25 @@ async fn authenticate(
                 }
             }
             AuthStep::PublicKeyAgent => {
-                let agent = agent.as_deref_mut().ok_or_else(|| {
-                    SshError::Agent("the plan asked for the agent but none is open".to_string())
-                })?;
-                authenticate_with_agent(handle, agent, target, clock).await?
+                let offered = match agent.as_deref_mut() {
+                    Some(agent) => usable_identities(agent)
+                        .await
+                        .map(|identities| (agent, identities)),
+                    None => Err(SshError::Agent(
+                        "the plan asked for the agent but none is open".to_string(),
+                    )),
+                };
+                match offered {
+                    Ok((agent, identities)) => {
+                        authenticate_with_agent(handle, agent, identities, target, clock).await?
+                    }
+                    Err(fault) => {
+                        tracing::warn!(error = %fault, "the SSH agent offers no key");
+                        agent_fault = Some(fault);
+                        attempts -= 1;
+                        continue;
+                    }
+                }
             }
             AuthStep::Password { attempts_left } => {
                 let response = passwords
@@ -1794,10 +1813,24 @@ async fn authenticate(
     if withheld {
         return Err(SshError::HostKeyRejected(HostKeyRejection::Changed));
     }
+    if let Some(fault) = agent_fault.filter(|_| attempts == 0) {
+        return Err(fault);
+    }
     Err(SshError::AuthFailed {
         attempts,
         methods_left,
     })
+}
+
+/// The keys the agent holds, or why there is none to offer.
+async fn usable_identities(
+    agent: &mut AgentConnection,
+) -> Result<Vec<russh::keys::agent::AgentIdentity>, SshError> {
+    let identities = agent.identities().await?;
+    if identities.is_empty() {
+        return Err(SshError::Agent("the agent holds no identities".to_string()));
+    }
+    Ok(identities)
 }
 
 /// The keyboard-interactive exchange.
@@ -1936,13 +1969,10 @@ async fn authenticate_keyboard_interactive(
 async fn authenticate_with_agent(
     handle: &mut client::Handle<RusshHandler>,
     agent: &mut AgentConnection,
+    identities: Vec<russh::keys::agent::AgentIdentity>,
     target: &Target,
     clock: &AuthClock,
 ) -> Result<AuthOutcome, SshError> {
-    let identities = agent.identities().await?;
-    if identities.is_empty() {
-        return Err(SshError::Agent("the agent holds no identities".to_string()));
-    }
     let mut methods_left = Vec::new();
     for identity in identities {
         // **One** place that knows the two shapes of an identity — the agent's

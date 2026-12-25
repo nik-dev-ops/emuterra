@@ -6,6 +6,14 @@ All notable changes to Emuterra are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Experimental macOS build**: `ci/package-macos.sh` makes `Emuterra.app` in a `.dmg` on a Mac.
+
+### Fixed
+
+- **Password sign-in with an empty SSH agent**: an agent that holds no keys, or cannot be opened, no longer ends the sign-in. The next method, such as the password, is tried.
+
 ## [0.1.0-rc3] - 2026-12-25
 
 ### Added

@@ -13,17 +13,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use emuterra_sshcore::AgentSource;
 use emuterra_sshcore::{
     connect, AcceptAnyHostKey, AuthMethodKind, AuthMethodUsed, ConnectConfig, ConnectLimits,
     ConnectRequest, HostKeyRejection, Password, PasswordRequest, PasswordResponse, PasswordSource,
     RejectAllHostKeys, WindowSize,
 };
-// `AgentSource` is constructed by three `#[cfg(unix)]` tests below and by nothing
-// else in this file: the Windows agent is `NamedPipe`, and no test here builds one.
-// In the group above it would be an unused import on Windows, which `-D warnings`
-// turns into an error.
-#[cfg(unix)]
-use emuterra_sshcore::AgentSource;
 use russh::keys::{Algorithm, PrivateKey, PublicKey};
 
 use support::{ServerOptions, TestServerHandle};
@@ -1589,4 +1584,76 @@ async fn a_slow_person_is_not_a_stalled_server() {
     })
     .await
     .expect("the answer of a slow person is waited for");
+}
+
+/// Connects with every method allowed, no key files, and `agent` as the agent.
+async fn sign_in_with_a_password_beside(agent: AgentSource) -> AuthMethodUsed {
+    let server = support::start(ServerOptions {
+        password: Some(SECRET.to_string()),
+        ..Default::default()
+    })
+    .await;
+    let mut passwords = FixedPassword::new(SECRET);
+    let connection = connect(ConnectRequest {
+        config: config(server.addr),
+        auth: auth_input(
+            &[AuthMethodKind::PublicKey, AuthMethodKind::Password],
+            &[],
+            false,
+            true,
+            3,
+        ),
+        passwords: &mut passwords,
+        kbdint: None,
+        passphrases: None,
+        agent_forward: None,
+        agent_add: None,
+        add_keys: Default::default(),
+        host_key: Arc::new(AcceptAnyHostKey),
+        agent: Some(agent),
+    })
+    .await
+    .expect("the password signs in when the agent cannot");
+    connection.info().auth_method.clone()
+}
+
+/// An agent that cannot be opened is one method fewer, not a failed sign-in.
+#[tokio::test]
+async fn an_agent_that_does_not_open_leaves_the_password_to_sign_in() {
+    #[cfg(unix)]
+    let agent = AgentSource::UnixSocket(TempDir::new("agent-gone").0.join("none.sock"));
+    #[cfg(windows)]
+    let agent = AgentSource::NamedPipe("emuterra-test-no-such-agent".to_string());
+
+    assert_eq!(
+        sign_in_with_a_password_beside(agent).await,
+        AuthMethodUsed::Password
+    );
+}
+
+/// macOS always runs an agent, and it is empty until a key is added to it.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_empty_agent_leaves_the_password_to_sign_in() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let dir = TempDir::new("agent-empty");
+    let sock = dir.0.join("agent.sock");
+    let listener = tokio::net::UnixListener::bind(&sock).expect("the agent's socket");
+    let agent = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("the client opens the agent");
+        let mut request = [0u8; 5];
+        stream.read_exact(&mut request).await.expect("the request");
+        assert_eq!(request, [0, 0, 0, 1, 11], "it asks for the identities");
+        // `SSH_AGENT_IDENTITIES_ANSWER` with a count of zero.
+        stream
+            .write_all(&[0, 0, 0, 5, 12, 0, 0, 0, 0])
+            .await
+            .expect("the answer");
+        stream
+    });
+
+    let used = sign_in_with_a_password_beside(AgentSource::UnixSocket(sock)).await;
+    agent.await.expect("the agent was asked");
+    assert_eq!(used, AuthMethodUsed::Password);
 }
