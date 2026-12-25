@@ -1706,8 +1706,57 @@ pub(crate) fn function_key(n: winit::keyboard::NamedKey) -> Option<u8> {
 /// Unix session the `Win` key arrives as `Super`; a menu that opened on that press
 /// without the underline would be two answers to one gesture.
 pub(crate) fn alt_held_by(mods: winit::keyboard::ModifiersState) -> bool {
-    mods.contains(winit::keyboard::ModifiersState::ALT)
-        || mods.contains(winit::keyboard::ModifiersState::SUPER)
+    // On macOS `Option` types characters and `Command` holds the window's own
+    // shortcuts, so neither of them opens a menu by its letter.
+    !cfg!(target_os = "macos")
+        && (mods.contains(winit::keyboard::ModifiersState::ALT)
+            || mods.contains(winit::keyboard::ModifiersState::SUPER))
+}
+
+/// What a press means on a **Mac**, where `Command` and `Option` are not
+/// `Super` and `Alt`.
+///
+/// * `Command` with a letter or a zoom key is the window's own shortcut: it
+///   becomes the `Ctrl+Shift` (or `Ctrl`) chord the default bindings use, so
+///   `Cmd+C` copies and `Cmd+T` opens a tab. Every other `Command` press is
+///   dropped: sent on, `Cmd+Z` would suspend the program in the shell.
+/// * `Option` with a character **is** that character (`@`, `[`, `{` on many
+///   layouts), so it carries no `Alt`. With a named key it stays `Alt`.
+pub fn mac_key(key: Key, command: bool, option: bool) -> Key {
+    let character = match key.code {
+        KeyCode::Char(c) => Some(c),
+        _ => None,
+    };
+    if !command {
+        return Key {
+            alt: option && character.is_none(),
+            ..key
+        };
+    }
+    let dropped = Key {
+        code: KeyCode::F(0),
+        shift: false,
+        ctrl: false,
+        alt: false,
+    };
+    let Some(c) = character.filter(|_| !option && !key.ctrl) else {
+        return dropped;
+    };
+    match c.to_ascii_lowercase() {
+        'a' | 'c' | 'f' | 'n' | 't' | 'v' | 'w' => Key {
+            code: key.code,
+            shift: true,
+            ctrl: true,
+            alt: false,
+        },
+        '0' | '-' | '=' | '+' => Key {
+            code: key.code,
+            shift: key.shift,
+            ctrl: true,
+            alt: false,
+        },
+        _ => dropped,
+    }
 }
 
 /// The menu an `Alt`+letter press opens, or `None` when the press is not one.
@@ -1765,8 +1814,8 @@ pub fn key_from(key: winit::keyboard::Key, mods: winit::keyboard::ModifiersState
     use winit::keyboard::{Key as K, ModifiersState as M, NamedKey as N};
 
     let ctrl = mods.contains(M::CONTROL);
-    // Command on macOS is the platform's Control and Option is its Alt; the plan
-    // treats the meta key as Alt the way a terminal always has (ESC prefix).
+    // The meta key is Alt, the way a terminal always has it (ESC prefix). A Mac
+    // has its own rule: `mac_key`, below.
     let alt = alt_held_by(mods);
     let shift = mods.contains(M::SHIFT);
 
@@ -1826,10 +1875,14 @@ pub fn key_from(key: winit::keyboard::Key, mods: winit::keyboard::ModifiersState
     // `shift` is passed through even for a character key. `keys::encode` drops
     // it there on purpose (the layout already folded it into the character), so
     // passing it changes no encoded byte.
-    Key {
+    let key = Key {
         code,
         shift,
         ctrl,
         alt,
+    };
+    if cfg!(target_os = "macos") {
+        return mac_key(key, mods.contains(M::SUPER), mods.contains(M::ALT));
     }
+    key
 }

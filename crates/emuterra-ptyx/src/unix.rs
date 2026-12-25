@@ -208,7 +208,7 @@ impl Pty for UnixPty {
     }
 
     fn echo_is_off(&self) -> Option<bool> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             let fd = self.master_fd()?;
             // SAFETY: `termios` is a plain C struct and zero is a valid
@@ -222,7 +222,7 @@ impl Pty for UnixPty {
             }
             Some(settings.c_lflag & libc::ECHO == 0)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
             None
         }
@@ -463,7 +463,7 @@ fn pts_name(master: RawFd) -> io::Result<CString> {
             bytes.len()
         )));
     }
-    Ok(CString::new(bytes).map_err(|_| io::Error::other("the pty name has a NUL in it"))?)
+    CString::new(bytes).map_err(|_| io::Error::other("the pty name has a NUL in it"))
 }
 
 /// Opens the slave side.

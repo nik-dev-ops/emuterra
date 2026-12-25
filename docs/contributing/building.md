@@ -44,6 +44,22 @@ cargo xwin build --profile dist --locked --target x86_64-pc-windows-msvc \
   -p emuterra-cli -p emuterra-ui --features emuterra-cli/trust,emuterra-cli/ai
 ```
 
+## macOS
+
+macOS is experimental: there is no released package, and the window has had little use on a Mac. It needs macOS 11 or newer and must be built on a Mac.
+
+```sh
+xcode-select --install
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+bash ci/package-macos.sh
+```
+
+The result is `dist/emuterra-<version>-macos-<arm64|x64>.dmg`, for the kind of processor it was built on. It is signed ad hoc and not notarized. On another Mac, the first start must be allowed under **System Settings → Privacy & Security → Open Anyway**.
+
+- `Cmd` with `C`, `V`, `A`, `F`, `T`, `N`, `W`, `0`, `+` or `-` does what `Ctrl+Shift` (or `Ctrl`) with that key does on the other systems.
+- `Option` types the characters of your keyboard layout.
+- Local shells are login shells unless `terminal.shell_login` says otherwise.
+
 ## Linux in Docker
 
 `ci/linux-docker.sh` builds, packages and checks a given commit in a pinned Debian bookworm image (glibc 2.36):
@@ -60,6 +76,7 @@ bash ci/linux-docker.sh package <commit> --out dist
 | `ci/package.sh` | the portable zip, then calls the two below; `--only windows\|linux\|portable`, `--check` |
 | `ci/package-windows.sh` | the NSIS installer (needs `makensis`) |
 | `ci/package-linux.sh` | `tar.gz`, `.deb` (needs `dpkg-deb`), AppImage, glibc report |
+| `ci/package-macos.sh` | `Emuterra.app` in a `.dmg` (on a Mac only) |
 | `ci/release.sh <version>` | a whole release: builds, packages, SBOM, manifest, `SHA256SUMS` |
 | `ci/verify-release.sh` | checks a release directory |
 

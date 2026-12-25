@@ -639,7 +639,7 @@ fn set_speed(tio: &mut libc::termios, baud: u32, code: libc::speed_t) -> bool {
             continue;
         }
         // SAFETY: `tio` is a valid `termios`; `cfgetospeed` only reads it.
-        let back = unsafe { libc::cfgetospeed(tio) } as u32;
+        let back = unsafe { libc::cfgetospeed(tio) };
         if back == candidate {
             return true;
         }

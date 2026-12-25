@@ -332,6 +332,14 @@ impl Session {
         };
         #[cfg(not(windows))]
         let shell_start_note: Option<String> = None;
+        // Finder starts a program in `/`, where nobody wants their shell.
+        #[cfg(target_os = "macos")]
+        let cmd = match (std::env::current_dir(), std::env::var_os("HOME")) {
+            (Ok(here), Some(home)) if here == std::path::Path::new("/") => {
+                cmd.current_dir(std::path::PathBuf::from(home))
+            }
+            _ => cmd,
+        };
         let mut pair = emuterra_ptyx::spawn(&cmd)?;
         // Non-blocking, or `pump` would wait for the shell instead of letting
         // the render loop run.
@@ -1282,12 +1290,12 @@ pub fn resolve_local_shell_plan(
         program: program.clone(),
         integration_dir: Some(paths.shell_integration_dir()),
         integration_enabled: shell_integration_on(settings),
-        login_shell: settings.bool_or_default("terminal.shell_login"),
+        login_shell: opens_login_shell(settings),
         ..ShellPlan::default()
     };
     if shell_integration_on(settings) {
         if let Some(integration) = integration_of(&program) {
-            let login = settings.bool_or_default("terminal.shell_login");
+            let login = opens_login_shell(settings);
             apply_integration(
                 &mut plan,
                 integration,
@@ -1297,6 +1305,17 @@ pub fn resolve_local_shell_plan(
         }
     }
     (plan, note)
+}
+
+/// Whether a local shell is a login shell: the setting, and on macOS yes when
+/// it is not set. A program started from Finder has a bare `PATH`, and the
+/// login files are what fill it there.
+fn opens_login_shell(settings: &emuterra_session::Settings) -> bool {
+    settings
+        .get_bool("terminal.shell_login")
+        .unwrap_or_else(|| {
+            cfg!(target_os = "macos") || settings.bool_or_default("terminal.shell_login")
+        })
 }
 
 /// The arguments and the environment the integration adds to the shell.

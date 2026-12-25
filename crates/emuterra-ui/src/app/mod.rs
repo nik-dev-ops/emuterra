@@ -3100,8 +3100,8 @@ pub use ipc::{
     SEARCH_OUTPUT_MAX_BYTES, SEARCH_OUTPUT_MAX_LINES, SEARCH_OUTPUT_MAX_SCAN_BYTES,
     SEARCH_OUTPUT_MAX_SCAN_LINES,
 };
-pub use keyboard::key_from;
 pub(crate) use keyboard::{alt_held_by, mnemonic_letter, mnemonic_menu_for};
+pub use keyboard::{key_from, mac_key};
 pub(crate) use keys::capture_step;
 pub use keys::{
     action_for, jump_to_bottom_key, key_returns_home, menu_chord_conflicts, menu_item_action,

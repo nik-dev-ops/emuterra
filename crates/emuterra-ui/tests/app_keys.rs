@@ -12,7 +12,9 @@
 use emuterra_secrets::SecretStore as _;
 use emuterra_termcore::{Key, KeyCode};
 use emuterra_termgpu::RenderMetrics;
-use emuterra_ui::app::{action_for, grid_size, key_from, parse_binding, Action, Binding, Bindings};
+use emuterra_ui::app::{
+    action_for, grid_size, key_from, mac_key, parse_binding, Action, Binding, Bindings,
+};
 
 fn key(code: KeyCode) -> Key {
     Key {
@@ -1302,5 +1304,41 @@ fn enter_in_a_field_submits_nothing() {
             .expect("the sheet is open")
             .has_pending(),
         "the typed value is pending and nothing more"
+    );
+}
+
+#[test]
+fn command_on_a_mac_is_the_windows_own_shortcut_and_never_reaches_the_shell() {
+    let press = |c: char| mac_key(key(KeyCode::Char(c)), true, false);
+
+    assert_eq!(press('c'), chord(KeyCode::Char('c'), true, true), "copy");
+    assert_eq!(press('v'), chord(KeyCode::Char('v'), true, true), "paste");
+    assert_eq!(press('0'), chord(KeyCode::Char('0'), true, false), "zoom");
+
+    // `Cmd+Z` sent on as `Ctrl+Z` would suspend the running program.
+    for dropped in [press('z'), mac_key(key(KeyCode::Enter), true, false)] {
+        assert!(
+            matches!(action_for(dropped, &never_quit()), Action::None),
+            "{dropped:?} must not reach the shell"
+        );
+    }
+}
+
+#[test]
+fn option_on_a_mac_types_the_character_the_layout_gives() {
+    let pressed = |code| Key {
+        alt: true,
+        ..key(code)
+    };
+    match action_for(
+        mac_key(pressed(KeyCode::Char('@')), false, true),
+        &never_quit(),
+    ) {
+        Action::Write(bytes) => assert_eq!(bytes, b"@", "no escape before it"),
+        other => panic!("the character must reach the shell, got {other:?}"),
+    }
+    assert!(
+        mac_key(pressed(KeyCode::Left), false, true).alt,
+        "a named key keeps Option as Alt"
     );
 }

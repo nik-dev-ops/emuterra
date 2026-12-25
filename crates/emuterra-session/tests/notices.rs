@@ -165,6 +165,19 @@ fn the_file_beside_the_program_is_answered_on_its_own() {
     assert_eq!(notices_beside_in(with_file.path()), Some(path));
 }
 
+#[test]
+fn a_macos_bundle_keeps_the_file_in_its_resources() {
+    let root = dir("bundle");
+    let programs = root.path().join("Contents").join("MacOS");
+    let resources = root.path().join("Contents").join("Resources");
+    std::fs::create_dir_all(&programs).expect("the programs' directory is made");
+    std::fs::create_dir_all(&resources).expect("the resources' directory is made");
+    assert_eq!(notices_beside_in(&programs), None);
+
+    let path = notices(&resources);
+    assert_eq!(notices_beside_in(&programs), Some(path));
+}
+
 /// The dev fallback walks up from the executable's directory to the checkout
 /// (a directory holding both the notices file and a `Cargo.lock`).
 #[test]

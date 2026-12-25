@@ -172,12 +172,17 @@ impl std::error::Error for NoticesError {
 /// [`notices_beside_program`] is this one with the executable's own directory,
 /// and a test that has no installer can ask **this**.
 pub fn notices_beside_in(dir: &Path) -> Option<PathBuf> {
-    let candidate = dir.join(NOTICES_NAME);
-    if candidate.is_file() {
-        Some(candidate)
-    } else {
-        None
+    let beside = dir.join(NOTICES_NAME);
+    if beside.is_file() {
+        return Some(beside);
     }
+    // A macOS bundle keeps its programs in `Contents/MacOS` and every other
+    // file in `Contents/Resources`.
+    if !dir.ends_with("Contents/MacOS") {
+        return None;
+    }
+    let in_bundle = dir.parent()?.join("Resources").join(NOTICES_NAME);
+    in_bundle.is_file().then_some(in_bundle)
 }
 
 /// The notices file **beside this program** — where the installer puts it.

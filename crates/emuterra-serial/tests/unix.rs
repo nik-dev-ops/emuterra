@@ -52,8 +52,8 @@ fn open_pty() -> (RawFd, String) {
             &mut master,
             &mut slave,
             name.as_mut_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
         )
     };
     assert_eq!(rc, 0, "openpty failed");
