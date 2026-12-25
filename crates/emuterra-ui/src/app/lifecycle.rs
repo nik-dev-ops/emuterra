@@ -189,7 +189,7 @@ impl TerminalApp {
         });
         let window = match Window::with_visibility(
             event_loop,
-            &self.title,
+            crate::window::WINDOW_TITLE,
             self.metrics,
             self.faces.clone(),
             !wants_adapter,
@@ -391,7 +391,7 @@ impl TerminalApp {
             return None;
         }
         let contents = crate::a11y::Contents {
-            title: &self.title,
+            title: crate::window::WINDOW_TITLE,
             chrome: state,
             // A **page** is not a dialog: its rows are the page's own nodes,
             // and the tree never calls a page a dialog.

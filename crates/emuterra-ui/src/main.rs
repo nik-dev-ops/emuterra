@@ -361,18 +361,9 @@ fn run_window(args: Args) -> ExitCode {
     let (onboarding_steps, onboarding_note, offer) =
         first_run_guide(&settings, &paths, &ssh_config, settings_file_existed);
 
-    // The name on the **title bar**, the first tab and the status strip: `emuterra`, and
-    // **not** `emuterra-gui`.
-    //
-    // It is a deliberate decision rather than a leftover from before the rename.
-    // `emuterra-gui` is the name of the **binary a person types**; `emuterra` is the name of
-    // the **product** the window belongs to, and it is what the tab strip and the session
-    // list show for every session — not only this one. A title bar reading `emuterra-gui`
-    // would put one window's filename where the application's name belongs, and
-    // `ci/measure.py`'s `xdotool search --name emuterra` finds this window by it. The
-    // terminal configuration every session this window opens is built with — the bounds (the
-    // scrollback's limit and shape, the bound on one escape sequence), the palette and the
-    // colour policy.
+    // The terminal configuration every session this window opens is built with: the
+    // bounds (the scrollback's limit and shape, the bound on one escape sequence), the
+    // palette and the colour policy.
     //
     // **The scrollback proof raises the limit**: the limit in the settings is a person's
     // choice, and a measurement may not be one — with the default 50 000 the proof could not
@@ -1729,16 +1720,13 @@ mod tests {
         assert!(USAGE.contains("--metrics <PATH>"), "{USAGE}");
     }
 
-    /// The window title is the **product's** name and not the binary's, which is the other
-    /// half of the rename: the command line says what a person types, the title bar says
-    /// what they are looking at. `ci/measure.py` finds the window by this title with
-    /// `xdotool search --name emuterra`.
+    /// The window is named after the product, and the first tab after its session.
     #[test]
-    fn the_window_title_is_the_product_and_not_the_binary() {
-        let src = include_str!("main.rs");
-        // The first tab's default title comes from the catalogue.
+    fn the_window_is_named_after_the_product_and_the_tab_after_its_session() {
+        assert_eq!(emuterra_ui::window::WINDOW_TITLE, "Emuterra");
         assert!(
-            src.lines()
+            include_str!("main.rs")
+                .lines()
                 .any(|l| l.trim() == "emuterra_session::tr!(\"pane.local\"),"),
             "the first tab is titled from the catalogue"
         );

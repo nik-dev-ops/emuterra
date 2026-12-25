@@ -30,6 +30,8 @@ All notable changes to Emuterra are listed here. The format follows
   its own address. Before, they knew only the hosts of the SSH config.
 - `emt ssh`, `emt exec` and the file commands accept `user@host:port`.
 - `emt run --group` and `--filter` use the folders and tags of the sidebar.
+- The window is named **Emuterra** in the title bar, the taskbar and Alt-Tab. It
+  carried the name of the first tab.
 - The font preview on the Settings page uses the terminal's own background.
 
 ## [0.1.0-rc2] - 2026-12-25

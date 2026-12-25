@@ -41,6 +41,12 @@ use crate::icons::IconId;
 use crate::theme;
 use crate::WindowError;
 
+/// The title of every terminal window: the product's name.
+///
+/// The taskbar and Alt-Tab show it, so it says which program the window is; the
+/// tabs name the sessions.
+pub const WINDOW_TITLE: &str = "Emuterra";
+
 fn debug_damage_rows(damage: emuterra_termcore::DamageRegion, total: usize) -> usize {
     match damage {
         emuterra_termcore::DamageRegion::Rows { from, to }
