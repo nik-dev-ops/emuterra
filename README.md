@@ -1,6 +1,6 @@
 # Emuterra
 
-**A native SSH terminal for Windows and Linux: sessions, file transfer, tunnels and keys in one fast window, with a command line for everything.**
+**A native SSH terminal for Windows and Linux: sessions, commands on many hosts, file transfer, tunnels and keys in one fast window, with a command line for everything.**
 
 [Download](https://github.com/nik-dev-ops/emuterra/releases) ·
 [Get started](docs/guide/getting-started.md) ·
@@ -20,27 +20,32 @@
   and no runtime to install. Old scrollback is compressed, and very long scrollback
   moves to disk. Start-up time, memory and speed have
   [published limits](docs/budgets.md).
+- **Many servers at once.** Run one command on a whole folder of hosts and compare
+  the results in a table, or type into several terminals together.
 - **One window for the whole job.** Terminal, file browser, transfers, tunnels,
-  key management and server-wide commands share one connection and one sign-in.
+  serial consoles and key management. The file browser uses the terminal's own
+  connection, so you do not sign in twice.
 - **Configurable.** Colours, fonts, shortcuts, limits and timeouts are
   [settings](docs/guide/settings-reference.md). Change them in the window, in one
   text file or from the command line.
 - **The same power in a script.** The window and the `emt` command use the
   same core.
-- **Works with what you have.** Use the hosts in your `~/.ssh/config`, or import
-  them from PuTTY, Remote Desktop Manager, SecureCRT or CSV.
+- **Easy to move to.** Import your hosts from PuTTY, Remote Desktop Manager,
+  SecureCRT or a CSV file.
 
 ## Features
 
 | Area | What you get |
 |---|---|
 | **Terminal** | GPU rendering, 256 colours and truecolour, reflow, scrollback search, inline images, clickable links, syntax highlighting for logs, shells, SQL, Perl and network gear |
-| **Sessions** | Local shells, SSH and serial consoles in tabs and split panes, typing into many sessions at once, layouts that survive a restart |
-| **Hosts** | A tree with folders, import from `~/.ssh/config`, PuTTY, Remote Desktop Manager, SecureCRT and CSV, reusable session presets |
-| **Files** | An SFTP side panel, a two-pane file manager, a transfer queue with resume, folder comparison and sync |
-| **Tunnels** | Local, remote and dynamic (SOCKS) forwarding, saved and started by name |
-| **Automation** | Run one command on many hosts, record and play macros, a scriptable command line |
-| **Keys and passwords** | The system keychain or an encrypted vault, key generation, safe key rotation, management of the keys a server accepts |
+| **[Run on many hosts](docs/guide/run-on-many-hosts.md)** | One command on a folder, a filter or a list of hosts, in parallel: a preview per host, a timeout, stop on the first failure, retry of the failed ones, results as a table, JSON or CSV |
+| **Sessions** | Local shells, SSH and [serial consoles](docs/guide/serial-console.md) in tabs and split panes, typing into many sessions at once, layouts that survive a restart |
+| **Hosts** | A tree with folders, tags, search and drag and drop, import from other programs, reusable [session presets](docs/guide/session-presets.md) |
+| **[Files](docs/guide/file-transfer.md)** | An SFTP side panel, a two-pane file manager, a transfer queue with resume, editing remote files, folder comparison and sync, SCP for servers without SFTP |
+| **[Tunnels](docs/guide/tunnels.md)** | Local, remote and dynamic (SOCKS) forwarding, saved and started by name |
+| **[Key rotation](docs/guide/rotating-a-key.md)** | A new key is installed and proven to work before the old one is removed; see and edit [the keys a server accepts](docs/guide/server-keys.md), for one host or a whole folder |
+| **Passwords** | The system keychain, or an encrypted vault for portable use |
+| **[Macros](docs/guide/macros.md)** | Record, edit and play keystrokes and mouse gestures, or play one when a host connects |
 | **Assistant (optional)** | Command suggestions that you approve, and an MCP server so an agent can work in a session you control |
 
 ![The file manager with a local and a remote pane and the transfer queue](docs/images/files.png)
@@ -62,17 +67,17 @@ checksums and removal. To build it yourself, see
 ## Quick start
 
 1. Start **Emuterra**. It opens with a local shell.
-2. Choose hosts to import from your `~/.ssh/config`, or type `user@host` into
-   **Quick connect**.
-3. Double-click a host to connect.
+2. Type `user@host` into **Quick connect**, or choose **New session…** to save the
+   host in the tree.
+3. Double-click a saved host to connect.
 
 The same from a shell:
 
 ```sh
-emt hosts                      # list the hosts in ~/.ssh/config
-emt show web-1                 # every value, and the file and line it comes from
-emt import web-1 db-1          # add hosts to the session tree
-emt ssh web-1                  # connect in the current terminal
+emt bookmark add web-1 --hostname 192.0.2.10 --user deploy --group prod
+emt ssh web-1                         # connect in the current terminal
+emt run --group prod -- uptime        # one command on every host of a folder
+emt put site.tar.gz web-1:/tmp/       # copy a file to a host
 ```
 
 Next: [Getting started](docs/guide/getting-started.md) and
