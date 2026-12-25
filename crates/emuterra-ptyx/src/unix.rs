@@ -29,8 +29,8 @@ static SUBREAPER: Once = Once::new();
 /// of to init. Without that, init picks them up and we never see their exit, and
 /// our `try_wait` cannot return it.
 ///
-/// On non-Linux Unix systems `prctl` does not exist; then we report that the
-/// calls do not work, instead of a silent success.
+/// On non-Linux Unix systems `prctl` does not exist and there is nothing to set:
+/// orphans go to init, and a pty works without it.
 #[cfg(target_os = "linux")]
 fn ensure_subreaper() -> Result<()> {
     let mut failure: Option<io::Error> = None;
@@ -51,10 +51,10 @@ fn ensure_subreaper() -> Result<()> {
 
 #[cfg(not(target_os = "linux"))]
 fn ensure_subreaper() -> Result<()> {
+    // Orphaned grandchildren are reaped by init or launchd here; the shell itself
+    // is our direct child, so `waitpid` on it works without a subreaper.
     let _ = &SUBREAPER;
-    Err(PtyError::Unsupported(
-        "PR_SET_CHILD_SUBREAPER (no prctl on this platform)",
-    ))
+    Ok(())
 }
 
 /// Master side of the pty.
