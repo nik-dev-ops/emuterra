@@ -88,6 +88,8 @@ pub(super) fn first_frame_marker(
 pub(super) struct LazySshRunner {
     /// The ssh config the runner resolves its hosts in.
     pub(super) config: std::path::PathBuf,
+    /// The bookmarks file: a saved host is dialled at its own address.
+    pub(super) bookmarks: std::path::PathBuf,
     /// The provider of the run — the store, the session cache and nobody.
     pub(super) provider: std::sync::Arc<dyn emuterra_core::parallel::RunProvider>,
     /// Whether the **weak (legacy) algorithms** are offered.
@@ -110,12 +112,16 @@ impl emuterra_ui::parallel_dialog::HostRunner for LazySshRunner {
         cancel: &dyn emuterra_parallel::CancelSignal,
     ) -> Result<u32, emuterra_parallel::RunError> {
         let runner = match self.runner.get_or_init(|| {
-            emuterra_core::parallel::SshRunner::over_config(&self.config, self.provider.clone())
-                .map(|runner| {
-                    emuterra_ui::parallel_dialog::SshHostRunner::new(
-                        runner.with_legacy_algorithms(self.legacy),
-                    )
-                })
+            emuterra_core::parallel::SshRunner::over_hosts(
+                &self.config,
+                Some(self.bookmarks.clone()),
+                self.provider.clone(),
+            )
+            .map(|runner| {
+                emuterra_ui::parallel_dialog::SshHostRunner::new(
+                    runner.with_legacy_algorithms(self.legacy),
+                )
+            })
         }) {
             Ok(runner) => runner,
             // The runtime could not be built: the **row** says so, and the

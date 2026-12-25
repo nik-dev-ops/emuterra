@@ -666,3 +666,111 @@ fn an_empty_selection_exits_five() {
         output.stderr
     );
 }
+
+// ---------------------------------------------------------------------------
+// 9. Saved hosts
+// ---------------------------------------------------------------------------
+
+/// The text of one bookmark.
+fn a_bookmark(name: &str, values: &str) -> String {
+    format!(
+        "[[bookmark]]\nname = \"{name}\"\n{values}auth = {{ mode = \"ask\", remember = true }}\n\
+         legacy_algorithms = false\nnote = \"\"\ntags = []\ntunnels = []\n\n"
+    )
+}
+
+/// A context whose ssh config has `web-1` and whose bookmarks hold two hosts of
+/// their own and one that points at `web-1`.
+fn a_saved_ctx(dir: &TempDir, port: u16) -> Ctx {
+    let known_hosts = dir.path("known_hosts");
+    fs::write(&known_hosts, "").expect("an empty store");
+    let config = write_config(dir, &["web-1"], &[2222], None, &known_hosts);
+    let bookmarks = dir.path("bookmarks.toml");
+    let own =
+        format!("hostname = \"127.0.0.1\"\nport = {port}\nuser = \"deploy\"\ngroup = \"prod\"\n");
+    fs::write(
+        &bookmarks,
+        a_bookmark("db-1", &own)
+            + &a_bookmark("db-2", &own)
+            + &a_bookmark(
+                "My web",
+                "hostname = \"\"\nport = 0\nuser = \"\"\nalias = \"web-1\"\ngroup = \"prod\"\n",
+            ),
+    )
+    .expect("the bookmarks are written");
+    Ctx {
+        bookmarks_path: Some(bookmarks),
+        ..a_ctx(dir, &config)
+    }
+}
+
+/// A saved host is selected by its name, its folder and a filter, and the ssh
+/// config's own name still selects the saved host that points at it — once.
+#[test]
+fn saved_hosts_are_selected_by_name_folder_and_filter() {
+    let dir = TempDir::new("saved-select");
+    let ctx = a_saved_ctx(&dir, 2222);
+    let listed = |args: RunArgs| {
+        let output = run(
+            &ctx,
+            &RunArgs {
+                dry_run: true,
+                command: vec!["%u@%h".to_string()],
+                ..args
+            },
+        );
+        assert_eq!(output.code, emuterra_cli::EXIT_OK, "{}", output.stderr);
+        output.stdout
+    };
+
+    assert_eq!(listed(a_run(&["db-1"], &[])), "db-1: deploy@127.0.0.1\n");
+    assert_eq!(
+        listed(a_run(&["web-1", "My web"], &[])),
+        "My web: tester@127.0.0.1\n"
+    );
+    for args in [
+        RunArgs {
+            group: Some("prod".to_string()),
+            ..a_run(&[], &[])
+        },
+        RunArgs {
+            filter: Some("group:prod".to_string()),
+            ..a_run(&[], &[])
+        },
+    ] {
+        let mut rows: Vec<String> = listed(args).lines().map(str::to_string).collect();
+        rows.sort();
+        assert_eq!(
+            rows,
+            [
+                "My web: tester@127.0.0.1",
+                "db-1: deploy@127.0.0.1",
+                "db-2: deploy@127.0.0.1"
+            ]
+        );
+    }
+}
+
+/// A saved host is dialled at its own address, and not under its name.
+#[test]
+fn a_saved_host_is_dialled_at_its_own_address() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = listener.local_addr().expect("the address").port();
+    let (reached, dialled) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for connection in listener.incoming() {
+            drop(connection);
+            let _ = reached.send(());
+        }
+    });
+    let dir = TempDir::new("saved-dial");
+    let ctx = a_saved_ctx(&dir, port);
+
+    let output = run(&ctx, &a_run(&["db-1"], &["true"]));
+
+    // The listener hangs up, so the row fails; the claim is that it was reached.
+    assert_eq!(output.code, emuterra_cli::EXIT_GENERAL, "{}", output.stderr);
+    dialled
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the saved address was dialled");
+}

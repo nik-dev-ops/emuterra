@@ -567,7 +567,7 @@ enum Command {
         /// Use only one of: this list, `--group`, `--filter` or `--targets`.
         #[arg(value_name = "ALIAS", num_args = 0..)]
         aliases: Vec<String>,
-        /// A group of the ssh config — a folder path, with its sub-folders
+        /// A folder of the sidebar, or a group of the ssh config, with its sub-folders
         #[arg(long, value_name = "GROUP")]
         group: Option<String>,
         /// The sidebar's query — `user:`, `group:`, `port:`, `host:` or a term

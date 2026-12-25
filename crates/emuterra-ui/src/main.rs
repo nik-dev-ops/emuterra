@@ -269,7 +269,12 @@ fn run_window(args: Args) -> ExitCode {
     // The **runner** of the parallel run, and the **form** its dialog starts
     // with — both built here, where the settings, the paths and the store
     // are.
-    let parallel_runner = build_parallel_runner(&ssh_config, &password_setup, &settings);
+    let parallel_runner = build_parallel_runner(
+        &ssh_config,
+        &paths.bookmarks_file(),
+        &password_setup,
+        &settings,
+    );
     let parallel_setup = build_parallel_setup(&settings);
 
     // The **connect's settings**, read once and handed over.
@@ -801,11 +806,13 @@ fn collect_window_faults<'a>(
 /// whole session, for a feature most windows never use.
 fn build_parallel_runner(
     ssh_config: &std::path::Path,
+    bookmarks: &std::path::Path,
     password_setup: &emuterra_ui::connect::PasswordSetup,
     settings: &emuterra_session::Settings,
 ) -> std::sync::Arc<LazySshRunner> {
     std::sync::Arc::new(LazySshRunner {
         config: ssh_config.to_path_buf(),
+        bookmarks: bookmarks.to_path_buf(),
         provider: emuterra_core::parallel::run_provider(
             std::sync::Arc::clone(&password_setup.store),
             std::sync::Arc::clone(&password_setup.cache),
@@ -1074,6 +1081,7 @@ mod tests {
         let settings = emuterra_session::Settings::default();
         let runner = super::LazySshRunner {
             config: config.clone(),
+            bookmarks: scratch.path("bookmarks.toml"),
             provider: emuterra_core::parallel::run_provider(
                 std::sync::Arc::new(emuterra_secrets::MemoryStore::new()),
                 std::sync::Arc::new(emuterra_core::password::SessionCache::new(
@@ -1123,6 +1131,83 @@ mod tests {
             runner.runner.get().is_some(),
             "the runner must be built after the first task"
         );
+    }
+
+    /// The window's *Run on many hosts* dials a saved host at its own address: a
+    /// host that no ssh config names was dialled as a DNS name.
+    #[test]
+    fn the_run_on_many_hosts_dials_a_saved_host_at_its_own_address() {
+        use emuterra_parallel::{CancelSignal, OutputSink, TaskRequest};
+        use emuterra_ui::parallel_dialog::HostRunner;
+
+        struct Sink;
+        impl OutputSink for Sink {
+            fn stdout(&mut self, _bytes: &[u8]) {}
+            fn stderr(&mut self, _bytes: &[u8]) {}
+        }
+        struct Never;
+        impl CancelSignal for Never {
+            fn is_cancelled(&self) -> bool {
+                false
+            }
+        }
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("the address").port();
+        let (reached, dialled) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for connection in listener.incoming() {
+                drop(connection);
+                let _ = reached.send(());
+            }
+        });
+        let scratch = Scratch::fresh("saved-host-run");
+        let config = scratch.path("config");
+        std::fs::write(&config, "").expect("the config");
+        let bookmarks = scratch.path("bookmarks.toml");
+        std::fs::write(
+            &bookmarks,
+            format!(
+                "[[bookmark]]\nname = \"db-1\"\nhostname = \"127.0.0.1\"\nport = {port}\n\
+                 user = \"deploy\"\nauth = {{ mode = \"ask\", remember = true }}\n\
+                 legacy_algorithms = false\nnote = \"\"\ntags = []\ntunnels = []\n"
+            ),
+        )
+        .expect("the bookmarks");
+        let (_, _, _, facts) = super::the_tree(
+            &config,
+            &bookmarks,
+            emuterra_session::hosts::SidebarSource::Bookmarks,
+            &[],
+            (emuterra_session::tree_order::TreeSort::Manual, true),
+        );
+        let runner = super::LazySshRunner {
+            config,
+            bookmarks,
+            provider: emuterra_core::parallel::run_provider(
+                std::sync::Arc::new(emuterra_secrets::MemoryStore::new()),
+                std::sync::Arc::new(emuterra_core::password::SessionCache::new(
+                    std::time::Duration::from_secs(300),
+                )),
+                &emuterra_session::Settings::default(),
+            ),
+            legacy: false,
+            runner: std::sync::OnceLock::new(),
+        };
+        let request = TaskRequest {
+            target: emuterra_parallel::Target {
+                facts: facts[0].clone(),
+            },
+            command: "true".to_string(),
+            missing_tokens: Vec::new(),
+        };
+
+        // The listener hangs up, so the task fails; the claim is that it was
+        // reached.
+        assert!(runner.run(request, &mut Sink, &Never).is_err());
+        dialled
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the saved address was dialled");
     }
 
     /// A bookmark's **icon** picks one of the vendored icons, and a name this

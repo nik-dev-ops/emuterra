@@ -163,6 +163,18 @@ impl SshRunner {
         Self::new(resolver, provider)
     }
 
+    /// The runner over the **hosts of the product**: the config's and the saved
+    /// ones.
+    pub fn over_hosts(
+        ssh_config: impl Into<PathBuf>,
+        bookmarks: Option<PathBuf>,
+        provider: Arc<dyn RunProvider>,
+    ) -> Result<Self, RunnerError> {
+        let resolver =
+            crate::target::ConfigTargetResolver::new(ssh_config.into()).with_saved_hosts(bookmarks);
+        Self::new(Arc::new(resolver), provider)
+    }
+
     /// The runner with the **legacy (weak) algorithms** offered.
     ///
     /// The runner does not read the settings itself.

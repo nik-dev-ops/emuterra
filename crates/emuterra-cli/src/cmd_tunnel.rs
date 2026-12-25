@@ -544,7 +544,7 @@ fn add(
 /// a bookmark (by name or alias), a `user@host` or an address.
 fn host_is_resolvable(ctx: &Ctx, host: &str) -> bool {
     if let Ok(path) = crate::resolve_ssh_config(ctx.ssh_config.as_deref()) {
-        if crate::cmd_transfer::host_is_known(&path, host) {
+        if crate::cmd_transfer::host_is_known(&path, ctx.bookmarks_path.as_deref(), host) {
             return true;
         }
     }
@@ -939,11 +939,15 @@ async fn hold(
     let provider = Arc::new(
         TunnelProvider::new(&settings, Arc::clone(&store)).with_timeout_override(ctx.timeout),
     );
-    let connections =
-        match HostConnections::new(Arc::new(ConfigTargetResolver::new(config_path)), provider) {
-            Ok(connections) => Arc::new(connections),
-            Err(error) => return fault(&format!("✗ {error}\n"), EXIT_GENERAL),
-        };
+    let connections = match HostConnections::new(
+        Arc::new(
+            ConfigTargetResolver::new(config_path).with_saved_hosts(ctx.bookmarks_path.clone()),
+        ),
+        provider,
+    ) {
+        Ok(connections) => Arc::new(connections),
+        Err(error) => return fault(&format!("✗ {error}\n"), EXIT_GENERAL),
+    };
     let verifier = Arc::new(CoreSocksVerifier::new(Arc::clone(&store), name, socks_user));
     let driver = SshTunnelDriver::new(connections, &settings, verifier);
     // The **same driver**, kept here: the tunnel's password is committed on

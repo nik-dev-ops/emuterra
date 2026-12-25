@@ -266,9 +266,10 @@ pub(super) fn build_tunnel_setup(
     let tunnel_setup = {
         let provider =
             emuterra_ui::connect::ui_target_provider(password_setup, bridge, connect_settings);
-        let resolver = std::sync::Arc::new(emuterra_core::ConfigTargetResolver::new(
-            ssh_config.to_path_buf(),
-        ));
+        let resolver = std::sync::Arc::new(
+            emuterra_core::ConfigTargetResolver::new(ssh_config.to_path_buf())
+                .with_saved_hosts(Some(paths.bookmarks_file())),
+        );
         match emuterra_core::HostConnections::new(resolver, provider) {
             Ok(connections) => {
                 let connections = std::sync::Arc::new(connections);

@@ -12,7 +12,6 @@
 //! So the reading of the two spellings, the check of the bind and the
 //! starting of the runtime live **here**, and the two commands call them.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use emuterra_core::forwards::{Forward, SessionForwards};
@@ -57,7 +56,7 @@ pub fn collect(
 pub fn start(
     host: &str,
     forwards: &[Forward],
-    config_path: &Path,
+    resolver: emuterra_core::ConfigTargetResolver,
     provider: Arc<dyn TargetProvider>,
     settings: &Settings,
     store: Arc<dyn SecretStore>,
@@ -85,11 +84,8 @@ pub fn start(
     }
 
     let connections = Arc::new(
-        emuterra_core::HostConnections::new(
-            Arc::new(emuterra_core::ConfigTargetResolver::new(config_path)),
-            provider,
-        )
-        .map_err(|error| format!("the forwards' connections could not be opened: {error}"))?,
+        emuterra_core::HostConnections::new(Arc::new(resolver), provider)
+            .map_err(|error| format!("the forwards' connections could not be opened: {error}"))?,
     );
     // The proxy's **door** to the store: the key is built from the tunnel's
     // name, and a session's proxy has no name of the person's own — the

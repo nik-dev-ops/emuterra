@@ -331,6 +331,8 @@ impl Fault {
 pub(crate) struct Files {
     /// The ssh config.
     pub(crate) ssh_config: PathBuf,
+    /// The bookmarks: the saved hosts.
+    pub(crate) bookmarks: Option<PathBuf>,
     /// The settings.
     pub(crate) settings: emuterra_session::Settings,
     /// The journal's file.
@@ -355,6 +357,7 @@ pub(crate) fn files(ctx: &Ctx) -> Result<Files, Fault> {
         .map_err(|error| Fault::Config(format!("✗ {error}\n")))?;
     let journal = emuterra_session::Paths::resolve().transfers_journal(&settings);
     Ok(Files {
+        bookmarks: ctx.bookmarks_path.clone(),
         ssh_config,
         settings,
         journal,
@@ -1358,7 +1361,7 @@ pub(crate) fn open_with(
     sudo: Option<&dyn emuterra_core::sftp_sudo::SudoAsker>,
     from_stdin: bool,
 ) -> Result<Opened, Fault> {
-    if !host_is_known(&files.ssh_config, alias) {
+    if !host_is_known(&files.ssh_config, files.bookmarks.as_deref(), alias) {
         return Err(Fault::NotFound(format!(
             "✗ {}\n  {}\n",
             crate::i18n::t_with("cmd.transfer.no-host", &[("name", alias)]),
@@ -1368,7 +1371,8 @@ pub(crate) fn open_with(
             )
         )));
     }
-    let mut resolved = emuterra_core::resolve_alias(alias, &files.ssh_config);
+    let mut resolved =
+        emuterra_core::resolve_host(alias, &files.ssh_config, files.bookmarks.as_deref());
     // The **port of the argument** wins over the config's own: the person
     // wrote it down, and the port is what the host key is checked against.
     if let Some(port) = port {
@@ -1530,7 +1534,8 @@ pub(crate) fn open_with(
 ///
 /// It is a **key**, and a key may be shown; a value never is.
 pub(crate) fn store_key(alias: &str, port: Option<u16>, files: &Files) -> String {
-    let mut resolved = emuterra_core::resolve_alias(alias, &files.ssh_config);
+    let mut resolved =
+        emuterra_core::resolve_host(alias, &files.ssh_config, files.bookmarks.as_deref());
     if let Some(port) = port {
         resolved.port = port;
     }
@@ -1546,8 +1551,17 @@ pub(crate) fn store_key(alias: &str, port: Option<u16>, files: &Files) -> String
 /// host the config does not know, and OpenSSH connects to it.
 ///
 /// "Nothing found (no such host)". The connection is never dialled for it.
-pub(crate) fn host_is_known(config: &std::path::Path, alias: &str) -> bool {
+///
+/// A **saved host** is known too, by its name or by the alias it covers.
+pub(crate) fn host_is_known(
+    config: &std::path::Path,
+    bookmarks: Option<&std::path::Path>,
+    alias: &str,
+) -> bool {
     if alias.contains('@') || looks_like_an_address(alias) {
+        return true;
+    }
+    if bookmarks.is_some_and(|path| emuterra_core::target::saved_host(alias, path).is_some()) {
         return true;
     }
     let (parsed, _) = emuterra_sshconf::IncludeLoader::parse(config);

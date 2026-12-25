@@ -66,7 +66,7 @@ Use exactly one of these:
 | Selection | Hosts |
 |---|---|
 | `web-1 web-2 …` | The listed aliases |
-| `--group PATH` | Every host in that group of the SSH config, with its subgroups |
+| `--group PATH` | Every host in that folder of the sidebar, or that group of the SSH config, with its subfolders |
 | `--filter QUERY` | Hosts matching a [`emt hosts` query](hosts.md#filter) |
 | `--targets FILE` | One alias per line; `#` starts a comment |
 

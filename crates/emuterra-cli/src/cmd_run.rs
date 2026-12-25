@@ -60,7 +60,7 @@
 //! command it would run — and it **dials nothing**, builds no runner and reads
 //! no credential.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -295,7 +295,21 @@ pub fn output_with(ctx: &Ctx, args: &RunArgs, seams: &Seams) -> RunOutput {
     };
     let (cfg, opts) = crate::load_ssh_config(&config_path);
     let parallel = emuterra_parallel::ParallelSettings::from_settings(&settings);
-    let hosts = Hosts::new(candidates(&cfg, &opts), parallel.max_hosts);
+    let (all, stands_for) = candidates(&cfg, &opts, ctx.bookmarks_path.as_deref());
+    let hosts = Hosts::new(all, parallel.max_hosts);
+    let selector = match selector {
+        Selector::Aliases(names) => {
+            let mut wanted: Vec<String> = Vec::with_capacity(names.len());
+            for name in names {
+                let name = stands_for.get(&name).cloned().unwrap_or(name);
+                if !wanted.contains(&name) {
+                    wanted.push(name);
+                }
+            }
+            Selector::Aliases(wanted)
+        }
+        other => other,
+    };
 
     let filter_mode = emuterra_session::filter::mode_from_settings(&settings);
     let targets = match emuterra_parallel::select_with_mode(&selector, &hosts, filter_mode) {
@@ -344,7 +358,7 @@ pub fn output_with(ctx: &Ctx, args: &RunArgs, seams: &Seams) -> RunOutput {
     if let Some(jump) = &args.jump_host {
         command_line.push(("ProxyJump".to_string(), jump.clone()));
     }
-    let runner = match SshRunner::over_config(&config_path, provider) {
+    let runner = match SshRunner::over_hosts(&config_path, ctx.bookmarks_path.clone(), provider) {
         Ok(runner) => runner
             .with_legacy_algorithms(legacy)
             .with_command_line(command_line),
@@ -483,11 +497,11 @@ fn refusal(error: &SelectError) -> String {
 fn advice_for(error: &SelectError) -> &'static str {
     match error {
         SelectError::Empty => {
-            "  the selection matched no host of the ssh config\n  \
-             `emt hosts` lists the aliases\n"
+            "  the selection matched no saved host and no host of the ssh config\n  \
+             `emt hosts --all` lists the aliases\n"
         }
         SelectError::Unknown { .. } => {
-            "  `emt hosts` lists the aliases\n  \
+            "  `emt hosts --all` lists the aliases\n  \
              a typo must not leave part of the fleet untouched, so it is refused\n"
         }
         SelectError::TooMany { .. } => "  narrow the selection, or raise `parallel.max_hosts`\n",
@@ -558,12 +572,68 @@ fn dry_run(args: &RunArgs, targets: &[Target], command: &str) -> RunOutput {
     }
 }
 
-/// One host of the ssh config, as the selection sees it.
+/// Every host the selection can name — the ssh config's and the saved ones — and
+/// the config names a saved host stands in for.
 ///
 /// The facts are the **same five** the sidebar's filter and `emt hosts`
 /// match against, and they are built the same way: the alias, the resolved
 /// user, the resolved host name, the resolved port and the group's **path**.
 fn candidates(
+    cfg: &emuterra_sshconf::ParsedConfig,
+    opts: &emuterra_sshconf::ResolveOpts,
+    bookmarks: Option<&std::path::Path>,
+) -> (Vec<Candidate>, BTreeMap<String, String>) {
+    let mut all = config_candidates(cfg, opts);
+    let mut stands_for = BTreeMap::new();
+    // A bookmarks file that cannot be read selects no saved host; the hosts of
+    // the config are still there, and a name that matches nothing is refused.
+    let saved = bookmarks
+        .and_then(|path| {
+            emuterra_session::bookmarks::BookmarkStore::new(path.to_path_buf())
+                .load()
+                .ok()
+        })
+        .unwrap_or_default();
+    for bookmark in &saved {
+        let alias = bookmark.alias.as_deref().map_or("", str::trim);
+        let config_name = if alias.is_empty() {
+            bookmark.name.as_str()
+        } else {
+            alias
+        };
+        let from_config = all
+            .iter()
+            .position(|candidate| candidate.facts.alias == config_name);
+        let resolved = emuterra_core::target::resolve_bookmark_with(bookmark, cfg, opts);
+        // The folder of the sidebar. A saved host outside every folder keeps the
+        // group the config gives it.
+        let folder = bookmark.group.clone().filter(|group| !group.is_empty());
+        let group = folder
+            .or_else(|| from_config.map(|at| all[at].facts.group.clone()))
+            .unwrap_or_default();
+        let candidate = Candidate::closed(HostFacts {
+            alias: bookmark.name.clone(),
+            user: resolved.user,
+            group,
+            port: resolved.port.to_string(),
+            hostname: resolved.hostname,
+            tags: bookmark.tags.clone(),
+        });
+        // One host is one row: the saved host stands in for the config's, and the
+        // config's own name still selects it.
+        match from_config {
+            Some(at) => {
+                stands_for.insert(config_name.to_string(), bookmark.name.clone());
+                all[at] = candidate;
+            }
+            None => all.push(candidate),
+        }
+    }
+    (all, stands_for)
+}
+
+/// The hosts of the ssh config.
+fn config_candidates(
     cfg: &emuterra_sshconf::ParsedConfig,
     opts: &emuterra_sshconf::ResolveOpts,
 ) -> Vec<Candidate> {

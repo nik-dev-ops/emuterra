@@ -70,7 +70,7 @@ emt run [OPTIONS] [ALIAS]... [-- [CMD]...]
 
 | Option | Description |
 |---|---|
-| `--group <GROUP>` | A group of the SSH config, with its subgroups |
+| `--group <GROUP>` | A folder of the sidebar, or a group of the SSH config, with its subfolders |
 | `--filter <QUERY>` | The sidebar's query — `user:`, `group:`, `port:`, `host:` or a term |
 | `--targets <FILE>` | A file of aliases, one per line (`#` starts a comment) |
 | `-J, --jump-host <HOP>` | The jump host (`-J`) |

@@ -263,7 +263,9 @@ impl TerminalApp {
     /// The host, port and account the sudo password is asked and stored for.
     fn sudo_identity(&self, alias: &str) -> (String, u16, String) {
         if let Some(path) = self.ssh_config_path.as_deref() {
-            let resolved = emuterra_core::resolve_alias(alias, std::path::Path::new(path));
+            let bookmarks = self.host_source.as_ref().map(|s| s.bookmarks.as_path());
+            let resolved =
+                emuterra_core::resolve_host(alias, std::path::Path::new(path), bookmarks);
             return (resolved.hostname, resolved.port, resolved.user);
         }
         (alias.to_string(), 22, String::new())

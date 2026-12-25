@@ -289,7 +289,8 @@ pub fn output_with(ctx: &Ctx, args: &ExecArgs, seams: &mut Seams<'_>) -> ExecRes
         }
     };
 
-    if !crate::cmd_transfer::host_is_known(&config_path, &args.host) {
+    if !crate::cmd_transfer::host_is_known(&config_path, ctx.bookmarks_path.as_deref(), &args.host)
+    {
         return ExecResult::fault(
             format!(
                 "✗ there is no host named {}\n  the hosts are the ones in {}\n",
@@ -312,7 +313,8 @@ pub fn output_with(ctx: &Ctx, args: &ExecArgs, seams: &mut Seams<'_>) -> ExecRes
     // The **rules** — the resolution, the refusal of a directive this build
     // does not honour and the validation of the chain — are the core's
     // one function, so the window and this command refuse the same hosts.
-    let resolver = ConfigTargetResolver::new(&config_path);
+    let resolver =
+        ConfigTargetResolver::new(&config_path).with_saved_hosts(ctx.bookmarks_path.clone());
     let depth = crate::jump_max_depth(ctx).unwrap_or(5);
     let prepared = match prepare_target(&target, &resolver, depth, ConfigForwards::Start) {
         Ok(prepared) => prepared,
@@ -447,7 +449,7 @@ pub fn output_with(ctx: &Ctx, args: &ExecArgs, seams: &mut Seams<'_>) -> ExecRes
         match crate::forwards::start(
             &args.host,
             &forwards,
-            &config_path,
+            resolver,
             provider as Arc<dyn emuterra_core::target::TargetProvider>,
             &settings,
             Arc::clone(&seams.store),

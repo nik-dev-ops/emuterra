@@ -25,6 +25,11 @@ All notable changes to Emuterra are listed here. The format follows
 
 ### Fixed
 
+- **Saved hosts everywhere.** Run on many hosts, tunnels, `emt run`, `emt exec`,
+  `emt ssh` and the file commands reach a host that is saved only in Emuterra at
+  its own address. Before, they knew only the hosts of the SSH config.
+- `emt ssh`, `emt exec` and the file commands accept `user@host:port`.
+- `emt run --group` and `--filter` use the folders and tags of the sidebar.
 - The font preview on the Settings page uses the terminal's own background.
 
 ## [0.1.0-rc2] - 2026-12-25

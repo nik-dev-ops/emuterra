@@ -477,7 +477,8 @@ pub fn session_with(ctx: &Ctx, args: &SshArgs, seams: &mut Seams) -> SshResult {
         }
     };
 
-    if !crate::cmd_transfer::host_is_known(&config_path, &args.host) {
+    if !crate::cmd_transfer::host_is_known(&config_path, ctx.bookmarks_path.as_deref(), &args.host)
+    {
         return SshResult::fault(
             format!(
                 "✗ there is no host named {}\n  the hosts are the ones in {}\n",
@@ -495,7 +496,8 @@ pub fn session_with(ctx: &Ctx, args: &SshArgs, seams: &mut Seams) -> SshResult {
         policy: None,
         command_line: command_line(args),
     };
-    let resolver = ConfigTargetResolver::new(&config_path);
+    let resolver =
+        ConfigTargetResolver::new(&config_path).with_saved_hosts(ctx.bookmarks_path.clone());
     let depth = crate::jump_max_depth(ctx).unwrap_or(5);
 
     // The **terminal**: OpenSSH's default is a terminal when the standard
@@ -598,7 +600,7 @@ pub fn session_with(ctx: &Ctx, args: &SshArgs, seams: &mut Seams) -> SshResult {
         let running = match start_forwards(
             args,
             &forwards,
-            &config_path,
+            resolver,
             Arc::clone(&provider) as Arc<dyn emuterra_core::target::TargetProvider>,
             &settings,
             Arc::clone(&seams.store),
@@ -713,7 +715,7 @@ pub fn session_with(ctx: &Ctx, args: &SshArgs, seams: &mut Seams) -> SshResult {
         match start_forwards(
             args,
             &forwards,
-            &config_path,
+            resolver,
             Arc::clone(&provider) as Arc<dyn emuterra_core::target::TargetProvider>,
             &settings,
             Arc::clone(&seams.store),
@@ -747,7 +749,7 @@ fn forwards_of(
 fn start_forwards(
     args: &SshArgs,
     forwards: &[emuterra_core::forwards::Forward],
-    config_path: &std::path::Path,
+    resolver: ConfigTargetResolver,
     provider: Arc<dyn emuterra_core::target::TargetProvider>,
     settings: &emuterra_session::Settings,
     store: Arc<dyn SecretStore>,
@@ -755,7 +757,7 @@ fn start_forwards(
     crate::forwards::start(
         &args.host,
         forwards,
-        config_path,
+        resolver,
         provider,
         settings,
         store,

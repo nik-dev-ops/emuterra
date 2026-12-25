@@ -398,3 +398,41 @@ fn a_bookmarks_strict_host_key_checking_wins_over_the_config() {
         assert_eq!(origin.block, b.name);
     }
 }
+
+// -- the resolver of written names ---------------------------------------------
+
+/// The resolver every command and the run on many hosts share: a saved host, an
+/// address and a config alias each become the host they stand for, and what the
+/// caller gave wins over the bookmark.
+#[test]
+fn the_resolver_reads_saved_hosts_and_written_addresses() {
+    use emuterra_core::target::TargetResolver;
+    let dir = TempDir::new().expect("a directory");
+    let resolver = emuterra_core::ConfigTargetResolver::new(a_config(dir.path()))
+        .with_saved_hosts(Some(a_bookmarks(dir.path())));
+    let resolve = |target: &ConnectTarget| {
+        let host = resolver.resolve(target).host;
+        (host.hostname, host.user, host.port)
+    };
+    let expected = |host: &str, user: &str, port| (host.to_string(), user.to_string(), port);
+
+    assert_eq!(
+        resolve(&ConnectTarget::named("lab")),
+        expected("192.0.2.10", "deploy", 2222)
+    );
+    assert_eq!(
+        resolve(&ConnectTarget::named("web-1")),
+        expected("web-1.example.com", "deploy", 22)
+    );
+    assert_eq!(
+        resolve(&ConnectTarget::named("ops@192.0.2.20:2022")),
+        expected("192.0.2.20", "ops", 2022)
+    );
+
+    let mut target = ConnectTarget::named("lab");
+    target.user = Some("root".to_string());
+    target
+        .command_line
+        .push(("Port".to_string(), "2022".to_string()));
+    assert_eq!(resolve(&target), expected("192.0.2.10", "root", 2022));
+}

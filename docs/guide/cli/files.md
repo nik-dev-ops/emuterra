@@ -19,7 +19,7 @@ The last argument is the destination; for `get` it is a directory. Remote paths 
 | `C:\srv\logs` | A local Windows path |
 | `fe80::1:/srv/logs` | Not a destination: IPv6 literals have several colons |
 
-A host the SSH config does not know exits `5`. A `user@host` or IPv4 address is accepted.
+A host that is neither saved nor in the SSH config exits `5`. A `user@host` or IPv4 address is accepted.
 
 Progress goes to standard error, the result to standard output. Each file is written to a part file and renamed at the end, so an interrupted transfer leaves the destination unchanged.
 

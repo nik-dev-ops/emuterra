@@ -145,6 +145,11 @@ pub trait TargetResolver: Send + Sync {
 /// chain builder needs are handed over together.
 pub struct ConfigTargetResolver {
     ssh_config: PathBuf,
+    /// Whether a name is looked up among the saved hosts and split as an
+    /// address first; see [`ConfigTargetResolver::with_saved_hosts`].
+    names: bool,
+    /// The bookmarks file of the saved hosts.
+    bookmarks: Option<PathBuf>,
 }
 
 impl ConfigTargetResolver {
@@ -152,7 +157,55 @@ impl ConfigTargetResolver {
     pub fn new(ssh_config: impl Into<PathBuf>) -> Self {
         Self {
             ssh_config: ssh_config.into(),
+            names: false,
+            bookmarks: None,
         }
+    }
+
+    /// The resolver for **names a person wrote**: a saved host is dialled at its
+    /// own address, and `user@host:port` is split into its parts.
+    ///
+    /// A caller that hands over a target it already read from a bookmark (the
+    /// window's session) does not need it. Without it, a name is looked up in the
+    /// SSH config alone, and a host that only a bookmark defines would be dialled
+    /// as a DNS name.
+    pub fn with_saved_hosts(mut self, bookmarks: Option<PathBuf>) -> Self {
+        self.names = true;
+        self.bookmarks = bookmarks;
+        self
+    }
+
+    /// The target the name stands for, and the bookmark it came from.
+    ///
+    /// What the caller gave wins: its directives stay in front of the bookmark's,
+    /// and its port and user are applied before both.
+    fn named(&self, target: &ConnectTarget) -> (ConnectTarget, Option<Bookmark>) {
+        if !self.names {
+            return (target.clone(), None);
+        }
+        let bookmark = self
+            .bookmarks
+            .as_deref()
+            .and_then(|path| saved_host(&target.name, path));
+        let found = match &bookmark {
+            Some(bookmark) => target_of_bookmark(bookmark),
+            None => match target_for(&target.name, &self.ssh_config, None) {
+                Ok(choice) => choice.target,
+                Err(_) => return (target.clone(), None),
+            },
+        };
+        let mut merged = target.clone();
+        merged.name = found.name;
+        if let Some(port) = found.port {
+            merged
+                .command_line
+                .push(("Port".to_string(), port.to_string()));
+        }
+        if let Some(user) = found.user {
+            merged.command_line.push(("User".to_string(), user));
+        }
+        merged.command_line.extend(found.command_line);
+        (merged, bookmark)
     }
 
     /// The config this resolver reads.
@@ -163,14 +216,18 @@ impl ConfigTargetResolver {
 
 impl TargetResolver for ConfigTargetResolver {
     fn resolve(&self, target: &ConnectTarget) -> Resolution {
+        let (target, bookmark) = self.named(target);
         let (parsed, _) = IncludeLoader::parse(&self.ssh_config);
         let dir = self.ssh_config.parent().unwrap_or(&self.ssh_config);
         let mut opts = ResolveOpts::new(dir);
         // The **hop's** options are the ones **without** the command line, and
         // they are taken before the command line is put on the target's.
         let hop_opts = opts.clone();
-        opts.command_line = directives(target);
-        let host = emuterra_sshconf::resolve_with(&parsed, &target.name, &opts);
+        opts.command_line = directives(&target);
+        let mut host = emuterra_sshconf::resolve_with(&parsed, &target.name, &opts);
+        if let Some(bookmark) = &bookmark {
+            mark_bookmark_strict(&mut host, bookmark);
+        }
         Resolution {
             host,
             parsed,
@@ -1020,6 +1077,21 @@ pub fn resolve_bookmark(bookmark: &Bookmark, ssh_config: &Path) -> ResolvedHost 
     host
 }
 
+/// [`resolve_bookmark`] over a config the caller has already parsed — for a
+/// caller that resolves every saved host in one go.
+pub fn resolve_bookmark_with(
+    bookmark: &Bookmark,
+    parsed: &ParsedConfig,
+    opts: &ResolveOpts,
+) -> ResolvedHost {
+    let target = target_of_bookmark(bookmark);
+    let mut opts = opts.clone();
+    opts.command_line = directives(&target);
+    let mut host = emuterra_sshconf::resolve_with(parsed, &target.name, &opts);
+    mark_bookmark_strict(&mut host, bookmark);
+    host
+}
+
 /// The origin a bookmark's own `StrictHostKeyChecking` is reported from.
 ///
 /// The value reached the resolution through the command-line layer, and the
@@ -1043,6 +1115,22 @@ pub fn mark_bookmark_strict(host: &mut ResolvedHost, bookmark: &Bookmark) {
     }
 }
 
+/// The bookmark that covers a name: by its own name first, then by its alias.
+///
+/// The name comes first because it is what the person sees; an alias is how a
+/// script names a host that points into the SSH config.
+pub fn saved_host(name: &str, bookmarks: &Path) -> Option<Bookmark> {
+    let all = BookmarkStore::new(bookmarks.to_path_buf()).load().ok()?;
+    all.iter()
+        .find(|b| b.name == name)
+        .or_else(|| {
+            emuterra_session::import::covering_bookmarks(&all, name)
+                .first()
+                .copied()
+        })
+        .cloned()
+}
+
 /// The resolution of a **host name** for every operation that dials a host
 /// without opening a terminal: the key install and rotation, the server keys
 /// and the CLI commands behind them.
@@ -1058,19 +1146,8 @@ pub fn mark_bookmark_strict(host: &mut ResolvedHost, bookmark: &Bookmark) {
 /// Resolving the name against the config alone was the defect: a host that
 /// only a bookmark defines was dialled as a DNS name.
 pub fn resolve_host(name: &str, ssh_config: &Path, bookmarks: Option<&Path>) -> ResolvedHost {
-    if let Some(path) = bookmarks {
-        if let Ok(all) = BookmarkStore::new(path.to_path_buf()).load() {
-            // The name first, then the alias: `target_for` matches a name, and
-            // an alias is how the rotation and the CLI name a pointer host.
-            let covering = all.iter().find(|b| b.name == name).or_else(|| {
-                emuterra_session::import::covering_bookmarks(&all, name)
-                    .first()
-                    .copied()
-            });
-            if let Some(bookmark) = covering {
-                return resolve_bookmark(bookmark, ssh_config);
-            }
-        }
+    if let Some(bookmark) = bookmarks.and_then(|path| saved_host(name, path)) {
+        return resolve_bookmark(&bookmark, ssh_config);
     }
     match target_for(name, ssh_config, None) {
         Ok(choice) => resolve_target(&choice.target, ssh_config),
