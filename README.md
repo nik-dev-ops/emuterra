@@ -14,15 +14,19 @@
 
 ## Why Emuterra
 
-- **Your `~/.ssh/config` is the source of truth.** Emuterra reads it the way
-  OpenSSH does, including `Include`, `Match` and jump hosts, and shows which file
-  and line every value comes from.
+- **Fast and light.** Written in Rust and drawn on the GPU, with no browser engine
+  and no runtime to install. Old scrollback is compressed, and very long scrollback
+  moves to disk. Start-up time, memory and speed have
+  [published limits](docs/budgets.md).
 - **One window for the whole job.** Terminal, file browser, transfers, tunnels,
   key management and server-wide commands share one connection and one sign-in.
+- **Configurable.** Colours, fonts, shortcuts, limits and timeouts are
+  [settings](docs/guide/settings-reference.md). Change them in the window, in one
+  text file or from the command line.
 - **The same power in a script.** The window and the `emt` command use the
   same core.
-- **Native and self-contained.** Written in Rust and drawn on the GPU. There is no
-  browser engine, no OpenSSL and no runtime to install.
+- **Works with what you have.** Use the hosts in your `~/.ssh/config`, or import
+  them from PuTTY, Remote Desktop Manager, SecureCRT or CSV.
 
 ## Features
 
@@ -84,9 +88,9 @@ Next: [Getting started](docs/guide/getting-started.md) and
 
 ## Contributing
 
-Bug reports and suggestions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md)
-explains how to report a problem, build the project and propose a change. For help,
-see [SUPPORT.md](SUPPORT.md).
+Contributions are welcome: bug reports, ideas, documentation, translations and
+code. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to report a problem, build the
+project and propose a change. For help, see [SUPPORT.md](SUPPORT.md).
 
 ## Security
 
