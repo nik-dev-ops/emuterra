@@ -27,7 +27,7 @@ Messages are JSON with a 4-byte length prefix and a protocol version. A request 
 |---|---|
 | `OpenTab`, `NewWindow`, `CloseTab`, `ListTabs` | Tabs and windows |
 | `Broadcast`, `PlayMacro`, `Exec`, `ParallelRun` | Send input and run commands |
-| `ReadOutput`, `SearchOutput`, `RunInSession`, `WaitOutput` | Work with terminal sessions |
+| `ReadOutput`, `SearchOutput`, `ReadScreen`, `SendKey`, `RunInSession`, `WaitOutput` | Work with terminal sessions |
 | `ListFiles`, `Transfer`, `Tunnel` | Files, transfers and tunnels |
 | `SecretPrompt`, `Confirm` | Ask the person |
 | `Status`, `Ping`, `Quit`, `McpActivity` | Lifecycle and reporting |
@@ -66,10 +66,10 @@ A lock file holds the process ID. Because IDs are reused, the socket is the auth
 | Class | Tools |
 |---|---|
 | Names and states | `list_sessions`, `list_tunnels` |
-| Reading | `list_hosts`, `read_output`, `search_output`, `wait_output`, `list_files` |
+| Reading | `list_hosts`, `read_output`, `search_output`, `wait_output`, `read_screen`, `list_files` |
 | Changes | `open_session`, `close_session`, `download_file`, `upload_file` |
 | Sends content to a model | `explain_output` |
-| Executes | `send_input`, `run_command`, `run_in_session` |
+| Executes | `send_input`, `send_key`, `run_command`, `run_in_session` |
 
 The server also offers the resources `emuterra://sessions`, `emuterra://hosts` and `emuterra://tunnels`. Session tools need a running window and refuse without one.
 

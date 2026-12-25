@@ -24,14 +24,16 @@ generic shape is:
 The agent's client speaks JSON-RPC 2.0 over standard input and output; the
 server opens no port. Start the Emuterra window first, open the terminal session
 the agent should use, and give the agent that session's id — `emt tabs`
-prints every tab and its id. The two tools for a visible session are:
+prints every tab and its id. The tools for a visible session are:
 
 | Tool | What it does |
 |---|---|
 | `run_in_session` | types `command` and Enter into the named session, waits for the command to finish, and returns its output and exit code when the shell reports one |
-| `wait_output` | waits for new output in the named session: a pattern, quiet, or the timeout |
+| `wait_output` | waits for new output in the named session: a pattern, quiet, or the timeout. The first wait after an input also counts what arrived since that input |
+| `read_screen` | returns the screen as it is now, with the cursor; for editors, menus and other full-screen programs |
+| `send_key` | presses one key, such as `ctrl+c`, `up` or `enter` |
 
-Both tools answer within a bound. `run_in_session` uses OSC 133 shell marks when
+The first two answer within a bound. `run_in_session` uses OSC 133 shell marks when
 the shell emits them (the exit code comes from the finish mark); without the
 marks it treats quiet output as the end of the command, and a timeout answers
 with `completed: false` and what arrived. `ai.mcp.run_timeout_ms` is the
@@ -43,6 +45,8 @@ The same operations are on the command line:
 ```sh
 emt session run 3 -- echo hello
 emt session wait 3 --pattern READY
+emt session screen 3
+emt session key 3 ctrl+c
 ```
 
 ## What you see
