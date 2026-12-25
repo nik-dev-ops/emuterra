@@ -2723,9 +2723,12 @@ fn hit_scrollbar(
             .thumb(track.h, cfg.tree_row_height)
             .is_some()
     {
+        // The band may be wider than the bar, and it grows **inwards**: the window's
+        // own edge is on the other side.
+        let grab = cfg.scrollbar_grab.max(track.w);
         map.scrollbar = Some(Spot {
             hit: Hit::Scrollbar,
-            band: track,
+            band: Band::at(track.x + track.w - grab, track.y, grab, track.h),
         });
     }
     // The pill over the **active pane's** corner, as the painter draws it — one

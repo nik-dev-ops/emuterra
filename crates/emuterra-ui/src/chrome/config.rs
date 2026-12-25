@@ -399,6 +399,15 @@ pub struct ChromeConfig {
     /// the scale but [`scrollbar_track`], which clamps it to `terminal.padding_px`.
     pub scrollbar_width: f32,
 
+    /// The narrowest band the terminal's scrollbar can be **grabbed** by, in
+    /// physical pixels. The bar is drawn no wider for it.
+    ///
+    /// macOS keeps the last few points inside a window's edge for resizing the
+    /// window, and the bar stands in exactly those points: on a Retina screen it
+    /// is 3 points wide and no press ever reached it. Elsewhere the resize border
+    /// is outside the window, and the drawn bar is the band.
+    pub scrollbar_grab: f32,
+
     /// `terminal.scrollbar` — `auto`, `always` or `never`.
     ///
     /// A `String` and not an enum, and the reason is the same as [`Self::density`]'s
@@ -857,6 +866,11 @@ impl ChromeConfig {
             // bar that is not drawn, which is what `terminal.scrollbar = "never"` is for
             // and this is not).
             scrollbar_width: num("ui.scrollbar_width").max(0.0),
+            scrollbar_grab: if cfg!(target_os = "macos") {
+                12.0 * scale
+            } else {
+                0.0
+            },
             scrollbar: s.str_or_default("terminal.scrollbar").to_string(),
             scrollbar_fade_ms: num("terminal.scrollbar_fade_ms").max(0.0) as u64,
             // `get_int` and not `get_num(..) as usize`: a `f32` narrowed to a count of

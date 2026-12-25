@@ -7856,3 +7856,30 @@ fn a_table_dialog_takes_the_widths_a_person_dragged() {
         natural.band.w
     );
 }
+
+/// The band that grabs the terminal's scrollbar may be wider than the bar, and it
+/// grows into the terminal: past the bar is the window's edge, which macOS keeps
+/// for resizing the window.
+#[test]
+fn the_scrollbar_is_grabbed_by_a_band_wider_than_the_bar_where_the_edge_is_taken() {
+    let mut cfg = chrome_config();
+    let l = layout_with(&cfg, WINDOW);
+    let mut state = a_full_window_state(&[], &[], &[], &[], None, None);
+    state.home = None;
+    state.scrollbar = emuterra_ui::chrome::Scrollbar {
+        history: 400,
+        rows: 24,
+        viewport_top: 200,
+        unseen: 0,
+        visible: true,
+    };
+    let track = emuterra_ui::chrome::scrollbar_track(&l, &cfg);
+    let right = track.x + track.w;
+    let y = track.y + track.h * 0.5;
+    for (grab, reaches) in [(0.0, track.w), (24.0, 24.0)] {
+        cfg.scrollbar_grab = grab;
+        let map = emuterra_ui::chrome::hit_map(&inter(), &l, &cfg, &state, 0.0);
+        assert_eq!(map.hit_test(right - reaches + 1.0, y), Hit::Scrollbar);
+        assert_ne!(map.hit_test(right - reaches - 1.0, y), Hit::Scrollbar);
+    }
+}
