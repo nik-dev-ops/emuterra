@@ -33,6 +33,7 @@ toolbar.view = View
 toolbar.split = Split
 toolbar.multi-exec = MultiExec
 toolbar.tunneling = Tunnels
+toolbar.close-all-tabs = Close all
 toolbar.settings = Settings
 toolbar.help = Help
 toolbar.exit = Exit
@@ -42,6 +43,7 @@ toolbar.view-tooltip = Open display and pane view options.
 toolbar.split-tooltip = Choose a split layout for the current terminal.
 toolbar.multi-exec-tooltip = Select terminals for parallel command input.
 toolbar.tunneling-tooltip = Manage SSH port forwards and tunnels.
+toolbar.close-all-tabs-tooltip = Close every tab. The window stays open.
 toolbar.settings-tooltip = Change application and terminal settings.
 toolbar.help-tooltip = Open help, commands, and application information.
 tab.new-local-shell = New local shell
@@ -56,6 +58,7 @@ menu-terminal.new-window = New window
 menu-terminal.commands = Commands…
 menu-terminal.shell-integration = Shell integration…
 menu-terminal.close-tab = Close tab
+menu-terminal.close-all-tabs = Close all tabs
 menu-terminal.exit = Exit
 menu-sessions.new-session = New session…
 menu-sessions.manage-hosts = Manage hosts…
@@ -163,6 +166,7 @@ context.up = Up
 context.broadcast-to-this-tab = Broadcast to this tab
 context.tab-move-to-new-window = Move to new window
 context.close-tab = Close tab
+context.close-all-tabs = Close all tabs
 context.reopen-closed-tab = Reopen closed tab
 context.rename-tab = Rename tab…
 context.tab-colour = &Tab color
@@ -276,6 +280,8 @@ session.reconnect-button = Reconnect
 session.connect-button = Connect
 close-tab.confirm-title = Close this tab?
 close-tab.confirm-text = The tab holds a live connection. Closing it ends the session.
+close-all-tabs.confirm-title = Close all tabs?
+close-all-tabs.confirm-text = At least one tab holds a live connection. Closing the tabs ends those sessions. The window stays open.
 
 # The forwarding question.
 agent-forward.heading = Forward your agent to { $host }?
@@ -4520,9 +4526,9 @@ settings-doc-ui-sidebar_max_fraction = The widest the sidebar may be dragged, as
 settings-doc-ui-sidebar_collapsed = Collapse the sidebar to nothing; the side-tab strip stays.
 settings-doc-ui-sidebar_auto_collapse = Collapse the sidebar by itself when the window is narrow, and restore the width you left when it grows back.
 settings-doc-ui-sidebar_source = What the sidebar lists: the bookmarks you chose, or the bookmarks and every host of ~/.ssh/config.
-settings-doc-ui-sidebar_sort = Manual | name | name-desc | host — how the sidebar orders hosts and folders: your own order (drag and drop), by name A–Z or Z–A (natural, case-insensitive), or hosts by host name.
+settings-doc-ui-sidebar_sort = How the sidebar orders hosts and folders: your own order (drag and drop), by name A–Z or Z–A, or hosts by address.
 settings-doc-ui-sidebar_folders_first = List a folder's sub-folders above its hosts in the sidebar.
-settings-doc-ui-sidebar_filter_mode = Fuzzy | substring — how the sidebar's search matches: "substring" is a case-insensitive substring of the name or of the host address; "fuzzy" also accepts a subsequence of the name, scored by contiguous runs and a word-start bonus.
+settings-doc-ui-sidebar_filter_mode = How the sidebar's search matches: only the exact letters you type in a name or address, or also names that hold those letters with others between them.
 settings-doc-ui-sidebar_import_offered = Whether the one-time offer to import the hosts the sidebar used to show has been made; the window writes it so the offer is made once.
 settings-doc-ui-onboarding_started = Whether the optional first-run guide was started.
 settings-doc-ui-onboarding_do_not_show = Whether the optional first-run guide is hidden automatically.
@@ -4557,13 +4563,13 @@ settings-doc-ui-status_time_bg = The colour of the clock in the status strip.
 settings-doc-ui-status_path_bg = The colour of the path in the status strip.
 settings-doc-ui-text_primary = The colour of the window's own text.
 settings-doc-ui-text_muted = The colour of the window's secondary text.
-settings-doc-ui-font_family = The chrome's font family; empty = the bundled Inter.
+settings-doc-ui-font_family = The font of menus, buttons and dialogs. When empty, Inter, which comes with the program.
 settings-doc-ui-text_on_accent = The colour of text drawn on an accent colour.
 settings-doc-ui-accent = The one accent colour: selection, active tab, focus.
 
 # terminal
-settings-doc-terminal-font_family = Font family; empty = the bundled JetBrains Mono; a proportional face is refused.
-settings-doc-terminal-font_fallback = Comma-separated families drawn from, after the bundled JetBrains Mono, for a character the terminal font lacks (tick marks, braille); empty = the platform list; read the first time one is missing.
+settings-doc-terminal-font_family = The terminal's font. Only fixed-width fonts can be used; when empty, JetBrains Mono, which comes with the program.
+settings-doc-terminal-font_fallback = Fonts used for characters the terminal font does not have, separated by commas. When empty, the program chooses.
 settings-doc-terminal-font_size = The terminal's font size, in points.
 settings-doc-terminal-px_per_pt = Device pixels per point (96/72 at 100% scale).
 settings-doc-terminal-atlas_dim = Glyph atlas edge in pixels; the texture is dim² R8.
@@ -4666,9 +4672,9 @@ settings-doc-terminal-clipboard_clear_s = How long a password copied from the ho
 settings-doc-terminal-underlines = Which underlines the terminal draws: "none", "distinct" (only underlines that differ from links) or "all".
 settings-doc-terminal-url_detection = Whether a URL in the output is made clickable.
 settings-doc-terminal-palette = The terminal's sixteen ANSI colours, its text, background and cursor; drawn from the window's own theme table.
-settings-doc-terminal-foreground = Main text; empty = the palette's own text colour.
-settings-doc-terminal-background = Background; empty = the palette's own background colour.
-settings-doc-terminal-cursor_color = Cursor colour; empty = the palette's own cursor colour.
+settings-doc-terminal-foreground = Colour of ordinary text. When empty, the colour of the terminal's palette.
+settings-doc-terminal-background = Colour behind the text. When empty, the colour of the terminal's palette.
+settings-doc-terminal-cursor_color = Colour of the cursor. When empty, the colour of the terminal's palette.
 settings-doc-terminal-selection_color = Background colour of selected text, as #rrggbb; empty uses the theme's colour.
 settings-doc-terminal-search_current = Currently found search position.
 settings-doc-terminal-search_match = How the other matches of a search are shown.
@@ -4720,7 +4726,7 @@ settings-doc-ssh-remote_keys_max_accounts = How many accounts of a server the se
 settings-doc-ssh-remote_keys_backups = How many backups of an authorized_keys file Emuterra keeps on the server after an edit (only its own backups are ever removed).
 settings-doc-ssh-remote_keys_parallel = How many hosts of a folder the server-keys preview reads at the same time.
 settings-doc-ssh-keygen_type = The kind of key a rotation generates.
-settings-doc-ssh-key_scope = Group = the hosts directly in one sidebar folder share one key; host = a key per host.
+settings-doc-ssh-key_scope = Whether the hosts directly in one sidebar folder share one key, or each host has its own.
 
 # secrets
 settings-doc-secrets-vault-idle_lock_seconds = How many seconds an unlocked vault may sit unused before it locks itself; 0 never locks it.
@@ -4913,7 +4919,7 @@ settings-doc-serial-reconnect_delay_ms = How long the window waits before it ope
 
 # update
 settings-doc-update-url = The base URL of the update server; empty means no check and no request.
-settings-doc-update-channel = Stable | beta — the channel the update server is asked for.
+settings-doc-update-channel = Which versions the program looks for: finished ones, or also beta versions.
 settings-doc-update-check = Whether the program checks for a new version on its own; a check you ask for is never blocked by it.
 settings-doc-update-check_interval_h = The hours between two checks.
 settings-doc-update-keep_previous = Whether the replaced version is kept, so that a version that never starts can be rolled back.
@@ -5269,6 +5275,7 @@ status.settings-broken-kept = The settings file was damaged — a copy is kept a
 popup-help-toggle = Show or hide help
 popup.steps-disclosure = What happens, step by step
 status.no-closed-tab = There is no closed tab to reopen.
+status.no-tabs-to-close = There are no tabs to close.
 status.closed-tab-unavailable = This tab could not be restored.
 
 # **clap's own words**.

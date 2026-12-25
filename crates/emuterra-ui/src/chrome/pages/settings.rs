@@ -22,7 +22,7 @@ pub struct SettingsPageView<'a> {
 }
 
 pub(crate) fn settings_page_hits(view: &SettingsPageView<'_>) -> Vec<Spot> {
-    use crate::settings_page::PAGE_BUTTONS;
+    use crate::settings_page::SETTINGS_BUTTONS;
 
     let layout = view.layout;
     let mut hits: Vec<Spot> = Vec::new();
@@ -212,10 +212,10 @@ pub(crate) fn settings_page_hits(view: &SettingsPageView<'_>) -> Vec<Spot> {
         }
     }
 
-    // The three foot buttons, each in the slot the layout kept for it — a slot is
+    // The foot buttons, each in the slot the layout kept for it — a slot is
     // `None` only when the foot is too narrow for that button, and a button that is
     // not drawn is not a target.
-    for (slot, button) in layout.foot_buttons.iter().zip(PAGE_BUTTONS) {
+    for (slot, button) in layout.foot_buttons.iter().zip(SETTINGS_BUTTONS) {
         if let Some(band) = slot {
             hits.push(Spot {
                 hit: Hit::SettingsButton(button),
@@ -268,7 +268,7 @@ pub fn paint_settings_page(
     clippy::too_many_arguments,
     reason = "paints one part of the page from the same inputs as the whole"
 )]
-/// The left category list, the heading and the page's close control.
+/// The left category list and the heading.
 fn paint_page_nav(
     m: &Measurer,
     c: &mut Chrome,
@@ -422,11 +422,6 @@ fn paint_page_nav(
         );
         push_page_label(c, m, &band, &text, look.text, FaceId::UI);
     }
-
-    // The page's **close control** — the `✕` at the strip's right end. The
-    // strip is the page's header, and the cross is the same one the window's
-    // tab carries.
-    paint_page_close(c, cfg, &layout.close, icons, state);
 }
 
 #[allow(
@@ -453,6 +448,14 @@ fn paint_page_search(
         cfg,
         &layout.search.well,
         page.focus == crate::settings_page::PageFocus::Search,
+    );
+    icon_quad(
+        c,
+        icons,
+        crate::icons::IconId("search"),
+        layout.search_icon.x,
+        layout.search_icon.y,
+        layout.search_icon.w,
     );
     // The **field's** display, and its caret: the value goes
     // through `Field::display` — the one projection every field in this window is
@@ -497,8 +500,7 @@ fn paint_page_search(
         // An empty sunken box is a box nobody knows the use of,
         // so the field says what it is. The placeholder is the **catalogue's**
         // word in the **muted** colour, so it reads as a hint and not as a
-        // value; there is no magnifier icon, because two ways to say one thing
-        // is one too many.
+        // value.
         let placeholder = crate::settings_page::search_placeholder();
         push_page_label(
             c,
@@ -753,8 +755,13 @@ fn paint_page_row(
                 );
                 plate(c, &around, &crate::look::surface_for(interaction, cfg), cfg);
             }
-            fill(c, &sw, tint);
-            paint_edge(c, &sw, crate::look::Edge::Sunken, tint, None, cfg);
+            // One hairline rim in the border's colour, so a chip as dark as the page
+            // is still a chip.
+            c.rects.push(
+                Rect::solid(sw.x, sw.y, sw.w, sw.h, tint)
+                    .bordered(crate::look::FormTokens::from(cfg).hairline, cfg.border)
+                    .rounded(cfg.corner_radius),
+            );
         }
         // The **focused control** carries the focus ring: only the control
         // the keyboard is on is ringed — never the whole row, whose label
@@ -818,9 +825,10 @@ fn paint_page_row(
         // painter draws them one under the other.
         let lines = crate::chrome::wrap_row_text(help_m, doc, row_layout.doc.w);
         let line_h = help_m.line_height();
-        if row_layout.doc_lines == 1 && lines.len() > 1 {
-            // **Collapsed**: one line, cut with an
-            // ellipsis; the disclosure opens the full sentence.
+        if row_layout.doc_lines == 0 {
+            // Collapsed: the sentence is the row's tooltip.
+        } else if row_layout.doc_lines == 1 && lines.len() > 1 {
+            // One line beside a message, cut with an ellipsis.
             let band = Band::at(row_layout.doc.x, row_layout.doc.y, row_layout.doc.w, line_h);
             push_page_label(
                 c,
@@ -1040,7 +1048,7 @@ fn paint_page_foot(
     state: &ChromeState<'_>,
 ) {
     // It is a **one pixel** `divider` rule on top, **twelve** pixels of padding
-    // and the three buttons right-aligned in the order **OK · Cancel · Apply**,
+    // and the buttons right-aligned in the order **OK · Cancel**,
     // with *OK* — the page's primary action — first of the right-aligned group.
     //
     // The rule is the foot's **own top edge**, so the rule and a button's
@@ -1075,7 +1083,7 @@ fn paint_page_foot(
     for (slot, button) in layout
         .foot_buttons
         .iter()
-        .zip(crate::settings_page::PAGE_BUTTONS)
+        .zip(crate::settings_page::SETTINGS_BUTTONS)
     {
         let Some(band) = slot else {
             continue;

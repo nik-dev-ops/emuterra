@@ -37,9 +37,9 @@ pub struct PageLayout {
     pub content: Band,
     /// The category's **heading** — one title-size line at the top of the content.
     pub heading: Band,
-    /// The page's **close control** — the `✕` at the search line's right end.
-    pub close: Band,
-    /// The search field, full width of the content (less the close control).
+    /// The magnifier at the left end of the search field's well.
+    pub search_icon: Band,
+    /// The search field, full width of the content.
     pub search: widgets::Field,
     /// The Keyboard section's link to the Keybindings dialog, at the heading's
     /// right end while the title's text and the link both fit the line, and on
@@ -64,18 +64,18 @@ pub struct PageLayout {
     /// draws, cut to the plate's height, each naming the hit's place in the
     /// **whole** list ([`PageHitLayout::index`]).
     pub hit_rows: Vec<PageHitLayout>,
-    /// The foot: two sentences and three buttons.
+    /// The foot: its sentence and its buttons.
     pub foot: Band,
     /// The foot's sentence, from the foot's left edge to the first button. The
     /// painter ellipsizes the page's words into it; the layout measures the bar
     /// that is left, not the sentence, because the sentence comes from the
     /// catalogue at paint time and its place does not depend on its length.
     pub foot_sentence: Band,
-    /// The foot's three buttons, each in its `PAGE_BUTTONS` slot, left to right:
-    /// **OK · Cancel · Apply**. A slot is `None` only when the foot is too narrow
+    /// The foot's buttons, each in its `SETTINGS_BUTTONS` slot, left to right:
+    /// **OK · Cancel**. A slot is `None` only when the foot is too narrow
     /// for that button — the slot is kept so a dropped button cannot renumber the
     /// others.
-    pub foot_buttons: [Option<Band>; PAGE_BUTTONS.len()],
+    pub foot_buttons: [Option<Band>; SETTINGS_BUTTONS.len()],
     /// The property page: the visible area, without the scrollbar when one is
     /// drawn.
     pub property: Band,
@@ -146,7 +146,7 @@ impl PageLayout {
         self.foot_buttons
             .iter()
             .position(|slot| slot.is_some_and(|band| band.contains((x, y))))
-            .map(|index| chrome::Hit::SettingsButton(PAGE_BUTTONS[index]))
+            .map(|index| chrome::Hit::SettingsButton(SETTINGS_BUTTONS[index]))
     }
 
     /// The scroll that shows row `index` **whole** on the page, or `None` when the

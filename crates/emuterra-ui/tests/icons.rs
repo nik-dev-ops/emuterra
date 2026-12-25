@@ -330,10 +330,28 @@ fn the_label_size_is_ui_toolbar_label_px_and_moves_with_it() {
         let scaled = ChromeConfig::from_settings(&s);
         let (c, map) = painted(scaled);
         let labels = toolbar_labels_px(&c, &map);
+        // At 1.5 the 816 px window has no room for every button, and *Close all*
+        // is the one that gives way: Settings and Help are still there.
+        let dropped = usize::from(key == "ui.ui_scale");
         assert_eq!(
             labels.len(),
-            small_labels.len(),
+            small_labels.len() - dropped,
             "{key} = {wanted} changed how many labels the toolbar draws"
+        );
+        let drawn: Vec<Option<&str>> = map
+            .toolbar
+            .iter()
+            .map(|spot| match spot.hit {
+                emuterra_ui::chrome::Hit::ToolbarButton(index) => {
+                    emuterra_ui::chrome::toolbar_key(index)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(drawn.contains(&Some("toolbar.settings")) && drawn.contains(&Some("toolbar.help")));
+        assert_eq!(
+            drawn.contains(&Some("toolbar.close-all-tabs")),
+            dropped == 0
         );
         for (y, px) in &labels {
             assert_eq!(

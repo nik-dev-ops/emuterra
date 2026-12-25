@@ -586,6 +586,10 @@ impl TerminalApp {
                 }
                 true
             }
+            chrome::ChromeAction::CloseAllTabs => {
+                self.close_all_tabs();
+                true
+            }
             chrome::ChromeAction::NewLocalSession => self.open_local_tab(),
             chrome::ChromeAction::NewWindow => {
                 self.request_new_window();
@@ -1834,6 +1838,9 @@ impl TerminalApp {
                     let strip = crate::tabs::tab_of_session(self.home_tab(), tab);
                     self.close_tab(strip);
                 }
+            }
+            A::TabCloseAll => {
+                self.close_all_tabs();
             }
             A::TabReopenClosed => {
                 self.reopen_closed_tab();

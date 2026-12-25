@@ -53,9 +53,9 @@ pub struct TerminalPreview {
     /// The line height in pixels — the glyph size times the terminal's own
     /// `terminal.line_height`.
     pub line_px: f32,
-    /// The text's colour, in the chrome's own sRGB.
+    /// The text's colour, in the chrome's own linear space.
     pub foreground: [f32; 4],
-    /// The well's colour, in the chrome's own sRGB.
+    /// The well's colour, in the chrome's own linear space.
     pub background: [f32; 4],
     /// The sample lines.
     pub lines: &'static [&'static str],
@@ -115,20 +115,13 @@ pub fn terminal_preview(
     // The terminal's own colours — the palette with the two overrides — read
     // through the **same** function the grid is drawn with.
     let palette = emuterra_termgpu::palette::configured(&image);
-    let (r, g, b) = palette.fg().channels();
-    let foreground = [
-        f32::from(r) / 255.0,
-        f32::from(g) / 255.0,
-        f32::from(b) / 255.0,
-        1.0,
-    ];
-    let (r, g, b) = palette.bg().channels();
-    let background = [
-        f32::from(r) / 255.0,
-        f32::from(g) / 255.0,
-        f32::from(b) / 255.0,
-        1.0,
-    ];
+    let linear = |(r, g, b): (u8, u8, u8)| {
+        let [r, g, b] =
+            [r, g, b].map(|c| emuterra_session::colour::srgb_to_linear(f32::from(c) / 255.0));
+        [r, g, b, 1.0]
+    };
+    let foreground = linear(palette.fg().channels());
+    let background = linear(palette.bg().channels());
 
     TerminalPreview {
         font_pt,

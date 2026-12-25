@@ -902,7 +902,7 @@ fn measured_tables() -> [(Rows, &'static str, usize, usize); 10] {
         (Rows::TreeEmpty, "TreeEmpty", 7, 1),
         (Rows::SftpRow, "SftpRow", 13, 3),
         (Rows::SftpEmpty, "SftpEmpty", 6, 1),
-        (Rows::Tab, "Tab", 6, 1),
+        (Rows::Tab, "Tab", 7, 1),
         (Rows::Split, "Split", 7, 2),
     ]
 }
@@ -1009,8 +1009,9 @@ fn the_context_menus_draw_twenty_rules_for_their_eighty_eight_items() {
     }
     // 86: the host menus lost *Connection settings…*, a second editor of the
     // host the sheet already edits. 94 and 21: the tree's empty-space menu
-    // gained its four *Sort by* rows, one group under a rule.
-    assert_eq!(items_total, 94, "the ten tables' items");
+    // gained its four *Sort by* rows, one group under a rule. 95: the tab's menu
+    // gained *Close all tabs*.
+    assert_eq!(items_total, 95, "the ten tables' items");
     assert_eq!(
         rules_total, 21,
         "the ten tables' rules: twenty-two authored boundaries, and two single-row groups \

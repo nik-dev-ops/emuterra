@@ -1330,11 +1330,9 @@ impl TerminalApp {
             PageButton::Cancel => self.settings_cancel(),
             PageButton::Apply => self.settings_apply(),
         };
-        // OK is the classic property sheet's *commit and close*; the page is a tab, so
-        // leaving is closing its tab. Apply and Cancel cleared the flag, so neither
-        // closes anything — and the cross and another tab never set it, because they
-        // do not lose a pending value.
-        if self.settings_page.leave_requested {
+        // OK keeps the changes and *Cancel* drops them, and both leave: the page is
+        // a tab, so leaving is closing its tab. An OK with a refused value stays.
+        if self.settings_page.leave_requested || button == PageButton::Cancel {
             self.close_settings_tab();
         }
         wrote

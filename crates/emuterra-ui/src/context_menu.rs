@@ -94,6 +94,8 @@ pub enum ContextAction {
     TabBroadcast,
     /// Close the tab the menu was opened on.
     TabClose,
+    /// Close every tab of the window; the window stays open.
+    TabCloseAll,
     /// Reopen the most recently closed session tab.
     TabReopenClosed,
     /// Rename the tab whose menu is open.
@@ -1093,7 +1095,7 @@ pub const SFTP_EMPTY_ITEMS: [ContextItem; 6] = merged(SFTP_EMPTY_ITEMS_BOUNDARIE
 /// The **tab's** menu, opened by a right click on a session tab.
 ///
 /// The session-tab actions: broadcast selection, moving the tab to a new window,
-/// reopening the most recently closed tab, and closing the current tab. The first row is a
+/// reopening the most recently closed tab, closing the current tab and closing them all. The first row is a
 /// **toggle** and reserves the marker column; whether it is on is the window's
 /// state (`ContextMenuState::checked_rows`), not this table's.
 ///
@@ -1101,7 +1103,7 @@ pub const SFTP_EMPTY_ITEMS: [ContextItem; 6] = merged(SFTP_EMPTY_ITEMS_BOUNDARIE
 /// is closed whole through [`crate::app::TerminalApp::close_pane`] and there is no
 /// "close the others" rule to reach), and a menu row with no behaviour is the dead
 /// row this project removes.
-const TAB_ITEMS_BOUNDARIES: [ContextItem; 6] = [
+const TAB_ITEMS_BOUNDARIES: [ContextItem; 7] = [
     ContextItem::without_chord("context.broadcast-to-this-tab", ContextAction::TabBroadcast)
         .marked()
         .with_mnemonic('B'),
@@ -1120,11 +1122,13 @@ const TAB_ITEMS_BOUNDARIES: [ContextItem; 6] = [
         .with_submenu()
         .with_mnemonic('T'),
     ContextItem::without_chord("context.close-tab", ContextAction::TabClose).with_mnemonic('C'),
+    ContextItem::without_chord("context.close-all-tabs", ContextAction::TabCloseAll)
+        .with_mnemonic('l'),
 ];
 
 /// The tab's menu that the window draws: the boundaries above with the **merge
 /// rule** applied (`merged`).
-pub const TAB_ITEMS: [ContextItem; 6] = merged(TAB_ITEMS_BOUNDARIES);
+pub const TAB_ITEMS: [ContextItem; 7] = merged(TAB_ITEMS_BOUNDARIES);
 
 /// The **tunnel row**'s menu: a right click on a tunnel in the Tools tab.
 const TUNNEL_ITEMS_BOUNDARIES: [ContextItem; 5] = [

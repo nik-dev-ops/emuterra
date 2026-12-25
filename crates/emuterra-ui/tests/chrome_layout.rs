@@ -1629,6 +1629,7 @@ fn the_toolbar_keeps_its_semantic_groups_without_painted_separators() {
                 "toolbar.split",
                 "toolbar.multi-exec",
                 "toolbar.tunneling",
+                "toolbar.close-all-tabs",
             ],
         ),
         (
@@ -1665,9 +1666,9 @@ fn the_toolbar_keeps_its_semantic_groups_without_painted_separators() {
         .collect();
     assert_eq!(
         boundaries,
-        vec![1, 6],
+        vec![1, 7],
         "the table puts the second group's first button at {boundaries:?}; the three runs \
-         above are Session, Sessions..Tunneling, Settings..Exit"
+         above are Session, Sessions..Close all, Settings..Help"
     );
 
     let painted_labels: Vec<_> = c
@@ -3663,8 +3664,8 @@ fn page_rects(
 /// The **focus ring is the control's**, never the **row's**.
 ///
 /// The second half of the rule is the **padding**: the ring is drawn around the
-/// control's own band, so the text inside a control has to be at least six
-/// pixels inside it — or the ring touches the words.
+/// control's own band, so the text inside a control has to be the page's
+/// padding inside it — or the ring touches the words.
 #[test]
 fn the_focus_ring_is_the_control_and_never_the_row() {
     let near = |a: f32, b: f32| (a - b).abs() < 0.51;
@@ -3729,8 +3730,9 @@ fn the_focus_ring_is_the_control_and_never_the_row() {
         "the focused control wears no focus ring at all"
     );
 
-    // 3. **No text touches a frame**: the control's own text is at least six
-    //    pixels inside the control's band, so the ring cannot reach it.
+    // 3. **No text touches a frame**: the control's own text is at least the
+    //    page's own padding inside the control's band, and the ring is drawn
+    //    outside that band, so the ring cannot reach it.
     let text = match &row.control {
         emuterra_ui::settings_page::PageControl::Combo(combo) => combo.label,
         emuterra_ui::settings_page::PageControl::Field(field) => field.text,
@@ -3741,7 +3743,11 @@ fn the_focus_ring_is_the_control_and_never_the_row() {
         .min(text.y - control.y)
         .min((control.y + control.h) - (text.y + text.h));
     assert!(
-        inner >= 6.0,
+        inner
+            >= emuterra_ui::settings_page::page_density(&cfg)
+                .density
+                .pad_px(cfg.spacing_unit)
+                - 0.01,
         "the control's text is {inner} px inside its frame — the ring would touch it"
     );
 }
@@ -3892,14 +3898,14 @@ fn no_help_line_of_the_settings_page_is_ellipsized_at_1169_by_635_or_1500_by_900
     let mut wrapped = 0usize;
     for window in [(1169u32, 635u32), (1500, 900)] {
         for category in emuterra_session::sections::SECTIONS.iter() {
-            // The page as it opens: nobody has touched the help disclosure.
+            // The page with its help open, which is where every sentence is read.
             let (cfg, pl, _page, groups, c, baseline) = a_painted_settings_page_configured_in(
                 category,
                 &emuterra_session::Settings::default(),
                 0,
                 window,
                 None,
-                |_| {},
+                |page| page.help_expanded = true,
             );
             let labels = &c.labels[baseline.1..];
             let font = a_font();
@@ -4823,14 +4829,13 @@ fn the_category_list_rows_do_not_overlap_and_only_the_selected_has_the_band() {
 }
 
 // ---------------------------------------------------------------------------
-// The Settings page's foot: Cancel · Apply · OK
+// The Settings page's foot: OK · Cancel
 // ---------------------------------------------------------------------------
 
-/// **Cancel · Apply · OK** — the secondary actions first and the **primary**
-/// action last and rightmost.
+/// **OK · Cancel** — the **primary** action first.
 #[test]
-fn the_settings_pages_foot_buttons_are_right_aligned_ok_cancel_apply() {
-    use emuterra_ui::settings_page::{PageButton, PAGE_BUTTONS};
+fn the_settings_pages_foot_buttons_are_right_aligned_ok_cancel() {
+    use emuterra_ui::settings_page::{PageButton, SETTINGS_BUTTONS};
 
     let near = |a: f32, b: f32| (a - b).abs() < 0.51;
     let (cfg, pl, _page, _groups, _c, _baseline) = a_painted_settings_page("Terminal");
@@ -4841,24 +4846,23 @@ fn the_settings_pages_foot_buttons_are_right_aligned_ok_cancel_apply() {
     let tokens = emuterra_ui::look::FormTokens::from(&cfg);
 
     assert_eq!(
-        PAGE_BUTTONS,
-        [PageButton::Ok, PageButton::Cancel, PageButton::Apply],
+        SETTINGS_BUTTONS,
+        [PageButton::Ok, PageButton::Cancel],
         "the buttons are not in the expected order"
     );
     let buttons: Vec<emuterra_ui::chrome::Band> =
         pl.foot_buttons.iter().flatten().copied().collect();
     assert_eq!(
         buttons.len(),
-        3,
-        "the foot draws {} of the page's three buttons at 1400 px",
+        2,
+        "the foot draws {} of the page's two buttons at 1400 px",
         buttons.len()
     );
-    let labels: Vec<String> = PAGE_BUTTONS.iter().map(|b| PageButton::label(*b)).collect();
-    assert_eq!(
-        labels,
-        ["OK", "Cancel", "Apply"],
-        "the labels are the catalogue's"
-    );
+    let labels: Vec<String> = SETTINGS_BUTTONS
+        .iter()
+        .map(|b| PageButton::label(*b))
+        .collect();
+    assert_eq!(labels, ["OK", "Cancel"], "the labels are the catalogue's");
     // **OK is the primary action** and it is the **first** one — the Windows
     // order.
     assert_eq!(
@@ -4869,15 +4873,11 @@ fn the_settings_pages_foot_buttons_are_right_aligned_ok_cancel_apply() {
         PageButton::Cancel.role(),
         emuterra_ui::modal::ButtonRole::Secondary
     );
-    assert_eq!(
-        PageButton::Apply.role(),
-        emuterra_ui::modal::ButtonRole::Secondary
-    );
 
-    // Right-aligned: `Apply`'s right edge is the foot's, and each button is as
+    // Right-aligned: `Cancel`'s right edge is the foot's, and each button is as
     // wide as its own localised label plus the page's padding.
     let foot = pl.foot;
-    let last = buttons[2];
+    let last = buttons[1];
     assert!(
         near(last.x + last.w, foot.x + foot.w - tokens.foot_pad),
         "Apply does not end on the foot's right edge: {last:?} in {foot:?}"
@@ -5010,12 +5010,12 @@ fn a_click_on_the_foot_answers_that_button() {
 
     let (cfg, pl, _page, _groups, _c, _baseline) = a_painted_settings_page("Terminal");
     let _ = cfg;
-    for button in emuterra_ui::settings_page::PAGE_BUTTONS {
-        let index = emuterra_ui::settings_page::PAGE_BUTTONS
+    for button in emuterra_ui::settings_page::SETTINGS_BUTTONS {
+        let index = emuterra_ui::settings_page::SETTINGS_BUTTONS
             .iter()
             .position(|candidate| *candidate == button)
             .expect("the button is one of the foot's");
-        let band = pl.foot_buttons[index].expect("the foot is wide enough for all three");
+        let band = pl.foot_buttons[index].expect("the foot is wide enough for both");
         assert_eq!(
             pl.button_at(band.x + band.w * 0.5, band.y + band.h * 0.5),
             Some(Hit::SettingsButton(button)),

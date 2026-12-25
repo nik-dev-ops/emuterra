@@ -46,7 +46,7 @@ use emuterra_ui::settings_page::shown_default;
 use emuterra_ui::settings_page::{
     category_title, hits_window_start, page_layout, page_scroll_at_rail_y, page_thumb, rows_for,
     search_hits, search_window, PageButton, PageControl, PageFocus, PageGroup, PageLayout, PageRow,
-    PageRowLayout, PageStop, PageWidget, RowMessage, SettingsPage, PAGE_BUTTONS,
+    PageRowLayout, PageStop, PageWidget, RowMessage, SettingsPage, SETTINGS_BUTTONS,
 };
 use emuterra_ui::type_scale::on_grid;
 use emuterra_ui::widgets;
@@ -1352,7 +1352,6 @@ fn layout_bands(layout: &PageLayout) -> Vec<(&'static str, Band, bool)> {
         ("search text", layout.search.text, true),
         // The page's **close control**: the `✕` beside the search, and it is
         // **inside** the page — so the grid rule is its rule too.
-        ("close", layout.close, true),
         ("foot", layout.foot, false),
         ("foot sentence", layout.foot_sentence, false),
         ("property", layout.property, true),
@@ -1412,20 +1411,19 @@ fn layout_bands(layout: &PageLayout) -> Vec<(&'static str, Band, bool)> {
 #[test]
 fn a_rows_height_is_the_vocabularys() {
     let _serial = one_at_a_time();
-    // One help line per row is what this test measures, so the help is collapsed
-    // (it opens expanded).
-    let fixture = Fixture::new("Terminal").with_page(|p| p.help_expanded = false);
+    // A row whose help is one line, with the help open.
+    let fixture = Fixture::new("Terminal").with_page(|p| p.help_expanded = true);
     let m = fixture.m();
     let row = fixture
         .layout
         .groups
         .iter()
         .flat_map(|group| &group.rows)
-        .next()
-        .expect("Terminal draws rows");
+        .find(|row| row.doc_lines == 1)
+        .expect("Terminal has a row with one line of help");
     assert_eq!(
         row.upper.h,
-        widgets::row_height(&m, &fixture.cfg),
+        widgets::row_height(&m, &emuterra_ui::settings_page::page_density(&fixture.cfg)),
         "the content row's height is not `widgets::row_height`'s"
     );
     assert_eq!(
@@ -1465,7 +1463,10 @@ fn a_section_shares_one_label_column_and_one_field_width() {
         let expected_width = emuterra_ui::settings_page::section_field_width(
             emuterra_ui::settings_page::section_available_width(
                 fixture.layout.property.w,
-                widgets::row_height(&fixture.m(), &fixture.cfg),
+                widgets::row_height(
+                    &fixture.m(),
+                    &emuterra_ui::settings_page::page_density(&fixture.cfg),
+                ),
                 emuterra_ui::settings_page::section_default_line_width(
                     &fixture.groups,
                     &fixture
@@ -1473,6 +1474,8 @@ fn a_section_shares_one_label_column_and_one_field_width() {
                         .with_px(emuterra_ui::settings_page::help_px(&fixture.m())),
                     &fixture.cfg,
                 ),
+                fixture.cfg.density.pad_px(fixture.cfg.spacing_unit),
+                fixture.cfg.density.gap_px(fixture.cfg.spacing_unit),
                 &fixture.cfg,
             ),
             expected_column,
@@ -1510,19 +1513,14 @@ fn a_section_shares_one_label_column_and_one_field_width() {
                             fixture.layout.property.x,
                             expected_column
                         );
-                        // The layout reserves `button_gap`
-                        // between each select and the section's Reset column.
-                        // `expected_width` already reserves the density gap
-                        // before Reset, so only the difference narrows a select.
-                        let reset_gap = fixture.cfg.density.gap_px(fixture.cfg.spacing_unit);
-                        let expected_combo_width = expected_width - tokens.button_gap + reset_gap;
+                        // The room before the Reset column is already out of
+                        // `expected_width`, so a select is as wide as a field.
                         assert!(
-                            (combo.well.w - expected_combo_width).abs() < 0.51,
+                            (combo.well.w - expected_width).abs() < 0.51,
                             "`{category}`: the select of `{}` is {} wide, not the section's \
-                             field width {expected_width} minus the Reset gap {}",
+                             field width {expected_width}",
                             row.key,
-                            combo.well.w,
-                            tokens.button_gap
+                            combo.well.w
                         );
                     }
                     PageControl::Field(field) => {
@@ -1592,12 +1590,14 @@ fn a_fields_width_is_the_section_width() {
     let expected_width = emuterra_ui::settings_page::section_field_width(
         emuterra_ui::settings_page::section_available_width(
             fixture.layout.property.w,
-            widgets::row_height(&m, &fixture.cfg),
+            widgets::row_height(&m, &emuterra_ui::settings_page::page_density(&fixture.cfg)),
             emuterra_ui::settings_page::section_default_line_width(
                 &fixture.groups,
                 &m.with_px(emuterra_ui::settings_page::help_px(&m)),
                 &fixture.cfg,
             ),
+            fixture.cfg.density.pad_px(fixture.cfg.spacing_unit),
+            fixture.cfg.density.gap_px(fixture.cfg.spacing_unit),
             &fixture.cfg,
         ),
         emuterra_ui::settings_page::section_label_column(&fixture.groups, &m, &fixture.cfg),
@@ -1877,10 +1877,10 @@ fn the_category_list_has_a_fixed_width() {
     );
 }
 
-/// A narrow page collapses the menu to **icons only** and keeps each row's
-/// help to **one line**, with a disclosure that opens the full sentence.
+/// A narrow page collapses the menu to **icons only** and keeps the rows'
+/// help **closed**, with a disclosure that opens the full sentence.
 #[test]
-fn a_narrow_page_shows_icons_only_and_keeps_help_to_one_line() {
+fn a_narrow_page_shows_icons_only_and_keeps_the_help_closed() {
     let _serial = one_at_a_time();
     let narrow = Band {
         x: 0.0,
@@ -1888,9 +1888,7 @@ fn a_narrow_page_shows_icons_only_and_keeps_help_to_one_line() {
         w: 480.0,
         h: 800.0,
     };
-    // The help is open when the page opens; a person who collapses it
-    // gets one line per row.
-    let fx = Fixture::in_band("General", narrow).with_page(|p| p.help_expanded = false);
+    let fx = Fixture::in_band("General", narrow);
     assert!(fx.layout.nav.icons_only, "a narrow page shows icons only");
     assert!(
         fx.layout.nav.list.w < 120.0,
@@ -1903,7 +1901,7 @@ fn a_narrow_page_shows_icons_only_and_keeps_help_to_one_line() {
     );
     for group in &fx.layout.groups {
         for row in &group.rows {
-            assert_eq!(row.doc_lines, 1, "collapsed help is one line: {}", row.key);
+            assert_eq!(row.doc_lines, 0, "closed help takes no line: {}", row.key);
         }
     }
     let expanded = fx.with_page(|p| p.help_expanded = true);
@@ -1937,8 +1935,8 @@ fn the_help_disclosure_opens_and_closes_the_rows_help() {
     assert!(window.app.show_settings_page_section("General"));
     window.app.refresh_hits((1200, 800));
     assert!(
-        window.app.settings_page().help_expanded,
-        "the help starts open (facts are never cut)"
+        !window.app.settings_page().help_expanded,
+        "the help starts closed"
     );
     let disc = window
         .app
@@ -1952,8 +1950,8 @@ fn the_help_disclosure_opens_and_closes_the_rows_help() {
         .app
         .click_at(disc.x + disc.w / 2.0, disc.y + disc.h / 2.0);
     assert!(
-        !window.app.settings_page().help_expanded,
-        "the disclosure closed the help"
+        window.app.settings_page().help_expanded,
+        "the disclosure opened the help"
     );
     window.app.refresh_hits((1200, 800));
     let disc = window
@@ -1968,8 +1966,8 @@ fn the_help_disclosure_opens_and_closes_the_rows_help() {
         .app
         .click_at(disc.x + disc.w / 2.0, disc.y + disc.h / 2.0);
     assert!(
-        window.app.settings_page().help_expanded,
-        "the disclosure opened the help again"
+        !window.app.settings_page().help_expanded,
+        "the disclosure closed the help again"
     );
 }
 
@@ -2328,12 +2326,14 @@ fn a_combo_shares_the_sections_field_width() {
         let field_w = emuterra_ui::settings_page::section_field_width(
             emuterra_ui::settings_page::section_available_width(
                 fixture.layout.property.w,
-                widgets::row_height(&m, &fixture.cfg),
+                widgets::row_height(&m, &emuterra_ui::settings_page::page_density(&fixture.cfg)),
                 emuterra_ui::settings_page::section_default_line_width(
                     &fixture.groups,
                     &m.with_px(emuterra_ui::settings_page::help_px(&m)),
                     &fixture.cfg,
                 ),
+                fixture.cfg.density.pad_px(fixture.cfg.spacing_unit),
+                fixture.cfg.density.gap_px(fixture.cfg.spacing_unit),
                 &fixture.cfg,
             ),
             label_col,
@@ -3550,9 +3550,9 @@ fn the_category_titles_and_the_foot_sentence_are_the_catalogues() {
     );
 }
 
-/// A foot too narrow for all three buttons keeps each one's **slot**: the buttons
+/// A foot too narrow for both buttons keeps each one's **slot**: the buttons
 /// that fit still answer as themselves, so a dropped OK cannot make Cancel
-/// answer as OK (the right alignment walks from Apply's edge leftwards).
+/// answer as OK (the right alignment walks from Cancel's edge leftwards).
 #[test]
 fn a_narrow_foot_keeps_the_buttons_identities() {
     let _serial = one_at_a_time();
@@ -3573,7 +3573,7 @@ fn a_narrow_foot_keeps_the_buttons_identities() {
             .iter()
             .filter(|slot| slot.is_some())
             .count();
-        if fitting == 2 {
+        if fitting == 1 {
             found = Some((width, fixture));
             break;
         }
@@ -3590,13 +3590,13 @@ fn a_narrow_foot_keeps_the_buttons_identities() {
             fixture
                 .layout
                 .button_at(band.x + band.w * 0.5, band.y + band.h * 0.5),
-            Some(Hit::SettingsButton(PAGE_BUTTONS[index])),
+            Some(Hit::SettingsButton(SETTINGS_BUTTONS[index])),
             "{width} px: the button in slot {index} does not answer as itself"
         );
     }
     assert!(
-        slots[2].is_some(),
-        "{width} px: the right-aligned walk dropped Apply before the left-hand buttons"
+        slots[1].is_some(),
+        "{width} px: the right-aligned walk dropped Cancel before the left-hand buttons"
     );
 }
 
@@ -3867,7 +3867,8 @@ fn the_foots_grid_holds_at_a_larger_face_and_a_narrow_foot() {
         (PAGE, larger_face.clone(), "a larger face".to_string()),
         (PAGE, Settings::default(), "the default face".to_string()),
     ];
-    for width in (120..=320).step_by(4) {
+    // From the width one button of the larger face needs.
+    for width in (140..=320).step_by(4) {
         cases.push((
             Band {
                 x: 0.0,
@@ -3918,14 +3919,14 @@ fn the_foots_grid_holds_at_a_larger_face_and_a_narrow_foot() {
         if case == "a larger face" {
             assert_eq!(
                 present.len(),
-                PAGE_BUTTONS.len(),
+                SETTINGS_BUTTONS.len(),
                 "a larger face at the full page dropped a button, so the grid was not \
-                 checked over all three"
+                 checked over both"
             );
         }
         if case.starts_with("a narrowing") {
             narrow_buttons += present.len();
-            if present.len() < PAGE_BUTTONS.len() {
+            if present.len() < SETTINGS_BUTTONS.len() {
                 dropped_a_slot = true;
             }
         }
@@ -4257,52 +4258,42 @@ fn a_second_open_focuses_the_one_page() {
     assert_eq!(window.app.settings_tab_index(), Some(index));
 }
 
-/// **OK commits and closes; Apply commits and stays; Cancel discards and stays**, read through the window's own foot buttons.
+/// **OK commits and closes; Cancel discards and closes**, read through the window's own foot buttons.
 #[test]
-fn ok_closes_apply_and_cancel_stay() {
+fn ok_and_cancel_both_close_the_page() {
     let _serial = one_at_a_time();
-    for (door, closes) in [("OK", true), ("Apply", false), ("Cancel", false)] {
+    for (door, wrote) in [("OK", true), ("Cancel", false)] {
         let mut window = PageWindow::new();
         assert!(window.app.show_settings_page(), "{door}: the page opened");
         three_pending(&mut window.app);
         let index = window.app.settings_tab_index().expect("the page's index");
         window.app.press_settings_button(if door == "OK" {
             emuterra_ui::settings_page::PageButton::Ok
-        } else if door == "Apply" {
-            emuterra_ui::settings_page::PageButton::Apply
         } else {
             emuterra_ui::settings_page::PageButton::Cancel
         });
-        assert_eq!(
-            window.app.settings_tab_index().is_some(),
-            !closes,
-            "{door}: the page's tab"
+        assert!(
+            !window.app.settings_page().is_dirty(),
+            "{door} left a pending value"
         );
-        match door {
-            "OK" => assert!(
-                !window.app.settings_page().is_dirty(),
-                "OK left a pending value and still closed the page"
-            ),
-            "Apply" => assert!(
-                !window.app.settings_page().is_dirty(),
-                "Apply left the pending values"
-            ),
-            _ => assert!(
-                !window.app.settings_page().is_dirty(),
-                "Cancel left a pending value"
-            ),
-        }
-        if closes {
-            assert!(
-                !window.app.settings_page_is_shown(),
-                "OK closed the tab but the page is still showing"
-            );
-            assert_ne!(
-                window.app.settings_tab_index(),
-                Some(index),
-                "the closed page kept its index"
-            );
-        }
+        assert!(
+            !window.app.settings_page_is_shown(),
+            "{door} left the page showing"
+        );
+        assert_ne!(
+            window.app.settings_tab_index(),
+            Some(index),
+            "{door}: the closed page kept its index"
+        );
+        let path = window._dir.path().join("settings.toml");
+        assert_eq!(
+            Settings::load(&path)
+                .expect("the file loads")
+                .get_int("terminal.scrollback_lines")
+                == Some(4321),
+            wrote,
+            "{door}: what the file holds"
+        );
     }
 }
 
@@ -4716,7 +4707,7 @@ fn the_pages_key_table_says_what_it_takes() {
 }
 
 /// **The page is what the window draws**: with its tab showing, the frame carries
-/// the page's words — its foot sentence and its three buttons — and with another tab
+/// the page's words — its foot sentence and its two buttons — and with another tab
 /// showing it carries none of them.
 ///
 /// The claim is the **wiring**, not the painter: `paint_settings_page`'s drawing has
@@ -4744,10 +4735,9 @@ fn the_frame_draws_the_page_when_its_tab_is_showing() {
         .map(|label| label.text.clone())
         .collect();
     for wanted in [
-        // The three foot buttons, in the catalogue's words.
+        // The two foot buttons, in the catalogue's words.
         emuterra_session::tr!("button-ok"),
         emuterra_session::tr!("button-cancel"),
-        emuterra_session::tr!("button-apply"),
     ] {
         assert!(
             text.contains(&wanted),
@@ -5627,13 +5617,13 @@ fn enter_jumps_to_the_selected_hit_and_to_the_first_without_one() {
 }
 
 /// **The page's `Tab` order**: the search field, every row of
-/// the drawn category in the page's order, then OK · Cancel · Apply, and back to
+/// the drawn category in the page's order, then OK · Cancel, and back to
 /// the search. `Shift+Tab` walks it backwards, and the **categories** are not in it.
 ///
 /// ## Why the buttons are in **that** order
 ///
 /// The unified design system asks for the **Windows** order: the action **first** —
-/// *OK · Cancel · Apply* — and the old order (the macOS one) put *Cancel* first and
+/// *OK · Cancel* — and the old order (the macOS one) put *Cancel* first and
 /// *OK* last.
 #[test]
 fn tab_walks_the_search_the_rows_and_the_buttons() {
@@ -5643,7 +5633,7 @@ fn tab_walks_the_search_the_rows_and_the_buttons() {
     assert!(rows > 0, "the category has rows");
 
     let stops = page.tab_stops(&settings);
-    assert_eq!(stops.len(), 1 + rows + PAGE_BUTTONS.len());
+    assert_eq!(stops.len(), 1 + rows + SETTINGS_BUTTONS.len());
     assert_eq!(stops[0], PageStop::Search);
     for index in 0..rows {
         assert_eq!(
@@ -5657,7 +5647,6 @@ fn tab_walks_the_search_the_rows_and_the_buttons() {
         &[
             PageStop::Button(PageButton::Ok),
             PageStop::Button(PageButton::Cancel),
-            PageStop::Button(PageButton::Apply),
         ],
         "the buttons are not the foot's own order"
     );
@@ -5669,9 +5658,9 @@ fn tab_walks_the_search_the_rows_and_the_buttons() {
     assert_eq!(page.focus, PageFocus::Search);
     page.focus = PageFocus::Categories;
     assert!(page.cycle_focus(&settings, -1));
-    assert_eq!(page.focus, PageFocus::Buttons(PageButton::Apply));
+    assert_eq!(page.focus, PageFocus::Buttons(PageButton::Cancel));
 
-    // Forward: search → every row, in the drawn order, → the three buttons → search.
+    // Forward: search → every row, in the drawn order, → the buttons → search.
     page.focus = PageFocus::Search;
     let keys = page.row_keys(&settings);
     for (index, key) in keys.iter().enumerate() {
@@ -5688,7 +5677,7 @@ fn tab_walks_the_search_the_rows_and_the_buttons() {
         );
     }
     let mut walked = Vec::new();
-    for _ in 0..PAGE_BUTTONS.len() {
+    for _ in 0..SETTINGS_BUTTONS.len() {
         assert!(page.cycle_focus(&settings, 1));
         walked.push(page.focus);
     }
@@ -5697,7 +5686,6 @@ fn tab_walks_the_search_the_rows_and_the_buttons() {
         [
             PageFocus::Buttons(PageButton::Ok),
             PageFocus::Buttons(PageButton::Cancel),
-            PageFocus::Buttons(PageButton::Apply),
         ]
     );
     assert!(page.cycle_focus(&settings, 1));
@@ -5707,9 +5695,7 @@ fn tab_walks_the_search_the_rows_and_the_buttons() {
         "the last stop does not wrap to the first"
     );
 
-    // Backwards: search → Apply → Cancel → OK → the last row.
-    assert!(page.cycle_focus(&settings, -1));
-    assert_eq!(page.focus, PageFocus::Buttons(PageButton::Apply));
+    // Backwards: search → Cancel → OK → the last row.
     assert!(page.cycle_focus(&settings, -1));
     assert_eq!(page.focus, PageFocus::Buttons(PageButton::Cancel));
     assert!(page.cycle_focus(&settings, -1));
@@ -5758,7 +5744,7 @@ fn tab_is_the_pages_and_never_reaches_the_shell() {
     window.press(a_plain_key(emuterra_termcore::KeyCode::BackTab));
     assert_eq!(
         window.app.settings_page().focus,
-        PageFocus::Buttons(PageButton::Apply),
+        PageFocus::Buttons(PageButton::Cancel),
         "Shift+Tab from the search did not wrap to the last stop"
     );
     assert_eq!(
@@ -5788,8 +5774,8 @@ fn enter_presses_the_focused_foot_button() {
         "Enter on the focused Cancel did not discard the pending values"
     );
     assert!(
-        window.app.settings_page_is_shown(),
-        "Cancel closed the page; it is the door that stays"
+        !window.app.settings_page_is_shown(),
+        "Enter on Cancel did not close the page"
     );
 }
 
@@ -5936,6 +5922,7 @@ fn dragging_the_pages_thumb_moves_the_scroll_to_the_pointer() {
     // A point two thirds of the way down: the **centre** of the thumb follows the
     // pointer, and the page moved.
     let two_thirds = rail.y + rail.h * 2.0 / 3.0;
+    let grabbed = thumb.h;
     window.app.on_button_pressed((x, centre(thumb)));
     window.app.on_pointer_moved(x, two_thirds);
     assert!(
@@ -5943,10 +5930,13 @@ fn dragging_the_pages_thumb_moves_the_scroll_to_the_pointer() {
         "the drag down the rail did not scroll the page"
     );
     let (_, thumb) = bands(&mut window.app);
+    // The page scrolls by whole rows, so the thumb snaps to the nearest one: half
+    // a row's step along the rail. The thumb is as tall as the share of rows on
+    // screen, and the page's top holds the preview, so it also grew on the way.
+    let steps = window.app.settings_page_layout().max_scroll as f32;
+    let half_step = (rail.h - thumb.h) / steps * 0.5;
     assert!(
-        // One row of the page is a bigger step than it was (the rows are two lines
-        // and a gap), so the thumb snaps to the nearest row: within a few pixels.
-        (centre(thumb) - two_thirds).abs() < 8.0,
+        (centre(thumb) - two_thirds).abs() <= half_step + (thumb.h - grabbed).abs() * 0.5 + 1.0,
         "the thumb's centre ({}) is not under the pointer ({two_thirds})",
         centre(thumb)
     );
@@ -7504,11 +7494,11 @@ fn saving_over_a_damaged_settings_file_keeps_a_copy_first() {
 /// The Language select writes the language a person chose.
 ///
 /// The row is a **combo**: its control opens a **list**, the Serbian choice is
-/// picked out of it, and *Apply* writes what the row shows. A report said
+/// picked out of it, and *OK* writes what the row shows. A report said
 /// that the value never reached the file — the cause was the **click**, not
 /// the page (that "Apply" landed on the *Cancel* plate; the evidence
 /// file measures it). This test is the proof of the page's own path: the
-/// arrow, then *Apply* where it is drawn, then the file — and the window's
+/// arrow, then *OK* where it is drawn, then the file — and the window's
 /// catalogue follows the value it wrote.
 #[test]
 fn the_language_select_writes_the_language_it_shows() {
@@ -7574,20 +7564,18 @@ fn the_language_select_writes_the_language_it_shows() {
         "the list did not reach the Serbian choice"
     );
 
-    // **Apply**, clicked where it is drawn — the way a person aims at it.
-    let apply = {
+    // **OK**, clicked where it is drawn — the way a person aims at it.
+    let ok = {
         let layout = window.app.settings_page_layout();
-        layout.foot_buttons[2].expect("the Apply button is drawn")
+        layout.foot_buttons[0].expect("the OK button is drawn")
     };
-    window
-        .app
-        .click_at(apply.x + apply.w * 0.5, apply.y + apply.h * 0.5);
+    window.app.click_at(ok.x + ok.w * 0.5, ok.y + ok.h * 0.5);
     let path = window._dir.path().join("settings.toml");
     let after = Settings::load(&path).expect("the file loads");
     assert_eq!(
         after.get_str("ui.language"),
         Some("sr-Latn"),
-        "Apply dropped the language; the file says:\n{}",
+        "OK dropped the language; the file says:\n{}",
         std::fs::read_to_string(&path).unwrap_or_default()
     );
     // And the window follows it: the catalogue is the file's own answer.
@@ -7744,4 +7732,56 @@ fn an_entry_with_a_comma_survives_the_line_spelling() {
         settings.get_list("ai.mcp.rules.safe"),
         Some(vec!["echo a,b".to_string(), "ls".to_string()])
     );
+}
+
+/// What an outside program may do is said on the page, not in a tooltip: those
+/// rows keep their help with the help closed.
+#[test]
+fn a_decision_about_safety_keeps_its_help_when_the_help_is_closed() {
+    let _serial = one_at_a_time();
+    let fixture = Fixture::new("AI");
+    let mut kept = 0;
+    for row in fixture.layout.groups.iter().flat_map(|group| &group.rows) {
+        if emuterra_ui::settings_page::help_always_shown(row.key) {
+            assert!(row.doc_lines > 0, "`{}` hides what it decides", row.key);
+            kept += 1;
+        }
+    }
+    assert!(kept > 0, "the AI page drew none of the rows this is about");
+}
+
+/// With the help closed, a row's sentence is its tooltip: the pointer rests on
+/// the row and the window draws the words beside it, and not before the delay.
+#[test]
+fn a_row_with_closed_help_says_it_in_a_tooltip() {
+    let _serial = one_at_a_time();
+    let mut window = PageWindow::new();
+    assert!(window.app.show_settings_page_section("Terminal"));
+    window.app.refresh_hits((1200, 800));
+    let row = {
+        let layout = window.app.settings_page_layout();
+        layout
+            .groups
+            .iter()
+            .flat_map(|group| &group.rows)
+            .find(|row| row.key == "terminal.line_height")
+            .expect("the row is drawn")
+            .label
+    };
+    let doc = emuterra_session::tr!("settings-doc-terminal-line_height");
+    let first = doc.split(' ').take(3).collect::<Vec<_>>().join(" ");
+    let drawn = |window: &mut PageWindow| {
+        window
+            .app
+            .paint_frame((1200, 800))
+            .labels
+            .iter()
+            .any(|label| label.text.starts_with(&first))
+    };
+    window
+        .app
+        .on_pointer_moved(row.x + 4.0, row.y + row.h * 0.5);
+    assert!(!drawn(&mut window), "the tooltip did not wait");
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(drawn(&mut window), "the rested pointer got no tooltip");
 }

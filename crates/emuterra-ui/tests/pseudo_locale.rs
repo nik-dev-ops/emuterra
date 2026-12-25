@@ -290,6 +290,32 @@ fn identifiers() -> BTreeSet<String> {
     ids
 }
 
+/// A comma-separated run of a **list** setting's own ids (`homograph,
+/// pipe_to_shell`), in the order of one default and spelled as it is there. One id
+/// alone is not a list, so a word used as a label is still a finding.
+fn is_id_list(text: &str) -> bool {
+    let shown: Vec<&str> = text
+        .split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .collect();
+    shown.len() > 1
+        && emuterra_session::defaults::SPECS
+            .iter()
+            .filter(|spec| spec.default.starts_with('['))
+            .any(|spec| {
+                let ids: Vec<&str> = spec
+                    .default
+                    .trim_matches(['[', ']'])
+                    .split(',')
+                    .map(|id| id.trim().trim_matches('"'))
+                    .collect();
+                let (last, whole) = shown.split_last().expect("more than one id");
+                ids.starts_with(whole)
+                    && ids.get(whole.len()).is_some_and(|id| id.starts_with(last))
+            })
+}
+
 /// `text` with every dotted setting key (`ui.theme`) removed: the technical-names
 /// mode prints the key after the label. A key the label column cuts with an
 /// ellipsis (`general.sing…`) is the **front of a key** and is removed too.
@@ -358,6 +384,9 @@ impl Walk {
                 || (cut && data.values.iter().any(|v| v.starts_with(&whole)))
             {
                 continue; // the run is one setting value
+            }
+            if is_id_list(&whole) {
+                continue; // the ids of a list setting, as `settings.toml` has them
             }
             let chord = is_chord_run(&left);
             let ws = words(&left);

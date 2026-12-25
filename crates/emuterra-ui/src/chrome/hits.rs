@@ -1749,7 +1749,19 @@ fn hit_toolbar(
         .min(state.toolbar.len());
     let pad = 8.0f32;
     let mut tx = pad;
+    // A toolbar too narrow for every button gives up *Close all* first: it is in
+    // the Terminal menu and on every tab, and Settings and Help keep their place.
+    let all: f32 = state
+        .toolbar
+        .iter()
+        .take(left)
+        .map(|item| spot_w(&item.label))
+        .sum();
+    let narrow = pad + all - TOOL_GAP > l.toolbar.w;
     for (i, item) in state.toolbar.iter().take(left).enumerate() {
+        if narrow && crate::chrome::toolbar_key(i) == Some("toolbar.close-all-tabs") {
+            continue;
+        }
         let w = spot_w(&item.label);
         if tx + (w - TOOL_GAP) > l.toolbar.w {
             break;
@@ -2388,10 +2400,9 @@ fn hit_pages(
     // The **page's close control**: the `✕` in the header of the page that is
     // showing, from the **same** layout the painter draws.
     //
-    // **One** target for every page — only one page shows at a time, and the
-    // rule is the same for all of them.
+    // **One** target for every page — only one page shows at a time. The
+    // Settings page has none: its foot has *Cancel* and its tab has a cross.
     map.page_close = [
-        state.settings_page.as_ref().map(|view| view.layout.close),
         state.files_page.as_ref().map(|view| view.layout.close),
         state.help_page.as_ref().map(|view| view.layout.close),
         state

@@ -205,7 +205,7 @@ pub(super) const PART_3: &[Spec] = &[
         "ssh.key_scope",
         "group",
         &["group", "host"],
-        "Group = the hosts directly in one sidebar folder share one key; host = a key per host.",
+        "Whether the hosts directly in one sidebar folder share one key, or each host has its own.",
     ),
     // The server-keys dialog and `emt key remote`. The bounds keep a
     // connection as root to a very large server from listing everything,

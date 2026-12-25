@@ -1741,7 +1741,7 @@ fn the_bar_s_groups_are_the_ones_the_rule_gives() {
     // (menu, the labels of the rows that carry a rule, in order) —
     // measured.
     let measured: [(&str, &[&str]); 7] = [
-        ("Terminal", &["Commands…", "Close tab"]),
+        ("Terminal", &["Commands…", "Close tab", "Exit"]),
         ("Sessions", &["Manage hosts…", "Session browser"]),
         ("View", &["Split into four", "Multi-execution mode"]),
         ("Tools", &["Tunnels…"]),
@@ -1772,7 +1772,7 @@ fn the_bar_s_groups_are_the_ones_the_rule_gives() {
     }
 }
 
-/// **The bar's rules, measured**: seven menus, **eight** rules (the tables
+/// **The bar's rules, measured**: seven menus, **nine** rules (the tables
 /// author eleven).
 ///
 /// The numbers come from [`emuterra_ui::menu_bar::separators_in`] — the rule
@@ -1780,7 +1780,7 @@ fn the_bar_s_groups_are_the_ones_the_rule_gives() {
 /// two must agree: the count is only worth having if the drawing is the same
 /// answer.
 #[test]
-fn the_bar_draws_eight_rules_for_its_seven_menus() {
+fn the_bar_draws_nine_rules_for_its_seven_menus() {
     use emuterra_ui::menu_bar::{menu, separators_in};
 
     let cfg = chrome::ChromeConfig::from_settings(&settings());
@@ -1788,7 +1788,7 @@ fn the_bar_draws_eight_rules_for_its_seven_menus() {
     let b = emuterra_ui::app::Bindings::from_settings(&settings()).expect("the bindings parse");
 
     let measured = [
-        ("Terminal", 6, 2),
+        ("Terminal", 7, 3),
         ("Sessions", 7, 2),
         ("View", 13, 2),
         ("Tools", 4, 1),
@@ -1820,7 +1820,7 @@ fn the_bar_draws_eight_rules_for_its_seven_menus() {
         );
         total += rules;
     }
-    assert_eq!(total, 8, "the bar's rules, summed over its seven menus");
+    assert_eq!(total, 9, "the bar's rules, summed over its seven menus");
 }
 
 /// The **bare** letter `c` — no `Alt` — translated by the window.

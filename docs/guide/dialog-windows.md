@@ -27,7 +27,7 @@ For resizable dialogs, size and position are remembered per kind of panel in `ui
 
 Buttons are at the bottom right: the main action first, then other actions, then **Cancel** or **Close**. `Enter` runs the main action; when it destroys something, **Cancel** is the default. `Esc`, the close button and `Alt+F4` cancel. A `?` button and a status line are on the left, and some dialogs put extra commands there.
 
-The Settings tab has **OK**, **Cancel** and **Apply**.
+The Settings tab has **OK** and **Cancel**.
 
 ## See also
 

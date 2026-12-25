@@ -50,6 +50,8 @@ pub(super) enum CloseScope {
     Quit,
     /// One tab, by its identity.
     Tab(u64),
+    /// Every tab of this window; the window stays.
+    AllTabs,
     /// One pane (the focused one of a tab), by its identity.
     Pane(crate::pane_tree::PaneId),
 }
@@ -484,6 +486,10 @@ impl TerminalApp {
         let (title, text) = match scope {
             CloseScope::Window => (tr!("close.confirm-title"), tr!("close.confirm-text")),
             CloseScope::Quit => (tr!("quit.confirm-title"), tr!("quit.confirm-text")),
+            CloseScope::AllTabs => (
+                tr!("close-all-tabs.confirm-title"),
+                tr!("close-all-tabs.confirm-text"),
+            ),
             CloseScope::Tab(_) | CloseScope::Pane(_) => (
                 tr!("close-tab.confirm-title"),
                 tr!("close-tab.confirm-text"),
@@ -766,6 +772,10 @@ impl TerminalApp {
                         self.request_close();
                     }
                 }
+                return true;
+            }
+            if self.close_scope == CloseScope::AllTabs {
+                self.close_all_tabs_now();
                 return true;
             }
             if let CloseScope::Tab(id) = self.close_scope {

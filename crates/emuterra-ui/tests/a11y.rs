@@ -1346,16 +1346,12 @@ fn the_settings_pages_nodes_are_in_the_tree() {
         );
     }
 
-    // And the three buttons the page is answered with, each with its own label.
+    // And the two buttons the page is answered with, each with its own label.
     for (button, label) in [
         (emuterra_ui::settings_page::PageButton::Ok, "button-ok"),
         (
             emuterra_ui::settings_page::PageButton::Cancel,
             "button-cancel",
-        ),
-        (
-            emuterra_ui::settings_page::PageButton::Apply,
-            "button-apply",
         ),
     ] {
         let node = body(&tree, page(Hit::SettingsButton(button)));

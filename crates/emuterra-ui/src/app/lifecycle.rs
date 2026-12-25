@@ -600,6 +600,19 @@ impl TerminalApp {
         {
             deadline = earlier(deadline, std::time::Instant::now() + remaining);
         }
+        // The **Settings row's** tooltip, by the same two halves.
+        if self
+            .setting_tooltip
+            .take_due(std::time::Instant::now(), self.tooltip_delay_ms)
+        {
+            needs_frame = true;
+            caret_only = false;
+        } else if let Some(remaining) = self
+            .setting_tooltip
+            .until_due(std::time::Instant::now(), self.tooltip_delay_ms)
+        {
+            deadline = earlier(deadline, std::time::Instant::now() + remaining);
+        }
         // The **host row's** tooltip, by the same two halves.
         if self
             .host_tooltip

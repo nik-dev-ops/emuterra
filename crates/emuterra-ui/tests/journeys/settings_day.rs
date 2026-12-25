@@ -5,10 +5,10 @@
 //! 1. the person opens the **Settings** page;
 //! 2. **searches** for the font size and changes it;
 //! 3. **searches** for the colour scheme and chooses another one;
-//! 4. presses **Apply** — the chrome is re-laid out and the **file** holds
+//! 4. presses **OK** — the chrome is re-laid out and the **file** holds
 //!    exactly the change;
 //! 5. presses the row's **Reset**, and the default comes back;
-//! 6. presses **Apply** again, and the file holds the default.
+//! 6. opens the page again, presses **OK**, and the file holds the default.
 //!
 //! ## What is measured
 //!
@@ -255,11 +255,11 @@ fn a_person_changes_the_settings_the_way_a_person_changes_them() {
         row.1
     );
 
-    // -- 5. the person presses Apply -----------------------------------------
+    // -- 5. the person presses OK -----------------------------------------
     step += 1;
-    println!("STEP {step}: the person presses Apply");
+    println!("STEP {step}: the person presses OK");
     let before = frame_colours(&mut app);
-    click(&mut app, Hit::SettingsButton(PageButton::Apply));
+    click(&mut app, Hit::SettingsButton(PageButton::Ok));
     let after = frame_colours(&mut app);
     let written = std::fs::read_to_string(&path).expect("the settings file is readable");
     let on_disk = emuterra_session::Settings::load(&path).expect("the settings file is readable");
@@ -302,7 +302,9 @@ fn a_person_changes_the_settings_the_way_a_person_changes_them() {
     // -- 7. the person presses the row's Reset --------------------------------
     step += 1;
     println!("STEP {step}: the person presses the row's Reset");
-    // The row is found again the way the person found it: through the search.
+    // OK closed the page; it is opened again, and the row is found the way the
+    // person found it: through the search.
+    assert!(app.show_settings_page(), "the page opens again");
     click(&mut app, Hit::PageSearch);
     for character in "font_size".chars() {
         press(&mut app, typed(character));
@@ -328,10 +330,10 @@ fn a_person_changes_the_settings_the_way_a_person_changes_them() {
         row.1
     );
 
-    // -- 8. and presses Apply again ------------------------------------------
+    // -- 8. and presses OK again ------------------------------------------
     step += 1;
-    println!("STEP {step}: and presses Apply again");
-    click(&mut app, Hit::SettingsButton(PageButton::Apply));
+    println!("STEP {step}: and presses OK again");
+    click(&mut app, Hit::SettingsButton(PageButton::Ok));
     let written = std::fs::read_to_string(&path).expect("the settings file is readable");
     let on_disk = emuterra_session::Settings::load(&path).expect("the settings file is readable");
     assert_eq!(

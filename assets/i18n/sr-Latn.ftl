@@ -27,6 +27,7 @@ toolbar.view = Prikaz
 toolbar.split = Podeli
 toolbar.multi-exec = Paralelno
 toolbar.tunneling = Tuneli
+toolbar.close-all-tabs = Zatvori sve
 toolbar.settings = Podešavanja
 toolbar.help = Pomoć
 toolbar.exit = Izlaz
@@ -36,6 +37,7 @@ toolbar.view-tooltip = Otvori opcije prikaza i rasporeda panela.
 toolbar.split-tooltip = Izaberi raspored podeljenog terminala.
 toolbar.multi-exec-tooltip = Izaberi terminale za paralelni unos komandi.
 toolbar.tunneling-tooltip = Upravljaj SSH prosleđivanjem portova i tunelima.
+toolbar.close-all-tabs-tooltip = Zatvori sve kartice. Prozor ostaje otvoren.
 toolbar.settings-tooltip = Promeni podešavanja aplikacije i terminala.
 toolbar.help-tooltip = Otvori pomoć, komande i informacije o aplikaciji.
 tab.new-local-shell = Nova lokalna ljuska
@@ -48,6 +50,7 @@ menu-terminal.new-window = Nov &prozor
 menu-terminal.commands = &Komande…
 menu-terminal.shell-integration = &Shell integracija…
 menu-terminal.close-tab = &Zatvori karticu
+menu-terminal.close-all-tabs = Zatv&ori sve kartice
 menu-terminal.exit = &Izlaz
 menu-sessions.new-session = &Nova sesija…
 menu-sessions.manage-hosts = &Upravljanje hostovima…
@@ -155,6 +158,7 @@ context.up = Gore
 context.broadcast-to-this-tab = &Šalji u ovu karticu
 context.tab-move-to-new-window = &Premesti u nov prozor
 context.close-tab = &Zatvori karticu
+context.close-all-tabs = Zatvori &sve kartice
 context.reopen-closed-tab = Ponovo otvori zatvorenu karticu
 context.rename-tab = Preimenuj karticu…
 context.tab-colour = Boja kartice
@@ -265,6 +269,8 @@ session.reconnect-button = Poveži ponovo
 session.connect-button = Poveži
 close-tab.confirm-title = Zatvoriti ovu karticu?
 close-tab.confirm-text = Kartica drži živu vezu. Zatvaranje prekida sesiju.
+close-all-tabs.confirm-title = Zatvoriti sve kartice?
+close-all-tabs.confirm-text = Bar jedna kartica drži živu vezu. Zatvaranje kartica prekida te sesije. Prozor ostaje otvoren.
 
 # The forwarding question.
 agent-forward.heading = Poslati agenta na { $host }?
@@ -4462,9 +4468,9 @@ settings-doc-ui-sidebar_max_fraction = Najveća širina do koje se bočna traka 
 settings-doc-ui-sidebar_collapsed = Sklopi bočnu traku do kraja; traka bočnih kartica ostaje.
 settings-doc-ui-sidebar_auto_collapse = Sklopi bočnu traku sam kada je prozor uzak, i vrati širinu koju ste ostavili kada prozor ponovo poraste.
 settings-doc-ui-sidebar_source = Šta bočna traka navodi: obeleživače koje ste izabrali, ili obeleživače i sve hostove iz ~/.ssh/config.
-settings-doc-ui-sidebar_sort = Kako bočna traka ređa hostove i fascikle: vaš redosled (prevlačenjem), po imenu A–Z ili Z–A (prirodno, bez obzira na velika slova) ili hostove po adresi.
+settings-doc-ui-sidebar_sort = Kako bočna traka ređa hostove i fascikle: vaš redosled (prevlačenjem), po imenu A–Z ili Z–A, ili hostove po adresi.
 settings-doc-ui-sidebar_folders_first = Podfascikle prikazuj iznad hostova u bočnoj traci.
-settings-doc-ui-sidebar_filter_mode = Fuzzy | substring — kako pretraga bočne trake poredi: "substring" je deo imena ili adrese hosta, bez razlike u veličini slova; "fuzzy" prihvata i podniz imena, ocenjen neprekidnim nizovima i bonusom za početak reči.
+settings-doc-ui-sidebar_filter_mode = Kako pretraga bočne trake poredi: samo tačan niz slova u imenu ili adresi, ili i imena u kojima su ta slova razdvojena drugim.
 settings-doc-ui-sidebar_import_offered = Da li je jednokratna ponuda za uvoz hostova koje je bočna traka nekad prikazivala već data; prozor to upisuje da se ponuda da samo jednom.
 settings-doc-ui-onboarding_started = Da li je opcioni vodič pri prvom pokretanju započet.
 settings-doc-ui-onboarding_do_not_show = Da li se opcioni vodič pri prvom pokretanju automatski skriva.
@@ -4499,13 +4505,13 @@ settings-doc-ui-status_time_bg = Boja sata u statusnoj traci.
 settings-doc-ui-status_path_bg = Boja putanje u statusnoj traci.
 settings-doc-ui-text_primary = Boja sopstvenog teksta prozora.
 settings-doc-ui-text_muted = Boja sekundarnog teksta prozora.
-settings-doc-ui-font_family = Porodica fonta interfejsa; prazno = priloženi Inter.
+settings-doc-ui-font_family = Font menija, dugmadi i dijaloga. Kad je prazno, Inter koji dolazi uz program.
 settings-doc-ui-text_on_accent = Boja teksta koji se piše na akcentnoj boji.
 settings-doc-ui-accent = Jedna akcentna boja: izbor, aktivna kartica, fokus.
 
 # terminal
-settings-doc-terminal-font_family = Porodica fonta; prazno = priloženi JetBrains Mono; proporcionalni font se odbija.
-settings-doc-terminal-font_fallback = Porodice odvojene zarezom iz kojih se crta znak koji font terminala nema (kvačice, brajevo pismo), posle priloženog JetBrains Mono; prazno = spisak platforme; čitaju se tek kad prvi znak nedostaje.
+settings-doc-terminal-font_family = Font terminala. Koriste se samo fontovi jednake širine znakova; kad je prazno, JetBrains Mono koji dolazi uz program.
+settings-doc-terminal-font_fallback = Fontovi za znakove koje font terminala nema, odvojeni zarezom. Kad je prazno, program bira sam.
 settings-doc-terminal-font_size = Veličina fonta terminala, u tačkama.
 settings-doc-terminal-px_per_pt = Fizički pikseli po tački (96/72 pri razmeri 100%).
 settings-doc-terminal-atlas_dim = Ivica atlasa glifova u pikselima; tekstura je dim² R8.
@@ -4608,9 +4614,9 @@ settings-doc-terminal-clipboard_clear_s = Koliko lozinka kopirana iz panela host
 settings-doc-terminal-underlines = Koje podvlake terminal crta: "none", "distinct" (samo one koje se razlikuju od veza) ili "all".
 settings-doc-terminal-url_detection = Da li URL u izlazu postaje link.
 settings-doc-terminal-palette = Šesnaest ANSI boja terminala, njegov tekst, pozadina i kursor; uzima se iz tabele tema samog prozora.
-settings-doc-terminal-foreground = Osnovni tekst; prazno = boja teksta same palete.
-settings-doc-terminal-background = Pozadina; prazno = boja pozadine same palete.
-settings-doc-terminal-cursor_color = Boja kursora; prazno = boja kursora same palete.
+settings-doc-terminal-foreground = Boja običnog teksta. Kad je prazno, boja iz palete terminala.
+settings-doc-terminal-background = Boja iza teksta. Kad je prazno, boja iz palete terminala.
+settings-doc-terminal-cursor_color = Boja kursora. Kad je prazno, boja iz palete terminala.
 settings-doc-terminal-selection_color = Boja pozadine izabranog teksta, kao #rrggbb; prazno koristi boju teme.
 settings-doc-terminal-search_current = Trenutno pronađena pozicija pretrage.
 settings-doc-terminal-search_match = Kako se prikazuju ostala podudaranja pretrage.
@@ -4662,7 +4668,7 @@ settings-doc-ssh-remote_keys_max_accounts = Koliko naloga servera prikazuje preg
 settings-doc-ssh-remote_keys_backups = Koliko rezervnih kopija datoteke authorized_keys Emuterra čuva na serveru posle izmene (uklanjaju se samo njegove kopije).
 settings-doc-ssh-remote_keys_parallel = Koliko hostova jednog foldera pregled ključeva servera čita istovremeno.
 settings-doc-ssh-keygen_type = Vrsta ključa koju generiše rotacija.
-settings-doc-ssh-key_scope = Group = hostovi direktno u jednom folderu bočne trake dele jedan ključ; host = ključ po hostu.
+settings-doc-ssh-key_scope = Da li hostovi direktno u jednom folderu bočne trake dele jedan ključ ili svaki host ima svoj.
 
 # secrets
 settings-doc-secrets-vault-idle_lock_seconds = Koliko sekundi otključan trezor sme da miruje pre nego što se sam zaključa; 0 ga nikad ne zaključava.
@@ -4855,7 +4861,7 @@ settings-doc-serial-reconnect_delay_ms = Koliko dugo prozor čeka pre nego što 
 
 # update
 settings-doc-update-url = Osnovni URL servera za ažuriranja; prazno znači bez provere i bez zahteva.
-settings-doc-update-channel = Stabilni (stable) | beta — kanal koji se traži od servera za ažuriranja.
+settings-doc-update-channel = Koje verzije program traži: samo završene ili i beta verzije.
 settings-doc-update-check = Da li program sam proverava ima li nove verzije; provera koju zatražite nikad nije blokirana ovim.
 settings-doc-update-check_interval_h = Sati između dve provere.
 settings-doc-update-keep_previous = Da li se zamenjena verzija čuva, da bi se verzija koja se ne pokreće mogla vratiti.
@@ -5206,6 +5212,7 @@ status.settings-broken-kept = Fajl podešavanja je bio oštećen — kopija je s
 popup-help-toggle = Prikaži ili sakrij pomoć
 popup.steps-disclosure = Šta se dešava, korak po korak
 status.no-closed-tab = Nema zatvorene kartice za ponovno otvaranje.
+status.no-tabs-to-close = Nema kartica za zatvaranje.
 status.closed-tab-unavailable = Ova kartica ne može da se vrati.
 
 # **clap's reči**.

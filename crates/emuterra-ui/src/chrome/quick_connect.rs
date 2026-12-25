@@ -52,10 +52,10 @@ pub const QUICK_FIELD_BORDER_PX: f32 = 1.0;
 /// boxes.
 pub fn search_inner(bar: Band) -> Band {
     Band::at(
-        bar.x + QUICK_PAD,
-        bar.y + QUICK_PAD,
-        (bar.w - QUICK_PAD * 2.0).max(0.0),
-        (bar.h - QUICK_PAD * 2.0).max(0.0),
+        bar.x + SEARCH_BAR_PAD,
+        bar.y + SEARCH_BAR_PAD,
+        (bar.w - SEARCH_BAR_PAD * 2.0).max(0.0),
+        (bar.h - SEARCH_BAR_PAD * 2.0).max(0.0),
     )
 }
 

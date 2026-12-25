@@ -194,13 +194,13 @@ fn the_danger_button_stands_away_from_the_primary() {
     );
 }
 
-/// The **Settings page's** foot reads OK · Cancel · Apply.
+/// The **Settings page's** foot reads OK · Cancel.
 #[test]
-fn the_settings_page_foot_reads_ok_cancel_apply() {
-    use emuterra_ui::settings_page::{PageButton, PAGE_BUTTONS};
+fn the_settings_page_foot_reads_ok_cancel() {
+    use emuterra_ui::settings_page::{PageButton, SETTINGS_BUTTONS};
     assert_eq!(
-        PAGE_BUTTONS,
-        [PageButton::Ok, PageButton::Cancel, PageButton::Apply],
+        SETTINGS_BUTTONS,
+        [PageButton::Ok, PageButton::Cancel],
         "the Windows order: the action first"
     );
 }

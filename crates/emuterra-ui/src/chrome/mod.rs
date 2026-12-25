@@ -627,8 +627,8 @@ pub use toolbar::{
 };
 use toolbar::{
     fallback_initial, paint_menu_bar, paint_toolbar, underline_mnemonic, MENU_PAD,
-    MNEMONIC_UNDERLINE_PX, NEW_TAB_W, QUICK_PAD, TAB_ICON_GAP, TAB_PAD, TAB_UNDERLINE_STROKE_PX,
-    TOOL_GAP, TREE_DOT,
+    MNEMONIC_UNDERLINE_PX, NEW_TAB_W, QUICK_PAD, SEARCH_BAR_PAD, TAB_ICON_GAP, TAB_PAD,
+    TAB_UNDERLINE_STROKE_PX, TOOL_GAP, TREE_DOT,
 };
 pub use tree::{
     folder_label, group_of, hosts_under, max_tree_scroll, plus_n, row_look_colours, row_look_for,

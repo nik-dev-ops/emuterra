@@ -844,6 +844,75 @@ pub fn close(ctx: &Ctx, id: u64) -> u8 {
     close_output(ctx, id).print()
 }
 
+/// `emt close --all` — what the binary calls.
+pub fn close_all(ctx: &Ctx) -> u8 {
+    close_all_output(ctx).print()
+}
+
+/// Closes every session tab the window lists, one request per tab.
+///
+/// A tab that went away between the list and its turn is not a failure: it is
+/// closed, which is what was asked for.
+pub fn close_all_output(ctx: &Ctx) -> Output {
+    let settings = ctx.settings_lenient().unwrap_or_default();
+    let mut window = Window::of(ctx, &settings);
+    let fault = |error| {
+        if no_window_answered(&error) {
+            Output::fault(
+                "✗ no Emuterra window is running\n  \
+                 there are no tabs to close\n",
+                EXIT_NO_INSTANCE,
+            )
+        } else {
+            Output::fault(
+                format!("✗ the window could not be asked: {error}\n"),
+                EXIT_GENERAL,
+            )
+        }
+    };
+    let answer = match window.call(emuterra_ipc::unique_request_id(), IpcCommand::ListTabs) {
+        Ok(answer) => answer,
+        Err(error) => return fault(error),
+    };
+    let listed = match value_of(&answer) {
+        Ok(value) => value,
+        Err((code, message)) => return Output::fault(format!("✗ {message}\n"), exit_of(&code)),
+    };
+    let ids: Vec<u64> = listed
+        .get("tabs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|tab| tab.get("id").and_then(Value::as_u64))
+        .collect();
+    let mut closed = Vec::new();
+    for id in ids {
+        let answer = match window.call(
+            emuterra_ipc::unique_request_id(),
+            IpcCommand::CloseTab { id },
+        ) {
+            Ok(answer) => answer,
+            Err(error) => return fault(error),
+        };
+        match value_of(&answer) {
+            Ok(_) => closed.push(id),
+            Err((ErrorCode::NotFound, _)) => {}
+            Err((code, message)) => return Output::fault(format!("✗ {message}\n"), exit_of(&code)),
+        }
+    }
+    if ctx.json {
+        let value = serde_json::json!({ "closed": closed });
+        return Output::data(
+            format!(
+                "{}\n",
+                serde_json::to_string_pretty(&value).unwrap_or_default()
+            ),
+            EXIT_OK,
+        );
+    }
+    Output::data(format!("closed {} tabs\n", closed.len()), EXIT_OK)
+}
+
 /// Closes the tab with this id.
 pub fn close_output(ctx: &Ctx, id: u64) -> Output {
     let settings = ctx.settings_lenient().unwrap_or_default();

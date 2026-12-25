@@ -75,6 +75,11 @@ pub const COMMAND_ICONS: &[CommandIcon] = &[
         icon: "tunneling",
     },
     CommandIcon {
+        id: "tabs.close-all",
+        key: "toolbar.close-all-tabs",
+        icon: "close",
+    },
+    CommandIcon {
         id: "settings.open",
         key: "toolbar.settings",
         icon: "settings",
@@ -353,7 +358,7 @@ pub const COMMAND_ICONS: &[CommandIcon] = &[
     CommandIcon {
         id: "settings.ssh",
         key: "settings.ssh",
-        icon: "host",
+        icon: "ssh",
     },
     CommandIcon {
         id: "files.open",
@@ -668,7 +673,6 @@ pub const INTENDED_SHARING: &[(&str, &str)] = &[
     ("settings.general", "settings.open"),
     ("settings.terminal", "session.prompt"),
     ("keybindings.open", "settings.keyboard"),
-    ("settings.ssh", "host.open"),
     // A **folder** is a folder: the tree's closed group row and the panel that
     // asks for a folder are one subject.
     ("folder.open", "row.folder.closed"),

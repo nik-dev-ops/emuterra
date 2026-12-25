@@ -324,8 +324,15 @@ fn a_click_in_the_gap_between_bands_is_nothing() {
     let scene = Scene::new(1600, 900);
     let map = scene.map();
     let y = scene.layout.menu_bar.h + 1.0;
+    // Right of the toolbar's last button, whatever the buttons' count is.
+    let x = map
+        .toolbar
+        .iter()
+        .map(|spot| spot.band.x + spot.band.w)
+        .fold(0.0, f32::max)
+        + 20.0;
     assert_eq!(
-        map.hit_test(700.0, y),
+        map.hit_test(x, y),
         Hit::Nothing,
         "the gap after the menu bar"
     );

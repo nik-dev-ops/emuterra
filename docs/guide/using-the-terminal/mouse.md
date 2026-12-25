@@ -8,7 +8,7 @@ Menus, mouse gestures, selecting and copying, the status bar and the command lis
 
 | Menu | Items |
 |---|---|
-| **Terminal** | **New local shell**, **New window**, **Commands…**, **Shell integration…**, **Close tab**, **Exit** |
+| **Terminal** | **New local shell**, **New window**, **Commands…**, **Shell integration…**, **Close tab**, **Close all tabs**, **Exit** |
 | **Sessions** | **New session…**, **Manage hosts…**, **Import from SSH config…**, **Import from another program…**, **Session browser**, **Export sessions…**, **Files…** |
 | **View** | **Show sidebar**, **Clear scrollback**, splits, **Tile tabs** layouts, **Multi-execution mode**, **Single view**, **AI agent activity** |
 | **Tools** | **Generate key…**, **SSH config diagnostics…**, **Tunnels…**, **Run on many hosts…** |

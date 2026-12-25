@@ -147,7 +147,7 @@ pub(super) const PART_2: &[Spec] = &[
     s(
         "ui.font_family",
         "",
-        "The chrome's font family; empty = the bundled Inter.",
+        "The font of menus, buttons and dialogs. When empty, Inter, which comes with the program.",
     ),
     s_colour(
         "ui.text_on_accent",
@@ -163,12 +163,12 @@ pub(super) const PART_2: &[Spec] = &[
     s(
         "terminal.font_family",
         "Consolas",
-        "Font family; empty = the bundled JetBrains Mono; a proportional face is refused.",
+        "The terminal's font. Only fixed-width fonts can be used; when empty, JetBrains Mono, which comes with the program.",
     ),
     s(
         "terminal.font_fallback",
         "",
-        "Comma-separated families drawn from, after the bundled JetBrains Mono, for a character the terminal font lacks (tick marks, braille); empty = the platform list; read the first time one is missing.",
+        "Fonts used for characters the terminal font does not have, separated by commas. When empty, the program chooses.",
     ),
     f(
         "terminal.font_size",
@@ -1054,17 +1054,17 @@ pub(super) const PART_2: &[Spec] = &[
     s_colour(
         "terminal.foreground",
         "",
-        "Main text; empty = the palette's own text colour.",
+        "Colour of ordinary text. When empty, the colour of the terminal's palette.",
     ),
     s_colour(
         "terminal.background",
         "",
-        "Background; empty = the palette's own background colour.",
+        "Colour behind the text. When empty, the colour of the terminal's palette.",
     ),
     s_colour(
         "terminal.cursor_color",
         "",
-        "Cursor colour; empty = the palette's own cursor colour.",
+        "Colour of the cursor. When empty, the colour of the terminal's palette.",
     ),
     s_colour("terminal.selection_color", "#3a5fcd", "Background colour of selected text, as #rrggbb; empty uses the theme's colour."),
     s_colour(

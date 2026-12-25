@@ -810,6 +810,29 @@ impl TerminalApp {
                 anchor: None,
             });
         }
+        // A setting whose help is collapsed says it here, beside its row.
+        if let chrome::Hit::PageRow(index) | chrome::Hit::PageControl(index) =
+            self.hit_at(at.0, at.1)
+        {
+            let page = &self.settings_page;
+            let rested = self
+                .setting_tooltip
+                .due(Instant::now(), self.tooltip_delay_ms);
+            if rested && !page.help_expanded && page.edit.is_none() && page.popup.is_none() {
+                if let Some(row) = page.row_at(&self.settings, index) {
+                    if let Some(doc) = row
+                        .doc
+                        .filter(|_| !crate::settings_page::help_always_shown(row.key))
+                    {
+                        return Some(chrome::Tooltip {
+                            text: doc.to_string(),
+                            at,
+                            anchor: None,
+                        });
+                    }
+                }
+            }
+        }
         // The search strip's three buttons **name the key each one stands
         // for**. No delay: the answer belongs to the control, not to the edge
         // the pointer crossed.

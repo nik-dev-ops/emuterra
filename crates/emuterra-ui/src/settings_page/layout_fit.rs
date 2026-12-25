@@ -37,7 +37,7 @@ pub(super) fn colour_sheet_layout(
     let line_h = on_grid(help_m.line_height(), cfg);
     // The hue band is the chip's own edge tall — one swatch-row of colour.
     let hue_h = on_grid(SETTINGS_SWATCH_SIZE * cfg.scale, cfg);
-    let labels: [String; PAGE_BUTTONS.len()] = COLOUR_FOOT.map(|button| button.label(sheet.key));
+    let labels: [String; 3] = COLOUR_FOOT.map(|button| button.label(sheet.key));
     // The square wants its preferred edge; the sheet is at least as wide as its
     // foot, and never wider than the band it stands in.
     let preferred = on_grid(SETTINGS_COLOUR_SQUARE_PX * cfg.scale, cfg);
@@ -158,17 +158,19 @@ pub fn section_default_line_width(
 ///
 /// Every row reserves the Reset's column whether it draws a Reset or not, so
 /// the Reset and the `Default:` line after it always have somewhere to stand:
-/// the field's width is measured out of what is left after them.
+/// the field's width is measured out of what is left after them. `pad` and `gap`
+/// are the page's own, which are the window's and not the denser rows'.
 pub fn section_available_width(
     property_w: f32,
     row_h: f32,
     default_w: f32,
+    pad: f32,
+    gap: f32,
     cfg: &ChromeConfig,
 ) -> f32 {
-    let pad = cfg.density.pad_px(cfg.spacing_unit);
     let reset_side = row_h.min(on_grid(cfg.small_icon_px, cfg) + 2.0 * pad);
-    let gap = cfg.density.gap_px(cfg.spacing_unit);
-    (property_w - (reset_side + gap) - default_w - gap).max(0.0)
+    let lead = crate::look::FormTokens::from(cfg).button_gap;
+    (property_w - (lead + reset_side) - gap - default_w).max(0.0)
 }
 
 /// The **one** field width of the visible section.
@@ -364,9 +366,12 @@ pub(super) fn default_under_h(row: &PageRow, cols: &GroupColumns, line_h: f32) -
     }
 }
 
-/// How many lines a row's help takes: **one** while the
-/// help is collapsed — the disclosure opens the rest — and the full wrapped
-/// sentence once it is expanded.
+/// How many lines a row's help takes.
+///
+/// **None** while the help is collapsed: the row is its label and its control,
+/// and the sentence is the row's tooltip. A row whose words are a decision about
+/// safety ([`help_always_shown`]) keeps them, and a row with a message keeps the
+/// line the message stands on. Expanded, every row shows its whole sentence.
 pub(super) fn doc_line_count(
     row: &PageRow,
     help_m: &Measurer<'_>,
@@ -374,11 +379,20 @@ pub(super) fn doc_line_count(
     help_expanded: bool,
 ) -> usize {
     match row.doc {
-        Some(doc) if help_expanded => crate::chrome::wrap_row_text(help_m, doc, doc_width)
-            .len()
-            .max(1),
-        _ => 1,
+        Some(doc) if help_expanded || help_always_shown(row.key) => {
+            crate::chrome::wrap_row_text(help_m, doc, doc_width)
+                .len()
+                .max(1)
+        }
+        _ => usize::from(row.message.is_some()),
     }
+}
+
+/// Whether the row's help is shown with the help collapsed too.
+///
+/// What an outside program may do is not a thing to find in a tooltip.
+pub fn help_always_shown(key: &str) -> bool {
+    matches!(key, "ai.permission" | "ai.mcp.host_permission") || key.starts_with("ai.mcp.rules.")
 }
 
 /// One row inside its group's frame: the label, the control and its unit on the

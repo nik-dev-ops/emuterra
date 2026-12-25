@@ -46,7 +46,7 @@ The window has, from top to bottom:
 | Area | Contents |
 |---|---|
 | Menu bar | **Terminal**, **Sessions**, **View**, **Tools**, **Settings**, **Macros**, **Help** |
-| Toolbar | **Session**, **Sessions**, **View**, **Split**, **MultiExec**, **Tunnels**, **Settings**, **Help** |
+| Toolbar | **Session**, **Sessions**, **View**, **Split**, **MultiExec**, **Tunnels**, **Close all**, **Settings**, **Help** |
 | Sidebar | Side tabs for **Sessions**, **Tools**, **Macros** and **SFTP**, with a search box |
 | Tabs and terminal | The **Home** tab and one tab per session; middle-click closes a tab |
 | Status bar | Connection state, host and user, messages and the clock |

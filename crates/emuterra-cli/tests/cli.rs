@@ -2755,6 +2755,16 @@ const PARITY: &[Entry] = &[
     },
     Entry {
         file: "menu_bar.rs",
+        label: "Close all tabs",
+        parity: Parity::Command {
+            command: &["close"],
+            mentions: "--all",
+            note: "every session tab closed at once, from the shell over the IPC; \
+                   the window stays open",
+        },
+    },
+    Entry {
+        file: "menu_bar.rs",
         label: "Close tab",
         parity: Parity::Command {
             command: &["close"],
@@ -2920,6 +2930,16 @@ const PARITY: &[Entry] = &[
     },
     // *Tunneling* opens the tunnels panel — the same action as the menu's
     // *Port forwarding…* row, whose command is `emt tunnel`.
+    Entry {
+        file: "chrome.rs",
+        label: "Close all",
+        parity: Parity::Command {
+            command: &["close"],
+            mentions: "--all",
+            note: "every session tab closed at once, from the shell over the IPC; \
+                   the window stays open",
+        },
+    },
     Entry {
         file: "chrome.rs",
         label: "Tunnels",
@@ -3251,6 +3271,16 @@ const PARITY: &[Entry] = &[
             "the submenu's per-tab colour choices mutate the running window's persisted \
              layout; the CLI has no targeted tab-colour mutation command",
         ),
+    },
+    Entry {
+        file: "context_menu.rs",
+        label: "Close all tabs",
+        parity: Parity::Command {
+            command: &["close"],
+            mentions: "--all",
+            note: "every session tab closed at once, from the shell over the IPC; \
+                   the window stays open",
+        },
     },
     Entry {
         file: "context_menu.rs",

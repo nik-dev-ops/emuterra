@@ -390,8 +390,7 @@ impl Builder {
     /// **One** node for the whole window: only one page shows at a time, and
     /// the rule is the same for all of them.
     pub(super) fn build_page_close(&mut self, chrome: &ChromeState<'_>, root: NodeId) {
-        let showing = chrome.settings_page.is_some()
-            || chrome.files_page.is_some()
+        let showing = chrome.files_page.is_some()
             || chrome.help_page.is_some()
             || chrome.diagnostics_page.is_some()
             || chrome.commands_page.is_some()

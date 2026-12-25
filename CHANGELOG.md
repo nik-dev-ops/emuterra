@@ -6,6 +6,23 @@ All notable changes to Emuterra are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Close all** on the toolbar, in the **Terminal** menu and in a tab's menu
+  closes every tab and leaves the window open; `emt close --all` does the same
+  for session tabs.
+
+### Changed
+
+- The Settings page shows more settings at once. A description appears when the
+  pointer rests on a row, or for all rows with **Help**.
+- The Settings page has **OK** and **Cancel**; both close it.
+- The terminal search bar has the look of the other floating panels.
+
+### Fixed
+
+- The font preview on the Settings page uses the terminal's own background.
+
 ## [0.1.0-rc2] - 2026-12-25
 
 The first public pre-release, for Windows and Linux.

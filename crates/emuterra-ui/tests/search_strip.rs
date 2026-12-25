@@ -322,18 +322,14 @@ fn a_switch_that_is_on_wears_a_different_background_than_one_that_is_off() {
         off_case != on_case,
         "and `Aa` says the same thing the same way: off {off_case:?}, on {on_case:?}"
     );
-    // The on-state's background is the **pressed** role, and the off-state's is the
-    // strip's own rest role — named, so the pair cannot quietly become one colour.
+    // The on-state's background is the **pressed** role, and the off-state has no
+    // plate at all — named, so the pair cannot quietly become one colour.
     assert_eq!(
         on_regex,
         Some(cfg.sunken),
         "the pressed chip takes the `sunken` role"
     );
-    assert_eq!(
-        off_regex,
-        Some(cfg.surface_2),
-        "and the bare chip takes the strip's rest plate"
-    );
+    assert_eq!(off_regex, None, "and the bare chip has no plate");
 }
 
 // ------------------------------------------------------------------ narrow ----

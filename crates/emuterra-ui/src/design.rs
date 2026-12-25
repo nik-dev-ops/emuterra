@@ -225,9 +225,11 @@ pub mod fixed {
     /// The gap beside a colour swatch.
     pub const SETTINGS_SWATCH_GAP: f32 = 8.0;
     /// The air above a heading on the Settings page.
-    pub const SETTINGS_HEADING_AIR: f32 = 12.0;
+    pub const SETTINGS_HEADING_AIR: f32 = 8.0;
     /// The air between two rows on the Settings page.
-    pub const SETTINGS_ROW_AIR: f32 = 12.0;
+    pub const SETTINGS_ROW_AIR: f32 = 4.0;
+    /// The air under a row whose help is open, before the next row.
+    pub const SETTINGS_HELP_AIR: f32 = 12.0;
     /// The colour picker's square ground.
     pub const SETTINGS_COLOUR_SQUARE: f32 = 224.0;
     /// The digits a colour value's field asks room for.

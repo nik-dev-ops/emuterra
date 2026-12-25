@@ -798,6 +798,7 @@ impl TerminalApp {
             edge_hover_since: None,
             badge_tooltip: crate::badge_tooltip::BadgeTooltip::new(),
             host_tooltip: crate::badge_tooltip::BadgeTooltip::new(),
+            setting_tooltip: crate::badge_tooltip::BadgeTooltip::new(),
             host_summary_source: None,
             host_summary_cache: std::sync::Mutex::new(None),
             tooltip_delay_ms: 500,

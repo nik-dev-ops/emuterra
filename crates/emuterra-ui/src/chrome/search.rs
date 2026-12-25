@@ -105,17 +105,8 @@ pub fn paint_search(
     let Some(bar) = search_bar(l, cfg, m, search.needle, count.as_deref()) else {
         return;
     };
-    plate(
-        c,
-        &bar,
-        &crate::look::Look {
-            fill: Some(cfg.surface_1),
-            border: Some(cfg.border),
-            text: cfg.text_primary,
-            edge: crate::look::Edge::None,
-        },
-        cfg,
-    );
+    // The window's one floating panel: the same rim and corners a menu has.
+    crate::chrome::paint_popup_panel(c, cfg, &bar);
     let inner = search_inner(bar);
     if inner.is_empty() {
         return;
@@ -128,22 +119,13 @@ pub fn paint_search(
     let y = text_y(&inner, m);
     // The field's **box**, drawn first: the icon, the pattern and the caret all sit
     // inside it, and a plate drawn over them would be a field with a sticker on it.
-    plate(
-        c,
-        &slots.field,
-        &crate::look::Look {
-            fill: Some(cfg.sunken),
-            border: Some(cfg.border),
-            text: cfg.text_primary,
-            edge: crate::look::Edge::Sunken,
-        },
-        cfg,
-    );
+    // The one field painter, with the accent rim of a field that has the keyboard.
+    paint_field_plate(c, cfg, &slots.field, true);
     icon_quad(
         c,
         icons,
         crate::icons::IconId("search"),
-        inner.x,
+        slots.field.x + SEARCH_CHIP_PAD,
         inner.y + (inner.h - icon_edge) * 0.5,
         icon_edge,
     );
@@ -249,10 +231,10 @@ pub fn paint_search(
 ///
 /// **On** is [`crate::look::Interaction::Pressed`]'s own picture — the control pushed
 /// into the bar it stands in — because that is what a switch that is on *is*, and the
-/// picture is a fill, a border and a reversed bevel rather than a colour.
+/// picture is a fill of its own rather than a colour alone.
 ///
 /// The label keeps the accent colour it had, so the state is carried twice: a shape and
-/// a colour. **Off** is the strip's own plate with a muted mark.
+/// a colour. **Off** is a muted mark with no plate.
 fn paint_switch(
     c: &mut Chrome,
     cfg: &ChromeConfig,
@@ -262,7 +244,7 @@ fn paint_switch(
     mark: &str,
     on: bool,
 ) {
-    let look = strip_look(
+    let look = crate::look::surface_for(
         if on {
             crate::look::Interaction::Pressed
         } else {
@@ -281,25 +263,7 @@ fn paint_switch(
     });
 }
 
-/// The strip's answer to "what does one of its six slots look like": the control's
-/// own table, with the **fill** the table leaves out at rest.
-///
-/// ## Why the fill is added here
-///
-/// So every slot of the strip — the field, the two chips, the three buttons — is a
-/// plate: `surface_2` at rest, the bar's own step, and `sunken` when it is pressed or
-/// switched on.
-fn strip_look(i: crate::look::Interaction, cfg: &ChromeConfig) -> crate::look::Look {
-    let base = crate::look::control_for(i, cfg);
-    crate::look::Look {
-        fill: Some(base.fill.unwrap_or(cfg.surface_2)),
-        border: Some(base.border.unwrap_or(cfg.border)),
-        ..base
-    }
-}
-
-/// One of the strip's buttons: its plate and its mark, the plate the pointer's own
-/// answer.
+/// One of the strip's buttons: its mark, on a plate only while the pointer is on it.
 fn paint_button(
     c: &mut Chrome,
     cfg: &ChromeConfig,
@@ -308,7 +272,7 @@ fn paint_button(
     band: &Band,
     mark: &str,
 ) {
-    plate(c, band, &strip_look(i, cfg), cfg);
+    plate(c, band, &crate::look::surface_for(i, cfg), cfg);
     // The mark is **centred**: the three of them are one wide, so a row of buttons whose
     // marks were left-aligned would be a row with a ragged middle.
     let text_w = m.width(mark);
@@ -510,7 +474,8 @@ pub fn search_buttons_width(m: &Measurer) -> f32 {
 /// came to overlap the case switch.
 pub(super) fn search_fixed_width(cfg: &ChromeConfig, m: &Measurer, count: Option<&str>) -> f32 {
     let count_w = count.map_or(0.0, |t| SEARCH_CHIP_GAP + m.width(t));
-    cfg.small_icon_px
+    SEARCH_CHIP_PAD
+        + cfg.small_icon_px
         + QUICK_PAD * 2.0
         + search_switches_width(m)
         + SEARCH_CHIP_GAP
@@ -582,7 +547,7 @@ pub fn search_slots(
     count: Option<&str>,
 ) -> SearchSlots {
     let icon_edge = cfg.small_icon_px.min(inner.h);
-    let text_x = inner.x + icon_edge + QUICK_PAD;
+    let text_x = inner.x + SEARCH_CHIP_PAD + icon_edge + QUICK_PAD;
     let right = inner.x + inner.w;
 
     // The three buttons are laid out **from the right edge inwards**, so they are
@@ -614,13 +579,12 @@ pub fn search_slots(
     let case = Band::at(switches_right - chip, inner.y, chip, inner.h);
     let regex = Band::at(case.x - SEARCH_CHIP_GAP - chip, inner.y, chip, inner.h);
     let field_w = (regex.x - QUICK_PAD - text_x).max(0.0);
-    // The box is the field plus the air on both sides of it, and it is inset a
-    // hair from the strip's own plate so the two seams are not one line.
+    // The box holds the icon and the field, with the air on both sides of them.
     let field = Band::at(
-        (text_x - SEARCH_CHIP_PAD * 0.5).max(inner.x),
-        inner.y + 1.0,
-        (field_w + SEARCH_CHIP_PAD).min(inner.w.max(0.0)),
-        (inner.h - 2.0).max(0.0),
+        inner.x,
+        inner.y,
+        (text_x + field_w + SEARCH_CHIP_PAD * 0.5 - inner.x).clamp(0.0, inner.w.max(0.0)),
+        inner.h,
     );
     SearchSlots {
         icon_edge,
@@ -660,8 +624,8 @@ pub fn search_bar(
     _needle: &str,
     count: Option<&str>,
 ) -> Option<Band> {
-    let pad = QUICK_PAD;
-    let h = (m.line_height() + pad * 2.0).max(0.0);
+    let pad = SEARCH_BAR_PAD;
+    let h = (m.line_height().ceil() + (pad + QUICK_PAD) * 2.0).max(0.0);
     // Over the terminal's own padding, so the bar covers the margin L2 put there before
     // it covers a single cell of text.
     let inset = cfg.terminal_padding.max(0.0);

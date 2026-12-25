@@ -2293,6 +2293,9 @@ pub struct TerminalApp {
     /// The hover over a **host row** and the clock its tooltip counts from:
     /// the same rule as a badge's, keyed by `(row, 0)`.
     host_tooltip: crate::badge_tooltip::BadgeTooltip,
+    /// The hover over a row of the **Settings page**, by the same clock: the
+    /// row's help while the page's help is collapsed.
+    setting_tooltip: crate::badge_tooltip::BadgeTooltip,
     /// Where a host's facts for its tooltip come from — the caller's, since
     /// the window reads no file. `None`: no host tooltip.
     host_summary_source: Option<std::sync::Arc<HostSummarySource>>,

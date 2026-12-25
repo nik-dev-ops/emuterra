@@ -196,6 +196,24 @@ fn the_pages() -> Vec<Page> {
     ]
 }
 
+/// The pages with a cross of their own in the header: all but Settings, whose
+/// foot has *Cancel* and whose tab has the cross.
+fn the_pages_with_a_close_control() -> Vec<Page> {
+    the_pages()
+        .into_iter()
+        .filter(|page| page.name != "Settings")
+        .collect()
+}
+
+/// The Settings page draws no second cross beside its tab's.
+#[test]
+fn the_settings_page_has_no_close_control_of_its_own() {
+    let (mut app, _dir) = an_app();
+    assert!(app.show_settings_page(), "the page opened");
+    app.refresh_hits(SIZE);
+    assert!(app.hit_map().page_close.is_none());
+}
+
 /// **`Esc` gives the keyboard back — and the page stays open.**
 ///
 /// A modal's `Esc` cancels; a page has nothing to cancel. So `Esc` leaves the
@@ -247,7 +265,7 @@ fn esc_gives_the_keyboard_back_and_the_page_stays_open() {
 /// owns no session, so there is no session to close.
 #[test]
 fn the_close_control_closes_the_page_and_nothing_else() {
-    for page in the_pages() {
+    for page in the_pages_with_a_close_control() {
         let (mut app, _dir) = an_app();
         assert!(
             (page.open)(&mut app),
@@ -304,7 +322,7 @@ fn the_close_control_closes_the_page_and_nothing_else() {
 #[test]
 fn the_close_control_is_in_the_pages_own_area() {
     let layout = chrome::layout(SIZE, &a_config());
-    for page in the_pages() {
+    for page in the_pages_with_a_close_control() {
         let (mut app, _dir) = an_app();
         assert!(
             (page.open)(&mut app),

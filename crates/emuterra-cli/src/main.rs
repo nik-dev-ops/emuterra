@@ -718,8 +718,11 @@ enum Command {
     /// Close a tab of the running window
     Close {
         /// The id of the tab — the one `emt tabs` prints
-        #[arg(value_name = "ID")]
-        id: u64,
+        #[arg(value_name = "ID", required_unless_present = "all")]
+        id: Option<u64>,
+        /// Close every session tab; the window stays open
+        #[arg(long, conflicts_with = "id")]
+        all: bool,
     },
     /// Write text into the running window's panes
     ///
@@ -1193,7 +1196,10 @@ fn dispatch(command: Command, ctx: &Ctx, ask_the_window: bool) -> u8 {
             } => cmd_ipc::session_wait(ctx, &session, pattern.as_deref(), quiet_ms, timeout_ms),
         },
         Command::Tabs => cmd_ipc::tabs(ctx),
-        Command::Close { id } => cmd_ipc::close(ctx, id),
+        Command::Close { id, .. } => match id {
+            Some(id) => cmd_ipc::close(ctx, id),
+            None => cmd_ipc::close_all(ctx),
+        },
         Command::Broadcast { all, tab, text } => {
             // `--all` and `--tab` are the two ways to say where, and they
             // cannot be given together: `--all` is every pane, `--tab ID` is

@@ -259,7 +259,7 @@ All 488 settings keys, grouped by section, for `emt 0.1.0-rc2 (schema 3)`. Read 
 | `ssh.kbdint.total_timeout_s` | int | `120` | 5..3600 | — | How long a keyboard-interactive exchange may take before the connect gives up. |
 | `ssh.keepalive_interval_secs` | int | `30` | 0..3600 | — | How often the session is kept alive, in seconds; 0 turns it off. |
 | `ssh.keepalive_retries` | int | `3` | 0..100 | — | How many unanswered keepalives are sent before the session is dropped. |
-| `ssh.key_scope` | string | `group` | - | group, host | Group = the hosts directly in one sidebar folder share one key; host = a key per host. |
+| `ssh.key_scope` | string | `group` | - | group, host | Whether the hosts directly in one sidebar folder share one key, or each host has its own. |
 | `ssh.keygen_type` | string | `ed25519` | - | ed25519, rsa-4096, ecdsa-p256 | The kind of key a rotation generates. |
 | `ssh.legacy_algorithms` | string | `auto` | - | auto, off, always | Whether the weak legacy algorithms are offered to the server. |
 | `ssh.max_auth_attempts` | int | `3` | 1..10 | — | How many times the authentication is tried before the session is dropped. |
@@ -292,7 +292,7 @@ All 488 settings keys, grouped by section, for `emt 0.1.0-rc2 (schema 3)`. Read 
 |---|---|---|---|---|---|
 | `terminal.alt_scroll` | bool | `true` | - | — | A wheel over the alternate screen sends the cursor keys when the program did not ask for the mouse (xterm's mode 1007). |
 | `terminal.atlas_dim` | float | `2048` | 256..8192 | — | Glyph atlas edge in pixels; the texture is dim² R8. |
-| `terminal.background` | string | `` | - | — | Background; empty = the palette's own background colour. — a colour is a hex value: "#rgb" or "#rrggbb", or empty for the colour it inherits |
+| `terminal.background` | string | `` | - | — | Colour behind the text. When empty, the colour of the terminal's palette. — a colour is a hex value: "#rgb" or "#rrggbb", or empty for the colour it inherits |
 | `terminal.bell` | string | `visual` | - | off, visual, sound, both | What happens when the terminal bell rings. |
 | `terminal.bold_is_bright` | bool | `true` | - | — | SGR 1 on a colour 0-7 uses the bright column of the palette. |
 | `terminal.bold_offset_px` | float | `0.6` | 0..4 | — | How far a bold glyph is drawn a second time to the right, in physical px; 0 disables synthetic bold. |
@@ -310,7 +310,7 @@ All 488 settings keys, grouped by section, for `emt 0.1.0-rc2 (schema 3)`. Read 
 | `terminal.copy_on_select` | bool | `true` | - | — | Copy as soon as the selection changes. |
 | `terminal.cursor_blink` | bool | `true` | - | — | Make the cursor blink; turn it off for a steady cursor. |
 | `terminal.cursor_blink_ms` | int | `530` | 50..5000 | — | How long the cursor is visible before it blinks, in milliseconds. |
-| `terminal.cursor_color` | string | `` | - | — | Cursor colour; empty = the palette's own cursor colour. — a colour is a hex value: "#rgb" or "#rrggbb", or empty for the colour it inherits |
+| `terminal.cursor_color` | string | `` | - | — | Colour of the cursor. When empty, the colour of the terminal's palette. — a colour is a hex value: "#rgb" or "#rrggbb", or empty for the colour it inherits |
 | `terminal.cursor_style` | string | `block` | - | block, bar, underline, hollow | The shape of the caret. |
 | `terminal.cwd_tracking` | bool | `true` | - | — | Track the working directory a program reports (OSC 7); the quiet status line does not display the path. Applies to new sessions. |
 | `terminal.decor_thickness_px` | float | `1.0` | 1..6 | — | How thick a drawn rule (underline, strike, overline) is, in physical px. |
@@ -321,12 +321,12 @@ All 488 settings keys, grouped by section, for `emt 0.1.0-rc2 (schema 3)`. Read 
 | `terminal.drop_action` | string | `path` | - | path, upload | What dropping a file on the terminal does: write its path, or upload it. |
 | `terminal.fallback_advance_em` | float | `0.6` | 0.3..1 | — | How wide a character is, as a fraction of the font size, when the face has no "0" to measure; the value is written to the log when it is used. |
 | `terminal.focus_reporting` | bool | `true` | - | — | Report the window's focus gained and lost to a program that asked for it (xterm's mode 1004). |
-| `terminal.font_fallback` | string | `` | - | — | Comma-separated families drawn from, after the bundled JetBrains Mono, for a character the terminal font lacks (tick marks, braille); empty = the platform list; read the first time one is missing. |
-| `terminal.font_family` | string | `Consolas` | - | — | Font family; empty = the bundled JetBrains Mono; a proportional face is refused. |
+| `terminal.font_fallback` | string | `` | - | — | Fonts used for characters the terminal font does not have, separated by commas. When empty, the program chooses. |
+| `terminal.font_family` | string | `Consolas` | - | — | The terminal's font. Only fixed-width fonts can be used; when empty, JetBrains Mono, which comes with the program. |
 | `terminal.font_ligatures` | bool | `false` | - | — | Join character pairs such as "->" and "==" into one symbol when the font supports it. |
 | `terminal.font_size` | float | `9.75` | 4..96 | — | The terminal's font size, in points. |
 | `terminal.font_zoom_step` | float | `1.1` | 1.01..4 | — | The factor one Ctrl+wheel notch multiplies the font or the interface by; Out divides by it, so the same factor serves both directions and they cannot disagree. |
-| `terminal.foreground` | string | `` | - | — | Main text; empty = the palette's own text colour. — a colour is a hex value: "#rgb" or "#rrggbb", or empty for the colour it inherits |
+| `terminal.foreground` | string | `` | - | — | Colour of ordinary text. When empty, the colour of the terminal's palette. — a colour is a hex value: "#rgb" or "#rrggbb", or empty for the colour it inherits |
 | `terminal.grapheme_clustering` | bool | `true` | - | — | The terminal does grapheme cluster processing (mode 2027) and says so when a program asks. Applies to new sessions. |
 | `terminal.hyperlink_table_max` | int | `4096` | 16..1048576 | — | How many links the session keeps at once; the oldest goes when the table is full. Applies to new sessions. |
 | `terminal.hyperlinks` | bool | `true` | - | — | Follow the links a program opens (OSC 8); false reads the sequence and ignores it. Applies to new sessions. |
@@ -512,7 +512,7 @@ All 488 settings keys, grouped by section, for `emt 0.1.0-rc2 (schema 3)`. Read 
 | `ui.focus_ring` | bool | `true` | - | — | Always-visible focus ring. |
 | `ui.focus_ring_px` | int | `2` | 1..8 | — | The width of the focus ring, in pixels. |
 | `ui.follow_high_contrast` | bool | `true` | - | — | Draw the window's chrome and dialogs in the system colours when Windows high contrast is on; the terminal keeps its own palette. "false" ignores the operating system's setting. |
-| `ui.font_family` | string | `` | - | — | The chrome's font family; empty = the bundled Inter. |
+| `ui.font_family` | string | `` | - | — | The font of menus, buttons and dialogs. When empty, Inter, which comes with the program. |
 | `ui.font_weights` | list | `["400", "600"]` | - | — | Two chrome font weights; only the largest type step is bold. |
 | `ui.help_key` | string | `f1` | - | — | The key that opens the help panel; "Esc" closes it. — a binding is a sequence: one or two space-separated steps (a step may be written with spaces around its +), a step is ctrl, shift and/or alt and exactly one key (one character, or one of the named keys f1-f12, home, end, delete, backspace, insert, pageup, pagedown, up, down, left, right, tab, backtab, enter, escape, space, plus, minus), and the sequence must hold at least one modifier or a named key |
 | `ui.home_tab` | bool | `true` | - | — | Show the pinned Home tab as the first tab. |
@@ -552,11 +552,11 @@ All 488 settings keys, grouped by section, for `emt 0.1.0-rc2 (schema 3)`. Read 
 | `ui.sidebar_auto_collapse` | bool | `true` | - | — | Collapse the sidebar by itself when the window is narrow, and restore the width you left when it grows back. |
 | `ui.sidebar_bg` | string | `#252526` | - | — | The colour behind the session tree. — a colour is a hex value: "#rgb" or "#rrggbb", or empty for the colour it inherits |
 | `ui.sidebar_collapsed` | bool | `false` | - | — | Collapse the sidebar to nothing; the side-tab strip stays. |
-| `ui.sidebar_filter_mode` | string | `substring` | - | fuzzy, substring | Fuzzy \| substring — how the sidebar's search matches: "substring" is a case-insensitive substring of the name or of the host address; "fuzzy" also accepts a subsequence of the name, scored by contiguous runs and a word-start bonus. |
+| `ui.sidebar_filter_mode` | string | `substring` | - | fuzzy, substring | How the sidebar's search matches: only the exact letters you type in a name or address, or also names that hold those letters with others between them. |
 | `ui.sidebar_folders_first` | bool | `true` | - | — | List a folder's sub-folders above its hosts in the sidebar. |
 | `ui.sidebar_import_offered` | bool | `false` | - | — | Whether the one-time offer to import the hosts the sidebar used to show has been made; the window writes it so the offer is made once. |
 | `ui.sidebar_max_fraction` | float | `0.6` | 0.2..0.9 | — | The widest the sidebar may be dragged, as a share of the window width (0.1 to 0.9). |
-| `ui.sidebar_sort` | string | `manual` | - | manual, name, name-desc, host | Manual \| name \| name-desc \| host — how the sidebar orders hosts and folders: your own order (drag and drop), by name A–Z or Z–A (natural, case-insensitive), or hosts by host name. |
+| `ui.sidebar_sort` | string | `manual` | - | manual, name, name-desc, host | How the sidebar orders hosts and folders: your own order (drag and drop), by name A–Z or Z–A, or hosts by address. |
 | `ui.sidebar_source` | string | `bookmarks` | - | bookmarks, bookmarks+config | What the sidebar lists: the bookmarks you chose, or the bookmarks and every host of ~/.ssh/config. |
 | `ui.sidebar_toggle_key` | string | `ctrl+shift+j` | - | — | The sequence that collapses the sidebar and brings it back (View → Show sidebar). — a binding is a sequence: one or two space-separated steps (a step may be written with spaces around its +), a step is ctrl, shift and/or alt and exactly one key (one character, or one of the named keys f1-f12, home, end, delete, backspace, insert, pageup, pagedown, up, down, left, right, tab, backtab, enter, escape, space, plus, minus), and the sequence must hold at least one modifier or a named key |
 | `ui.sidebar_width` | int | `320` | 160..1200 | — | The width of the session tree, in pixels. |
@@ -599,7 +599,7 @@ All 488 settings keys, grouped by section, for `emt 0.1.0-rc2 (schema 3)`. Read 
 
 | Key | Type | Default | Range | Allowed | Description |
 |---|---|---|---|---|---|
-| `update.channel` | string | `stable` | - | stable, beta | Stable \| beta — the channel the update server is asked for. |
+| `update.channel` | string | `stable` | - | stable, beta | Which versions the program looks for: finished ones, or also beta versions. |
 | `update.check` | bool | `true` | - | — | Whether the program checks for a new version on its own; a check you ask for is never blocked by it. |
 | `update.check_interval_h` | int | `24` | 1..720 | — | The hours between two checks. |
 | `update.keep_previous` | bool | `true` | - | — | Whether the replaced version is kept, so that a version that never starts can be rolled back. |

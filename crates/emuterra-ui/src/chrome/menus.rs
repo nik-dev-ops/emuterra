@@ -669,11 +669,17 @@ pub(super) fn paint_tooltip(c: &mut Chrome, cfg: &ChromeConfig, tip: &Tooltip, m
         paint_tooltip_table(c, cfg, tip, m, pad);
         return;
     }
-    // A tooltip wider than the window (a config-problem badge names every problem
-    // of its block) is cut with an ellipsis instead of running off the screen.
-    let text = m.ellipsize(&tip.text, (c.size.0 - pad * 2.0).max(0.0));
-    let w = m.width(&text) + pad * 2.0;
-    let h = m.px * 1.4 + pad * 2.0;
+    // A long sentence is wrapped into a readable column, never wider than the
+    // window; a word wider than the column is cut with an ellipsis.
+    let room = (c.size.0 - pad * 2.0).max(0.0);
+    let column = (m.width("0") * TOOLTIP_COLUMN_DIGITS).min(room);
+    let lines: Vec<String> = crate::chrome::wrap_row_text(m, &tip.text, column)
+        .iter()
+        .map(|line| m.ellipsize(line, room))
+        .collect();
+    let line_h = m.px * 1.4;
+    let w = lines.iter().map(|line| m.width(line)).fold(0.0, f32::max) + pad * 2.0;
+    let h = line_h * lines.len().max(1) as f32 + pad * 2.0;
     // **Below and to the right** of the pointer, and clamped into the window so a
     // tooltip at the bottom-right corner is not drawn off the screen — the same
     // problem `context_menu::menu_origin` solves for a menu.
@@ -682,16 +688,20 @@ pub(super) fn paint_tooltip(c: &mut Chrome, cfg: &ChromeConfig, tip: &Tooltip, m
     let panel = Band::at(x, y, w, h);
     fill(c, &Band::at(x + pad / 2.0, y + pad / 2.0, w, h), cfg.sunken);
     fill(c, &panel, cfg.surface_1);
-    c.labels.push(Label {
-        x: panel.x + pad,
-        y: panel.y + pad,
-        text,
-        color: cfg.text_primary,
-
-        face: FaceId::UI,
-        px: m.px,
-    });
+    for (n, text) in lines.into_iter().enumerate() {
+        c.labels.push(Label {
+            x: panel.x + pad,
+            y: panel.y + pad + line_h * n as f32,
+            text,
+            color: cfg.text_primary,
+            face: FaceId::UI,
+            px: m.px,
+        });
+    }
 }
+
+/// The widest line of a tooltip's sentence, in digits of the interface font.
+const TOOLTIP_COLUMN_DIGITS: f32 = 64.0;
 
 /// The `label\tvalue` lines of a table tooltip, with each value wrapped to
 /// `max_w` by `width`: `(label, value line)` pairs, the label only on the

@@ -826,9 +826,7 @@ pub(super) const PART_1: &[Spec] = &[
         "ui.sidebar_sort",
         "manual",
         crate::tree_order::TreeSort::ALL,
-        "Manual | name | name-desc | host — how the sidebar orders hosts and \
-         folders: your own order (drag and drop), by name A–Z or Z–A (natural, \
-         case-insensitive), or hosts by host name.",
+        "How the sidebar orders hosts and folders: your own order (drag and drop), by name A–Z or Z–A, or hosts by address.",
     ),
     // Whether a folder's sub-folders are listed **above** its hosts, in
     // every order.
@@ -849,10 +847,7 @@ pub(super) const PART_1: &[Spec] = &[
         "ui.sidebar_filter_mode",
         "substring",
         crate::filter::FilterMode::ALL,
-        "Fuzzy | substring — how the sidebar's search matches: \"substring\" is a \
-         case-insensitive substring of the name or of the host address; \"fuzzy\" \
-         also accepts a subsequence of the name, scored by contiguous runs and a \
-         word-start bonus.",
+        "How the sidebar's search matches: only the exact letters you type in a name or address, or also names that hold those letters with others between them.",
     ),
     // Whether the one-time offer — *"Import the N hosts the sidebar showed
     // before?"* — has already been made.

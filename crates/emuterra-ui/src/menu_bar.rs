@@ -257,6 +257,8 @@ const TERMINAL: &[MenuBarEntry] = &[
     )
     .after_rule()
     .with_mnemonic('l'),
+    MenuBarEntry::plain("menu-terminal.close-all-tabs", ChromeAction::CloseAllTabs)
+        .with_mnemonic('o'),
     MenuBarEntry::plain("menu-terminal.exit", ChromeAction::Quit)
         .after_rule()
         .with_mnemonic('x'),

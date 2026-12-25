@@ -298,7 +298,7 @@ fn every_menu_row_names_a_key_both_catalogues_have() {
             bar_rows += 1;
         }
     }
-    assert_eq!(bar_rows, 42, "the bar's drop-downs hold 42 rows");
+    assert_eq!(bar_rows, 43, "the bar's drop-downs hold 43 rows");
 
     // The context menu's ten tables: 77 rows, 52 distinct labels — a row that
     // appears in more than one table is one key with one sentence.
@@ -325,8 +325,8 @@ fn every_menu_row_names_a_key_both_catalogues_have() {
         }
     }
     assert_eq!(
-        context_rows, 108,
-        "the context menu's eleven tables hold 108 rows (the tunnel table is not one of the eleven walked here)"
+        context_rows, 109,
+        "the context menu's eleven tables hold 109 rows (the tunnel table is not one of the eleven walked here)"
     );
-    assert_eq!(distinct.len(), 67, "108 rows name 67 distinct sentences");
+    assert_eq!(distinct.len(), 68, "109 rows name 68 distinct sentences");
 }

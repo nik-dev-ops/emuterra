@@ -17,18 +17,21 @@ pub fn page_layout(
     page: &SettingsPage,
     groups: &[PageGroup],
 ) -> PageLayout {
-    let pad = cfg.density.pad_px(cfg.spacing_unit);
-    let gap = cfg.density.gap_px(cfg.spacing_unit);
+    let window_cfg = cfg;
+    let dense = page_density(cfg);
+    let cfg = &dense;
+    let pad = window_cfg.density.pad_px(cfg.spacing_unit);
+    let gap = window_cfg.density.gap_px(cfg.spacing_unit);
     let row_h = widgets::row_height(m, cfg);
     let help_m = m.with_px(help_px(m));
     let title_m = m.with_px(title_px(m));
     let line_h = on_grid(help_m.line_height(), cfg);
     let title_h = on_grid(title_m.line_height(), cfg);
 
-    let (foot_pad, foot, foot_buttons, foot_sentence) = page_foot(band, m, cfg);
+    let (foot_pad, foot, foot_buttons, foot_sentence) = page_foot(band, m, window_cfg);
     let tokens = crate::look::FormTokens::from(cfg);
     let (body_top, body_bottom, list, nav) =
-        page_nav(band, m, cfg, page, &foot, foot_pad, gap, pad, row_h);
+        page_nav(band, m, window_cfg, page, &foot, foot_pad, gap, pad, row_h);
 
     // --- the content: search, heading, property page -------------------------
     let content_x = list.x + list.w + gap + pad;
@@ -39,10 +42,19 @@ pub fn page_layout(
         (body_bottom - body_top).max(0.0),
     );
     let search_line = Band::at(content.x, content.y, content.w, row_h);
-    let close = chrome::page_close_band(&search_line, cfg);
-    let search_width = (search_line.w - close.w - gap).max(0.0);
-    let mut search = widgets::field(m, cfg, search_width);
+    let mut search = widgets::field(m, cfg, search_line.w);
     shift_field(&mut search, search_line.x, search_line.y);
+    // The magnifier the window's other search boxes carry, inside the well.
+    let icon_edge = on_grid(cfg.small_icon_px, cfg).min(search.well.h);
+    let search_icon = Band::at(
+        search.text.x,
+        search.well.y + (search.well.h - icon_edge) * 0.5,
+        icon_edge,
+        icon_edge,
+    );
+    let text_right = search.text.x + search.text.w;
+    search.text.x = (search_icon.x + search_icon.w + cfg.spacing_unit).min(text_right);
+    search.text.w = text_right - search.text.x;
     // The clear (×) button stands inside the well's right end, only while there
     // is a query to clear; the typed text stops short of it.
     let search_clear = if page.search.display().is_empty() {
@@ -133,10 +145,10 @@ pub fn page_layout(
     let label_col = section_label_column(groups, m, cfg);
 
     // --- the property page and its scrollbar --------------------------------
-    // The content's **viewport** starts **twelve pixels** below the section
+    // The content's **viewport** starts a little below the section
     // title: the rows scroll **under** the title, and a row that touched it
     // read as a part of it. When the Keyboard link took its own line under the
-    // title, the twelve pixels sit under the link instead — the rows scroll
+    // title, that air sits under the link instead — the rows scroll
     // clear of both.
     let heading_bottom = {
         let mut bottom = heading.y + heading.h;
@@ -219,15 +231,22 @@ pub fn page_layout(
     // wrapped at the width it is actually drawn at.
     let measure_default_w = section_default_line_width(groups, &help_m, cfg);
     let measure_field_w = section_field_width(
-        section_available_width(narrowest_property_w, row_h, measure_default_w, cfg),
+        section_available_width(
+            narrowest_property_w,
+            row_h,
+            measure_default_w,
+            pad,
+            gap,
+            cfg,
+        ),
         label_col,
         cfg,
     );
+    let combo_gap = crate::look::FormTokens::from(cfg).button_gap;
     let measure_reset_side = row_h.min(on_grid(cfg.small_icon_px, cfg) + 2.0 * pad);
     let measure_reset_x = (narrowest_property_w - measure_default_w - gap - measure_reset_side)
-        .max(label_col + measure_field_w + gap)
+        .max(label_col + measure_field_w + combo_gap)
         .min((narrowest_property_w - measure_reset_side).max(0.0));
-    let combo_gap = crate::look::FormTokens::from(cfg).button_gap;
     let default_under = measure_reset_x + measure_reset_side + gap + measure_default_w
         > narrowest_property_w + 0.01;
     let measure_combo_x = if stacked { 0.0 } else { label_col };
@@ -252,7 +271,13 @@ pub fn page_layout(
                         &measure_cols,
                         row_h,
                         line_h,
-                        SETTINGS_ROW_AIR * cfg.scale,
+                        // A row that ends in a sentence needs more air than
+                        // one that ends in a control.
+                        if page.help_expanded {
+                            SETTINGS_HELP_AIR * cfg.scale
+                        } else {
+                            SETTINGS_ROW_AIR * cfg.scale
+                        },
                         m,
                         &help_m,
                         cfg,
@@ -443,8 +468,8 @@ pub fn page_layout(
         nav,
         content,
         heading,
-        close,
         search,
+        search_icon,
         keybindings_link,
         help_disclosure,
         search_clear,
@@ -475,6 +500,18 @@ pub fn page_layout(
         grid: cfg.spacing_unit,
         offset,
     }
+}
+
+/// The page's own density: one step denser than a comfortable window.
+///
+/// The settings are a long list, and a list row in this window is as tall as
+/// its line and a little air; a compact or a dense window is left as it is.
+pub fn page_density(cfg: &ChromeConfig) -> ChromeConfig {
+    let mut dense = cfg.clone();
+    if dense.density == emuterra_session::design::Density::Comfortable {
+        dense.density = emuterra_session::design::Density::Compact;
+    }
+    dense
 }
 
 #[allow(
@@ -534,6 +571,8 @@ pub(super) fn page_groups(
         property.w,
         row_h,
         section_default_line_width(groups, help_m, cfg),
+        pad,
+        gap,
         cfg,
     );
     let field_w = section_field_width(available, label_col, cfg);
@@ -550,7 +589,7 @@ pub(super) fn page_groups(
     let default_w = section_default_line_width(groups, help_m, cfg);
     let property_right = property.x + property.w;
     let reset_column_x = (property_right - default_w - gap - reset_side)
-        .max(control_x + field_w + gap)
+        .max(control_x + field_w + combo_gap)
         .min((property_right - reset_side).max(property.x));
     // In stacked mode the field moves under its label, but it still shares the
     // upper line with the Reset action. Keep the same density gap before that
@@ -558,14 +597,12 @@ pub(super) fn page_groups(
     // underneath the Reset button at narrow window sizes.
     let combo_x = if stacked { property.x } else { control_x };
     let combo_w = (reset_column_x - combo_x - combo_gap).max(0.0);
-    // A select is never wider than the section's one field, less the difference
-    // between the select's gap to Reset and the density gap the field reserves:
-    // on a page with room to spare the Reset column moves out, and the select
-    // would otherwise grow past the field it is lined up with.
+    // A select is as wide as the section's one field, never wider: the two are
+    // lined up on both edges.
     let combo_w = if stacked {
         combo_w
     } else {
-        combo_w.min((field_w - (combo_gap - gap)).max(0.0))
+        combo_w.min(field_w)
     };
 
     for index in 0..groups.len() {
@@ -1050,10 +1087,10 @@ pub(super) fn page_foot(
     band: &Band,
     m: &Measurer<'_>,
     cfg: &ChromeConfig,
-) -> (f32, Band, [Option<Band>; PAGE_BUTTONS.len()], Band) {
+) -> (f32, Band, [Option<Band>; SETTINGS_BUTTONS.len()], Band) {
     // A **one pixel** `divider` rule on top, twelve pixels of padding, and the
-    // three buttons **right-aligned** in the order **OK · Cancel · Apply** —
-    // the primary action first of the group.
+    // buttons **right-aligned** in the order **OK · Cancel** — the primary
+    // action first of the group.
     //
     // The rule is the foot's own top edge and the buttons stand below it, so
     // the rule and a button's rim are two lines with the foot's padding
@@ -1073,7 +1110,7 @@ pub(super) fn page_foot(
         tokens.button_h,
         m,
         cfg,
-        &PAGE_BUTTONS.map(|button| button.label()),
+        &SETTINGS_BUTTONS.map(|button| button.label()),
     );
     let sentence_right = foot_buttons
         .iter()
@@ -1091,8 +1128,8 @@ pub(super) fn page_foot(
     (foot_pad, foot, foot_buttons, foot_sentence)
 }
 
-/// The foot's three buttons, **right-aligned** in the order they are drawn and
-/// hit, each in its own slot: the page's foot is **OK · Cancel · Apply**, and the
+/// A foot's buttons, **right-aligned** in the order they are drawn and hit,
+/// each in its own slot: the page's foot is **OK · Cancel**, and the
 /// colour sheet's is **OK · Cancel · Reset** — the **primary** action first and
 /// the secondary ones after it.
 ///
@@ -1111,13 +1148,13 @@ pub(super) fn page_foot(
 /// The **labels** became an argument with the colour sheet (settings-input
 /// **T4**) for the same reason: a second foot-fitter would be a second "how wide
 /// is a button".
-pub(crate) fn foot_button_bands(
+pub(crate) fn foot_button_bands<const N: usize>(
     foot: &Band,
     row_h: f32,
     m: &Measurer<'_>,
     cfg: &ChromeConfig,
-    labels: &[String; PAGE_BUTTONS.len()],
-) -> [Option<Band>; PAGE_BUTTONS.len()] {
+    labels: &[String; N],
+) -> [Option<Band>; N] {
     // The buttons are the **forms polish's** buttons: the token's own padding,
     // gap and narrowest width. The density's numbers are the page's own — the
     // rows' and the groups' — and a foot whose buttons were composed by a
@@ -1127,7 +1164,7 @@ pub(crate) fn foot_button_bands(
     let button_pad = tokens.button_pad;
     let button_gap = tokens.button_gap;
     let button_min_w = tokens.button_min_w;
-    let mut bands: [Option<Band>; PAGE_BUTTONS.len()] = [None; PAGE_BUTTONS.len()];
+    let mut bands: [Option<Band>; N] = [None; N];
     let mut right = foot.x + foot.w;
     for (index, label) in labels.iter().enumerate().rev() {
         let width = (on_grid(m.width(label), cfg) + 2.0 * button_pad).max(button_min_w);

@@ -499,6 +499,11 @@ impl TerminalApp {
             _ => None,
         };
         self.host_tooltip.moved(host, Instant::now());
+        let setting = match next {
+            Some(chrome::Hit::PageRow(row) | chrome::Hit::PageControl(row)) => Some((row, 0)),
+            _ => None,
+        };
+        self.setting_tooltip.moved(setting, Instant::now());
         // The URL under the pointer. It is asked **only** over the terminal,
         // because it is the only place a URL is — and it is asked here, on the
         // motion, because the pointer's shape and the status strip both answer

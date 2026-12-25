@@ -882,6 +882,55 @@ impl TerminalApp {
     }
 }
 impl TerminalApp {
+    /// Closes **every** tab and page of this window and leaves the window open.
+    ///
+    /// A live remote session anywhere asks once for all of them, under the
+    /// setting that makes a single tab ask.
+    pub fn close_all_tabs(&mut self) {
+        if (0..self.tabs.len()).any(|session| self.tab_close_needs_confirm(session)) {
+            self.ask_close_confirm(CloseScope::AllTabs);
+            return;
+        }
+        self.close_all_tabs_now();
+    }
+
+    /// [`Self::close_all_tabs`] after the question, when there was one.
+    ///
+    /// The window never goes with its tabs here. The Home tab is what is left;
+    /// a window without one gets a new local shell **before** the others close,
+    /// and when that shell cannot start nothing is closed.
+    pub(super) fn close_all_tabs_now(&mut self) {
+        let home = self.home_tab();
+        let sessions = self.tabs.len();
+        let pages =
+            crate::tabs::tab_count(home, sessions, self.pages()) - sessions - usize::from(home);
+        if sessions + pages == 0 {
+            self.note = tr!("status.no-tabs-to-close");
+            return;
+        }
+        let mut keep = usize::from(home);
+        if !home && sessions > 0 {
+            if !self.open_local_tab() {
+                return;
+            }
+            // The new tab may stand anywhere in the strip; it is the active one.
+            let fresh = self.active_tab;
+            for strip in (0..self.tabs.len()).rev().filter(|strip| *strip != fresh) {
+                self.close_tab_now(strip);
+            }
+            keep = 1;
+        } else if !home {
+            // Pages only, and nothing under them to go back to.
+            keep = 0;
+        }
+        // Highest first, so an index is still right when its turn comes.
+        let count = crate::tabs::tab_count(home, self.tabs.len(), self.pages());
+        for strip in (keep..count).rev() {
+            self.close_tab_now(strip);
+        }
+        self.request_redraw();
+    }
+
     /// [`Self::close_tab`] after the question, when there was one.
     pub(super) fn close_tab_now(&mut self, tab: usize) {
         // The page's tab is its own kind, and its cross closes the page and not a

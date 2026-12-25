@@ -33,6 +33,7 @@ sftp = { file = "files.svg", tint = "icon-grey" }
 folder = { file = "folder.svg", tint = "icon-amber" }
 folder_open = { file = "folder-open.svg", tint = "icon-amber" }
 host = { file = "server.svg", tint = "icon-blue" }
+ssh = { file = "server.svg", tint = "icon-grey" }
 local = { file = "monitor.svg", tint = "icon-grey" }
 diagnostics = { file = "diagnostics.svg", tint = "icon-grey" }
 serial = { file = "device.svg", tint = "icon-grey" }

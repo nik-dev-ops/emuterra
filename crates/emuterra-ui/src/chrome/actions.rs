@@ -46,6 +46,8 @@ pub enum ChromeAction {
     ExitTiles,
     /// Close the active tab, and the window with it when it was the last one.
     CloseTab,
+    /// Close every tab and page of this window; the window stays open.
+    CloseAllTabs,
     /// Open a local shell in a new tab.
     NewLocalSession,
     /// Open a **new window** of this process with a fresh local shell (*Terminal → New

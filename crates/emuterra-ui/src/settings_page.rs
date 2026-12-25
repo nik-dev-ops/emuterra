@@ -273,10 +273,9 @@ pub struct SettingsPage {
     pub nav_scroll: usize,
     /// Whether the rows' help is **expanded**.
     ///
-    /// Expanded, the help wraps to its full sentence at every width. A person
-    /// who wants a page to scan may collapse it with the disclosure: each row's
-    /// help is then **one line**, cut with an ellipsis, until the disclosure
-    /// opens it again.
+    /// Collapsed, which is how the page opens, a row is its label and its
+    /// control and the help is the row's tooltip. The disclosure opens the full
+    /// sentence under every row.
     pub help_expanded: bool,
     /// The installed families, once a font select has asked for them.
     pub families: Option<std::sync::Arc<crate::fonts::FontFamilies>>,
@@ -350,7 +349,7 @@ impl SettingsPage {
             selected_row: None,
             tab_scroll: 0,
             nav_scroll: 0,
-            help_expanded: true,
+            help_expanded: false,
             families: None,
             popup: None,
             leave_requested: false,
@@ -594,18 +593,18 @@ impl SettingsPage {
     /// The page's `Tab` stops, in the order `Tab` walks them.
     ///
     /// The **search field** first, then **every row's control** in the order the
-    /// page draws the rows, then the foot's three buttons in [`PAGE_BUTTONS`]'
-    /// order — OK · Cancel · Apply. The categories are not here: they are a tab
+    /// page draws the rows, then the foot's buttons in [`SETTINGS_BUTTONS`]'
+    /// order — OK · Cancel. The categories are not here: they are a tab
     /// strip, moved with `Left`/`Right`.
     ///
     /// The rows are the **page's** order ([`SettingsPage::row_keys`]) and not the
     /// schema's, so the stop after the search is the row painted under it.
     pub fn tab_stops(&self, settings: &Settings) -> Vec<PageStop> {
         let rows = self.row_keys(settings).len();
-        let mut stops = Vec::with_capacity(1 + rows + PAGE_BUTTONS.len());
+        let mut stops = Vec::with_capacity(1 + rows + SETTINGS_BUTTONS.len());
         stops.push(PageStop::Search);
         stops.extend((0..rows).map(PageStop::Row));
-        stops.extend(PAGE_BUTTONS.into_iter().map(PageStop::Button));
+        stops.extend(SETTINGS_BUTTONS.into_iter().map(PageStop::Button));
         stops
     }
 
@@ -923,6 +922,12 @@ pub enum PageButton {
 /// `Tab` order follows the **drawn** order, so the keyboard walks the foot the
 /// way it looks.
 pub const PAGE_BUTTONS: [PageButton; 3] = [PageButton::Ok, PageButton::Cancel, PageButton::Apply];
+
+/// The Settings page's own foot: **OK · Cancel**.
+///
+/// The page is a tab, so it is either kept or dropped; the session sheet, which
+/// stays open over the work, keeps all of [`PAGE_BUTTONS`].
+pub const SETTINGS_BUTTONS: [PageButton; 2] = [PageButton::Ok, PageButton::Cancel];
 
 /// The catalogue rows of the page's **controls**, in the order they are read.
 ///

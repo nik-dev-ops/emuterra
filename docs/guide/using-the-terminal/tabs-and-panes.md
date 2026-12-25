@@ -32,9 +32,10 @@ Useful icon names include `host`, `local`, `session`, `servers`, `tools`, `sessi
 
 - **Home** is pinned at the left and has no session. `ui.home_tab = false` removes it.
 - Close a tab with `Ctrl+Shift+W` or a middle click. Closing the last session tab shows Home.
+- **Close all** on the toolbar closes every tab and page and leaves the window open. It is also in the **Terminal** menu and in a tab's right-click menu. If a tab holds a live connection, Emuterra asks once first.
 - A tab title is the host alias, or for a local shell the title the shell reports (else `Local`, `Local 2`, …). Drag tabs to reorder them. Renaming a host from the sidebar also renames its open tabs that still carry the old name.
 - The shell selector beside `+` sets the shell that `+` and `Ctrl+Shift+T` open, until you change it. **New local shell** uses the default. The list starts with the default shell. Windows adds Command Prompt, PowerShell, PowerShell 7 and WSL, where installed; Linux adds the entries in `/etc/shells`.
-- Right-click a tab (or `Shift+F10`) for **Broadcast to this tab**, **Rename tab…**, **Tab color** (eight colors or **None**), **Move to new window**, **Close tab** and **Reopen closed tab**. Titles and colors are saved with the layout, and the tooltip still shows the destination.
+- Right-click a tab (or `Shift+F10`) for **Broadcast to this tab**, **Rename tab…**, **Tab color** (eight colors or **None**), **Move to new window**, **Close tab**, **Close all tabs** and **Reopen closed tab**. Titles and colors are saved with the layout, and the tooltip still shows the destination.
 - The window remembers up to ten closed tabs, with their splits. Remote panes reconnect; local panes start a new shell.
 - A background tab with output or a finished command shows `!`. Turn it off with `ui.background_activity`.
 - `Ctrl+Shift+R` (`ui.reload_ssh_config_key`) reloads the SSH configuration and bookmarks.

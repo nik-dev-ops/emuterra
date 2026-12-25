@@ -17,7 +17,7 @@ emt config get ui.language
 
 An unknown value is refused with a warning, and the default stays in force.
 
-A running window watches `settings.toml` and switches within a second: menus, toolbar, sidebar and status strip. **Apply** on the Settings page does the same. Most other settings apply live too. The settings page says which ones apply to new sessions or after a restart.
+A running window watches `settings.toml` and switches within a second: menus, toolbar, sidebar and status strip. **OK** on the Settings page does the same. Most other settings apply live too. The settings page says which ones apply to new sessions or after a restart.
 
 ## How `auto` picks a language
 

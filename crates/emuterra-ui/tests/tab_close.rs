@@ -696,3 +696,39 @@ fn a_tab_is_wider_than_its_cross_plus_some_text() {
          cross {cross:?})"
     );
 }
+
+/// **Close all tabs** leaves the window open, on the Home tab, with no session
+/// and no page left.
+#[test]
+fn closing_all_tabs_leaves_the_window_open_on_home() {
+    let mut app = an_app_with(3);
+    assert!(app.show_settings_page(), "the page opened");
+    app.close_all_tabs();
+    assert_eq!(app.pane_count(), 0, "a session survived");
+    assert_eq!(app.tab_count(), 1, "only the Home tab is left");
+    assert!(app.settings_tab_index().is_none(), "the page survived");
+    assert!(
+        !app.window_should_close(),
+        "the window asked to close with its tabs"
+    );
+
+    // Again, with nothing left to close: it says so and still does not close.
+    app.close_all_tabs();
+    assert_eq!(app.tab_count(), 1);
+    assert!(!app.window_should_close());
+}
+
+/// A window **without** a Home tab keeps one new shell, so it has something to
+/// show and does not close.
+#[test]
+fn closing_all_tabs_without_a_home_tab_leaves_one_new_shell() {
+    let mut app = an_app_with_home(3, false);
+    app.close_all_tabs();
+    assert_eq!(app.tab_count(), 1, "exactly one tab is left");
+    assert_eq!(app.pane_count(), 1, "and it has a shell");
+    assert_eq!(app.active_index(), Some(0), "which is the one showing");
+    assert!(
+        !app.window_should_close(),
+        "the window asked to close with its tabs"
+    );
+}

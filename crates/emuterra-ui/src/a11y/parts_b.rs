@@ -959,7 +959,7 @@ impl Builder {
         }
 
         // And the three buttons the page is answered with.
-        for button in crate::settings_page::PAGE_BUTTONS {
+        for button in crate::settings_page::SETTINGS_BUTTONS {
             self.target(
                 Hit::SettingsButton(button),
                 Kind::PageButton,

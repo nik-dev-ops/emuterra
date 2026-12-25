@@ -48,13 +48,14 @@ pub const MENU_ITEMS: [&str; 7] = [
 /// all key on it, and none of them can drift from the label a person sees. It
 /// is a **key** and not the English word because the word can be reworded in
 /// the catalogue without moving the identity.
-pub const TOOLBAR_ITEMS: [&str; 8] = [
+pub const TOOLBAR_ITEMS: [&str; 9] = [
     "toolbar.session",
     "toolbar.sessions",
     "toolbar.view",
     "toolbar.split",
     "toolbar.multi-exec",
     "toolbar.tunneling",
+    "toolbar.close-all-tabs",
     "toolbar.settings",
     "toolbar.help",
 ];
@@ -113,6 +114,11 @@ pub const TOOLBAR_ACTIONS: &[(&str, ChromeAction, ToolbarGroup)] = &[
     (
         "toolbar.tunneling",
         ChromeAction::OpenTunnels,
+        ToolbarGroup::Workspace,
+    ),
+    (
+        "toolbar.close-all-tabs",
+        ChromeAction::CloseAllTabs,
         ToolbarGroup::Workspace,
     ),
     // The third group: the program itself.
@@ -217,6 +223,7 @@ pub fn toolbar_tooltip(key: &str) -> Option<String> {
         "toolbar.split" => "toolbar.split-tooltip",
         "toolbar.multi-exec" => "toolbar.multi-exec-tooltip",
         "toolbar.tunneling" => "toolbar.tunneling-tooltip",
+        "toolbar.close-all-tabs" => "toolbar.close-all-tabs-tooltip",
         "toolbar.settings" => "toolbar.settings-tooltip",
         "toolbar.help" => "toolbar.help-tooltip",
         _ => return None,
@@ -276,6 +283,8 @@ pub(super) const TREE_DOT: f32 = 3.0;
 /// bottom: the field is the band's own rectangle inset on all four sides, so a band of
 /// 24 px gives a 16 px field and a `ui.small_icon_px` of 16 fills it exactly.
 pub(super) const QUICK_PAD: f32 = 4.0;
+/// The air between the search bar's rim and its controls, in pixels.
+pub(super) const SEARCH_BAR_PAD: f32 = 5.0;
 /// The left padding of the tab strip, in pixels.
 pub(super) const TAB_PAD: f32 = 8.0;
 /// The gap between a tab's kind icon and its title, in pixels.

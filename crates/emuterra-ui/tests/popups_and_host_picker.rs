@@ -1154,13 +1154,13 @@ fn the_settings_focus_is_the_fields_own_ring_and_not_the_whole_row() {
     );
 }
 
-/// The content's **viewport** starts **twelve pixels** below the section
+/// The content's **viewport** starts **eight pixels** below the section
 /// title — the rows scroll under the title and must not touch it.
 #[test]
-fn the_settings_viewport_starts_twelve_pixels_below_the_section_title() {
+fn the_settings_viewport_starts_eight_pixels_below_the_section_title() {
     let (_cfg, pl, _c) = a_painted_page("Appearance", |_| {});
     assert!(
-        pl.property.y >= pl.heading.y + pl.heading.h + 11.9,
+        pl.property.y >= pl.heading.y + pl.heading.h + 7.9,
         "the content starts at {} and the title ends at {} — the air is {} px",
         pl.property.y,
         pl.heading.y + pl.heading.h,
@@ -1168,10 +1168,10 @@ fn the_settings_viewport_starts_twelve_pixels_below_the_section_title() {
     );
 }
 
-/// Every **help block** has **twelve pixels** of air before the next row.
+/// Every open **help block** has **twelve pixels** of air before the next row.
 #[test]
 fn every_settings_help_block_has_twelve_pixels_before_the_next_row() {
-    let (_cfg, pl, _c) = a_painted_page("Appearance", |_| {});
+    let (_cfg, pl, _c) = a_painted_page("Appearance", |page| page.help_expanded = true);
     let rows: Vec<&emuterra_ui::settings_page::PageRowLayout> =
         pl.groups.iter().flat_map(|group| &group.rows).collect();
     for pair in rows.windows(2) {

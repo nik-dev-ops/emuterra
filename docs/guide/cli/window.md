@@ -52,9 +52,10 @@ The columns are the tab ID, the number of panes and the title.
 
 ```bash
 emt close 3
+emt close --all
 ```
 
-An unknown ID exits `5`.
+`--all` closes every session tab without asking and leaves the window open. An unknown ID exits `5`.
 
 ## Write into the panes — `emt broadcast`
 

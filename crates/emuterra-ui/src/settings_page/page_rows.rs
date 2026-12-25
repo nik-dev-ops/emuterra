@@ -932,16 +932,17 @@ pub const SETTINGS_SWATCH_GAP: f32 = crate::design::fixed::SETTINGS_SWATCH_GAP;
 
 /// The **air** under the section title, in pixels.
 ///
-/// The content's **viewport** starts **twelve pixels** below the title: the
+/// The content's **viewport** starts **eight pixels** below the title: the
 /// rows scroll under the title, and a row that touched it read as part of it.
 pub const SETTINGS_HEADING_AIR: f32 = crate::design::fixed::SETTINGS_HEADING_AIR;
 
-/// The **air** under a row's help block, in pixels.
+/// The **air** between a row and the next one, in pixels.
 ///
-/// The help lines — the descriptions that wrap onto a second line — must not
-/// touch the next row: the block and the next row are **twelve pixels**
-/// apart.
+/// The rows are a list and are packed like one: the window's other lists show
+/// many rows at once, and so does this page.
 pub const SETTINGS_ROW_AIR: f32 = crate::design::fixed::SETTINGS_ROW_AIR;
+/// The air under a row whose help is open, before the next row.
+pub const SETTINGS_HELP_AIR: f32 = crate::design::fixed::SETTINGS_HELP_AIR;
 
 /// The open list's bands.
 ///

@@ -373,7 +373,7 @@ pub(super) const PART_4: &[Spec] = &[
         "update.channel",
         "stable",
         &["stable", "beta"],
-        "Stable | beta — the channel the update server is asked for.",
+        "Which versions the program looks for: finished ones, or also beta versions.",
     ),
     b(
         "update.check",

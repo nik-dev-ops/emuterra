@@ -48,17 +48,22 @@ emt tabs
 Close a tab of the running window.
 
 ```text
-emt close [OPTIONS] <ID>
+emt close [OPTIONS] [ID]
 ```
 
 | Argument | Description |
 |---|---|
-| `<ID>` | The id of the tab — the one `emt tabs` prints |
+| `[ID]` | The id of the tab — the one `emt tabs` prints |
+
+| Option | Description |
+|---|---|
+| `--all` | Close every session tab; the window stays open |
 
 Example:
 
 ```sh
 emt close 1
+emt close --all
 ```
 
 An unknown tab id is exit `5`.

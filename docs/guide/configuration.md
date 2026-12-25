@@ -93,9 +93,13 @@ emt config list --section "file transfer"
 
 An unknown section name exits with code 2 and lists the valid names.
 
-### Apply changes
+### Read what a setting does
 
-- **OK** writes the changes and closes the tab. **Apply** writes them and stays. **Cancel** discards them.
+Rest the pointer on a row to read its description, or choose **Help** at the top right to show every description on the page. Settings that decide what an AI agent may do always show theirs.
+
+### Save or discard changes
+
+- **OK** writes the changes and closes the tab. **Cancel** discards them and closes the tab.
 - If you close the tab or switch away, pending changes are kept until you reopen the page.
 - A number outside what the field allows stays in the field, with a message such as *A number, 4 to 96*.
 - A changed row has a reset icon and shows its default.
@@ -167,7 +171,7 @@ After the first press, the status strip shows that it is waiting for the second 
 
 A binding that another action holds in an overlapping context is refused, and the message names that action.
 
-You can also click a shortcut field in the **Keyboard** section of the Settings page. The page listens for the next press or chord; **Apply** writes it, and it works without a restart.
+You can also click a shortcut field in the **Keyboard** section of the Settings page. The page listens for the next press or chord; **OK** writes it, and it works without a restart.
 
 `Esc` cancels a recording. `Enter`, `Tab`, `Escape` and `Backtab` are not recorded. To bind them, type the sequence into the field after pressing `Esc`.
 
