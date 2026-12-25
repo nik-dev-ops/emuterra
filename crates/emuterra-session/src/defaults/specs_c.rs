@@ -23,7 +23,7 @@ pub(super) const PART_3: &[Spec] = &[
         "ssh.password_policy",
         "always",
         &["always", "ask", "never"],
-        "The default rule for password login on hosts without a choice of their own: \"always\" offers it, \"ask\" asks first, \"never\" skips it.",
+        "The default rule for a typed password on hosts without a choice of their own: \"always\" saves it, \"ask\" asks each time, \"never\" does not save it.",
     ),
     i(
         "ssh.max_auth_attempts",

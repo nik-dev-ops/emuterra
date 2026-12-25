@@ -395,6 +395,7 @@ impl TerminalApp {
             host: value_of(crate::connect_dialog::HOST),
             port: value_of(crate::connect_dialog::PORT),
             user: value_of(crate::connect_dialog::USER),
+            password: crate::connect_dialog::password_of(&values),
             identity_file: value_of(crate::connect_dialog::IDENTITY_FILE),
             proxy_jump: value_of(crate::connect_dialog::PROXY_JUMP),
             name: value_of(crate::connect_dialog::BOOKMARK_NAME),
@@ -625,6 +626,12 @@ impl TerminalApp {
             },
         };
         self.close_modal();
+        if let (Some(password), Some(cache)) = (
+            crate::connect_dialog::password_of(&values),
+            self.credential_cache.as_ref(),
+        ) {
+            cache.give(&request.host, request.port, &request.user, password);
+        }
         let _ = self.start_connecting_target(target);
         if let Some(name) = saved {
             // **After** the connect, so the note says both: the bookmark is
@@ -770,6 +777,7 @@ impl TerminalApp {
             host: hostname,
             port: port.to_string(),
             user,
+            password: None,
             identity_file: bookmark.identity_file.clone().unwrap_or_default(),
             proxy_jump: bookmark
                 .passthrough

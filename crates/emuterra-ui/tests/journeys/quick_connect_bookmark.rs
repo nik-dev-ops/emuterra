@@ -292,15 +292,16 @@ fn a_person_quick_connects_and_saves_the_host_as_a_bookmark() {
     // -- 6. the auth mode -----------------------------------------------------
     step += 1;
     println!("STEP {step}: the person chooses the auth mode");
-    // *Identity file* follows Auth mode in Sign-in, so the first Down
-    // from User reaches the select.
+    // *Identity file* follows Auth mode in Sign-in, so the second
+    // Down from User reaches the select: the password is the first.
+    press(&mut app, named(winit::keyboard::NamedKey::ArrowDown));
     press(&mut app, named(winit::keyboard::NamedKey::ArrowDown));
     // A **row of choices**, so it is chosen from the list and not typed.
     press(&mut app, key(KeyCode::Right, false, false));
     press(&mut app, named(winit::keyboard::NamedKey::ArrowDown));
     press(&mut app, named(winit::keyboard::NamedKey::Enter));
     assert!(
-        panel_text(&app).contains("Auth mode: Ask"),
+        panel_text(&app).contains("Save password: Ask"),
         "the row says which mode is chosen: {:?}",
         panel_text(&app)
     );

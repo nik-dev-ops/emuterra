@@ -11,7 +11,7 @@ The **Edit session** panel shows everything about one host: its values and where
 
 | Section | Contents |
 |---|---|
-| **Basic** | Alias, hostname, port, user, authentication mode, password, whether to remember it, identity file, tags |
+| **Basic** | Alias, hostname, port, user, password, whether to save it, identity file, tags |
 | **Advanced** | Jump host, host key checking, file transfer protocol, startup macro, legacy algorithms |
 | **Terminal** | The session's syntax highlighting and a link to **Settings › Terminal** |
 | **Keys** | A link to **Keyboard shortcuts (all hosts)…**. Shortcuts are the same for every host. Following the link closes the panel. |

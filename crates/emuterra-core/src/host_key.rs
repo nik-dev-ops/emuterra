@@ -362,6 +362,8 @@ pub struct KnownHostsVerifier {
     /// matching — the Unknown branch and the Changed branch, not the Match one,
     /// where the person confirmed nothing.
     accepted_new_key: AtomicBool,
+    /// Whether a person confirmed that key and it was written down.
+    confirmed_new_key: AtomicBool,
     /// A changed key was accepted without a confirmation (`accept-and-log`).
     unconfirmed_key_change: AtomicBool,
 }
@@ -408,6 +410,7 @@ impl KnownHostsVerifier {
             decider,
             refusal: Mutex::new(None),
             accepted_new_key: AtomicBool::new(false),
+            confirmed_new_key: AtomicBool::new(false),
             unconfirmed_key_change: AtomicBool::new(false),
         }
     }
@@ -418,6 +421,13 @@ impl KnownHostsVerifier {
     /// this session", and the session is not over because one key matched.
     pub fn accepted_new_key(&self) -> bool {
         self.accepted_new_key.load(Ordering::SeqCst)
+    }
+
+    /// Whether a **person** confirmed the new key and it is now in the
+    /// known-hosts file, so the next connect is checked against it. A key that a
+    /// policy accepted, or that could not be written, is not confirmed.
+    pub fn confirmed_new_key(&self) -> bool {
+        self.confirmed_new_key.load(Ordering::SeqCst)
     }
 
     /// Whether this connect continued past a changed key that nobody confirmed
@@ -546,7 +556,8 @@ impl KnownHostsVerifier {
             // opening on Cancel.
             StrictMode::Ask => match self.decider.unknown(&request) {
                 UnknownDecision::TrustAndSave => {
-                    self.store_key(store, context, key);
+                    let stored = self.store_key(store, context, key);
+                    self.confirmed_new_key.store(stored, Ordering::SeqCst);
                     self.mark_new_key();
                     Ok(())
                 }
@@ -635,6 +646,7 @@ impl KnownHostsVerifier {
                 // connecting would claim a trust decision nobody made.
                 match store.replace(&file, line, key) {
                     Ok(_) => {
+                        self.confirmed_new_key.store(true, Ordering::SeqCst);
                         self.mark_new_key();
                         Ok(())
                     }
@@ -719,7 +731,12 @@ impl KnownHostsVerifier {
     /// them now. The warning says which of the three it was, because "the key was
     /// not remembered" with no reason is the sentence that teaches people to ignore
     /// warnings.
-    fn store_key(&self, store: &mut KnownHosts, context: HostKeyContext<'_>, key: &HostKeyEntry) {
+    fn store_key(
+        &self,
+        store: &mut KnownHosts,
+        context: HostKeyContext<'_>,
+        key: &HostKeyEntry,
+    ) -> bool {
         let Some(file) = &self.write_file else {
             tracing::warn!(
                 host = %context.host,
@@ -728,7 +745,7 @@ impl KnownHostsVerifier {
                 store_disabled = self.store_disabled,
                 "the host key was accepted but not stored: this profile has nowhere to store it"
             );
-            return;
+            return false;
         };
         if let Err(source) = store.append(file, context.host, context.port, key, self.hashed) {
             tracing::warn!(
@@ -737,7 +754,9 @@ impl KnownHostsVerifier {
                 file = %file.display(),
                 "the host key was accepted but could not be written: {source}"
             );
+            return false;
         }
+        true
     }
 
     fn mark_new_key(&self) {

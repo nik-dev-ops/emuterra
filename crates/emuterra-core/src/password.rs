@@ -191,9 +191,69 @@ pub struct SessionCache {
     /// entry does not expire by idleness while its tab lives, and it is
     /// zeroized when the tab releases it. Lock order: `entries`, then `pins`.
     pins: Mutex<HashMap<String, Vec<SecretKey>>>,
+    /// Passwords typed into a form, waiting for the connect they were typed for.
+    given: Mutex<Vec<GivenPassword>>,
+}
+
+/// A password a person typed **before** the connect, in the New session form.
+///
+/// It names the host as the form did, so that it reaches that host and no
+/// other: a jump host is asked for its own password, even on the same address.
+#[derive(Debug)]
+struct GivenPassword {
+    alias: String,
+    port: u16,
+    /// Empty when the form left the user to the config.
+    user: String,
+    secret: Secret,
+    at: Instant,
+}
+
+impl GivenPassword {
+    fn is_for(&self, alias: &str, port: u16, user: &str) -> bool {
+        self.alias == alias && self.port == port && (self.user.is_empty() || self.user == user)
+    }
 }
 
 impl SessionCache {
+    /// Leaves `secret` for the next connect to this host. It replaces one that
+    /// was left for the same host and never used.
+    pub fn give(&self, alias: &str, port: u16, user: &str, secret: Secret) {
+        let mut given = self.lock_given();
+        self.expire_given(&mut given);
+        given.retain(|g| !(g.alias == alias && g.port == port && g.user == user));
+        given.push(GivenPassword {
+            alias: alias.to_string(),
+            port,
+            user: user.to_string(),
+            secret,
+            at: Instant::now(),
+        });
+    }
+
+    /// A password nobody used, because a key signed in first or the connect
+    /// failed, is forgotten like every other one here.
+    fn expire_given(&self, given: &mut Vec<GivenPassword>) {
+        if let Some(idle) = self.idle {
+            given.retain(|g| g.at.elapsed() <= idle);
+        }
+    }
+
+    /// Takes the password that was left for this host: it is answered **once**,
+    /// so a password the server refused is never sent again.
+    pub fn take_given(&self, alias: &str, port: u16, user: &str) -> Option<Secret> {
+        let mut given = self.lock_given();
+        self.expire_given(&mut given);
+        let at = given.iter().position(|g| g.is_for(alias, port, user))?;
+        Some(given.remove(at).secret)
+    }
+
+    fn lock_given(&self) -> MutexGuard<'_, Vec<GivenPassword>> {
+        self.given
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// A cache whose entries expire after `idle` of not being used.
     ///
     /// A **zero** `idle` means "never expire", and not "expire immediately": the
@@ -205,6 +265,7 @@ impl SessionCache {
             entries: Mutex::new(HashMap::new()),
             idle: if idle.is_zero() { None } else { Some(idle) },
             pins: Mutex::new(HashMap::new()),
+            given: Mutex::new(Vec::new()),
         }
     }
 
@@ -329,6 +390,8 @@ struct PendingSave {
     key: SecretKey,
     secret: Secret,
     remember: bool,
+    /// Typed into the New session form, before the host key was seen.
+    given: bool,
 }
 
 /// What was done with the answer when the hop connected.
@@ -523,6 +586,8 @@ pub struct PasswordOutcome {
     cache: Arc<SessionCache>,
     policy: PasswordPolicy,
     key_just_accepted: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Whether the person confirmed that key and it is in the known-hosts file.
+    key_confirmed: Arc<dyn Fn() -> bool + Send + Sync>,
     /// Why the source had no password to give, in a sentence (never a value).
     why: Arc<Mutex<Option<String>>>,
 }
@@ -541,6 +606,14 @@ impl std::fmt::Debug for PasswordOutcome {
 }
 
 impl PasswordOutcome {
+    /// Tells the outcome how to know that the person confirmed a new host key
+    /// ([`crate::host_key::KnownHostsVerifier::confirmed_new_key`]). Without it a
+    /// first connect saves no password.
+    pub fn with_key_confirmed(mut self, confirmed: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
+        self.key_confirmed = confirmed;
+        self
+    }
+
     /// The connect **succeeded**: the password is remembered for the session, and
     /// written to the store if the policy allows it and the host was known before.
     ///
@@ -577,7 +650,11 @@ impl PasswordOutcome {
         if !pending.remember || self.policy == PasswordPolicy::Never {
             return PasswordSaveReport::of(pending, self.policy, false, None, "");
         }
-        if (self.key_just_accepted)() {
+        // A password from the form is saved on the first connect too, when the
+        // person confirmed the host key themselves and it was written down: every
+        // later use of the password is checked against that key.
+        let confirmed = pending.given && (self.key_confirmed)();
+        if (self.key_just_accepted)() && !confirmed {
             // The log line stays because the report is shown to the person, and a
             // person reading a status strip is not reading this; the two say the
             // same rule.
@@ -682,6 +759,24 @@ impl PasswordOutcome {
     /// session cache gets the answer in every case, and a host whose key was just
     /// accepted stores nothing.
     pub fn park(&self, key: &SecretKey, secret: &Secret, remember: bool) {
+        self.wait_to_save(key, secret, remember, false);
+    }
+
+    /// Takes the password the form left for this host, and parks it: it is saved
+    /// after the sign-in when the policy is to save without asking.
+    pub(crate) fn take_given(
+        &self,
+        alias: &str,
+        key: &SecretKey,
+        port: u16,
+        user: &str,
+    ) -> Option<Secret> {
+        let secret = self.cache.take_given(alias, port, user)?;
+        self.wait_to_save(key, &secret, self.policy.remembers_by_default(), true);
+        Some(secret)
+    }
+
+    fn wait_to_save(&self, key: &SecretKey, secret: &Secret, remember: bool, given: bool) {
         *self
             .pending
             .lock()
@@ -689,6 +784,7 @@ impl PasswordOutcome {
             key: key.clone(),
             secret: secret.clone(),
             remember,
+            given,
         });
     }
 
@@ -724,6 +820,9 @@ pub struct KeyringPasswordSource {
     /// Whether this connect has already provided a password. A **second** request
     /// means the first one was refused.
     provided: bool,
+    /// The host's name as the person wrote it, and the handle that parks the
+    /// password they typed for it. `None` when no form can have left one.
+    given_for: Option<(String, PasswordOutcome)>,
     /// The secret the returned future borrows.
     ///
     /// It cannot live in the future: `PasswordResponse::Provided` carries a
@@ -768,6 +867,7 @@ impl KeyringPasswordSource {
             cache: Arc::clone(&cache),
             policy,
             key_just_accepted: Arc::clone(&key_just_accepted),
+            key_confirmed: Arc::new(|| false),
         };
         let source = Self {
             store,
@@ -778,9 +878,17 @@ impl KeyringPasswordSource {
             pending,
             why,
             provided: false,
+            given_for: None,
             held: None,
         };
         (source, outcome)
+    }
+
+    /// Lets the source use a password typed into the New session form for the
+    /// host `alias` ([`SessionCache::give`]).
+    pub fn with_given_for(mut self, alias: &str, outcome: &PasswordOutcome) -> Self {
+        self.given_for = Some((alias.to_string(), outcome.clone()));
+        self
     }
 
     /// Whether this connect is the one in which the host's key was accepted, which
@@ -821,6 +929,12 @@ impl KeyringPasswordSource {
         }
         self.provided = true;
 
+        // What the person just typed wins over what was saved before it.
+        if let Some((alias, outcome)) = &self.given_for {
+            if let Some(secret) = outcome.take_given(alias, key, request.port, request.user) {
+                return Some(secret);
+            }
+        }
         if let Some(secret) = self.cache.get(key) {
             return Some(secret);
         }
@@ -885,6 +999,7 @@ impl KeyringPasswordSource {
                     key: key.clone(),
                     secret: password.clone(),
                     remember,
+                    given: false,
                 });
                 Some(password)
             }
@@ -1308,6 +1423,81 @@ mod tests {
         cache.remove(&key());
         assert!(cache.get(&key()).is_none());
         assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn a_given_password_reaches_only_the_host_it_was_typed_for_and_only_once() {
+        let cache = SessionCache::new(Duration::from_secs(900));
+        let give = || cache.give("192.0.2.82", 2222, "deploy", Secret::new("hunter2"));
+        give();
+        // A jump host on the **same address**, and another account on the host.
+        assert!(cache.take_given("192.0.2.82", 22, "deploy").is_none());
+        assert!(cache.take_given("192.0.2.82", 2222, "root").is_none());
+        assert!(cache.take_given("bastion", 2222, "deploy").is_none());
+        let taken = cache.take_given("192.0.2.82", 2222, "deploy");
+        assert_eq!(taken.expect("its own host").expose(), "hunter2");
+        assert!(cache.take_given("192.0.2.82", 2222, "deploy").is_none());
+
+        give();
+        assert!(!format!("{cache:?}").contains("hunter2"));
+        let short = SessionCache::new(Duration::from_millis(10));
+        short.give("web-1", 22, "", Secret::new("hunter2"));
+        std::thread::sleep(Duration::from_millis(40));
+        assert!(short.take_given("web-1", 22, "root").is_none(), "expired");
+    }
+
+    /// The report for a password from the form, on a host seen for the first time.
+    fn sign_in_with_a_given_password(
+        policy: PasswordPolicy,
+        confirmed: bool,
+    ) -> PasswordSaveReport {
+        let cache = Arc::new(SessionCache::new(Duration::from_secs(900)));
+        cache.give("web-1", 22, "", Secret::new("hunter2"));
+        let (source, outcome) = KeyringPasswordSource::new(
+            Arc::new(emuterra_secrets::MemoryStore::new()),
+            policy,
+            cache,
+            Arc::new(AskerThatCancels),
+            Arc::new(|| true),
+        );
+        let outcome = outcome.with_key_confirmed(Arc::new(move || confirmed));
+        let mut source = source.with_given_for("web-1", &outcome);
+        let request = PasswordRequest {
+            host: "192.0.2.82",
+            port: 22,
+            user: "root",
+            attempts_left: 3,
+            prompt: "Password:",
+        };
+        let first = source.decide(&key(), &request);
+        assert_eq!(first.expect("nobody is asked").expose(), "hunter2");
+        let report = outcome.connected();
+        assert!(
+            source.decide(&key(), &request).is_none(),
+            "a refused password is not sent a second time"
+        );
+        report
+    }
+
+    #[test]
+    fn a_given_password_is_saved_on_the_first_connect_only_when_that_was_chosen() {
+        assert!(matches!(
+            sign_in_with_a_given_password(PasswordPolicy::Always, true),
+            PasswordSaveReport::Stored { .. }
+        ));
+        assert!(
+            !matches!(
+                sign_in_with_a_given_password(PasswordPolicy::Always, false),
+                PasswordSaveReport::Stored { .. }
+            ),
+            "nobody confirmed the host key"
+        );
+        for policy in [PasswordPolicy::Ask, PasswordPolicy::Never] {
+            assert!(matches!(
+                sign_in_with_a_given_password(policy, true),
+                PasswordSaveReport::SessionOnly { .. }
+            ));
+        }
     }
 
     #[test]

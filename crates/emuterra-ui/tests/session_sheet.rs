@@ -2497,7 +2497,7 @@ fn a_config_only_host_draws_read_only_rows() {
     // Choices read as the words the editable select shows (`always` is
     // *Always offer*, not the config's raw word), and a switch is Yes/No.
     assert!(
-        rows.iter().any(|row| matches!(row, ModalRow::Labelled { label, value } if label == "Auth mode" && value == "Always offer")),
+        rows.iter().any(|row| matches!(row, ModalRow::Labelled { label, value } if label == "Save password" && value == "Always save")),
         "the auth mode says what it offers: {:#?}",
         rows
     );
@@ -2571,11 +2571,11 @@ fn the_editable_sheet_titles_its_first_section_and_labels_its_choices() {
             _ => None,
         })
         .expect("the auth mode is a select");
-    assert_eq!(select.0, "Auth mode");
+    assert_eq!(select.0, "Save password");
     let labels: Vec<&str> = select.1.iter().map(|o| o.label.as_str()).collect();
     assert_eq!(
         labels,
-        vec!["Always offer", "Ask each time", "Never offer"],
+        vec!["Always save", "Ask each time", "Never save"],
         "the select's options are words, not the schema's raw values"
     );
     let labels: Vec<&str> = rows
@@ -2585,7 +2585,7 @@ fn the_editable_sheet_titles_its_first_section_and_labels_its_choices() {
             _ => None,
         })
         .collect();
-    assert_eq!(labels, vec!["Auth mode"]);
+    assert_eq!(labels, vec!["Save password"]);
 }
 
 /// The destructive body action *Forget* stands 24 px off from

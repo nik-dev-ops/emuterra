@@ -265,7 +265,7 @@ All 488 settings keys, grouped by section, for `emt 0.1.0-rc3 (schema 3)`. Read 
 | `ssh.max_auth_attempts` | int | `3` | 1..10 | — | How many times the authentication is tried before the session is dropped. |
 | `ssh.offer_save_typed` | bool | `true` | - | — | Offer to save an interactive SSH command typed in a local terminal as a session. |
 | `ssh.password_cache_idle_s` | int | `900` | 0..1800 | — | How long a remembered password stays in this session's memory without being used (0 = for ever). |
-| `ssh.password_policy` | string | `always` | - | always, ask, never | The default rule for password login on hosts without a choice of their own: "always" offers it, "ask" asks first, "never" skips it. |
+| `ssh.password_policy` | string | `always` | - | always, ask, never | The default rule for a typed password on hosts without a choice of their own: "always" saves it, "ask" asks each time, "never" does not save it. |
 | `ssh.reconnect_base_ms` | int | `500` | 50..60000 | — | The first wait before a dropped session is tried again, in milliseconds. |
 | `ssh.reconnect_max_ms` | int | `8000` | 500..600000 | — | The longest wait between two attempts to reconnect, in milliseconds. |
 | `ssh.remote_keys_backups` | int | `5` | 1..100 | — | How many backups of an authorized_keys file Emuterra keeps on the server after an edit (only its own backups are ever removed). |

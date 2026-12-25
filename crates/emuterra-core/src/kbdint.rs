@@ -219,6 +219,9 @@ pub struct KbdIntSource {
     host: String,
     port: u16,
     user: String,
+    /// The host's name as the person wrote it, when a form can have left a
+    /// password for it.
+    given_for: Option<String>,
 }
 
 impl std::fmt::Debug for KbdIntSource {
@@ -262,7 +265,31 @@ impl KbdIntSource {
             host: host.to_string(),
             port,
             user: user.to_string(),
+            given_for: None,
         }
+    }
+
+    /// Lets the source answer with a password typed into the New session form
+    /// for the host `alias` ([`SessionCache::give`]).
+    pub fn with_given_for(mut self, alias: &str) -> Self {
+        self.given_for = Some(alias.to_string());
+        self
+    }
+
+    /// The password from the form, when the server asks for that and nothing
+    /// else. A question beside it is the person's to answer.
+    fn given_password(&self, prompts: &[emuterra_sshcore::KbdIntPrompt]) -> Option<Secret> {
+        let [prompt] = prompts else { return None };
+        if prompt.echo || !asks_for_reusable_password(&prompt.prompt) {
+            return None;
+        }
+        let outcome = self.persistence.outcome.as_ref()?;
+        outcome.take_given(
+            self.given_for.as_deref()?,
+            &self.key(),
+            self.port,
+            &self.user,
+        )
     }
 
     /// The key the saved password of this host is stored under.
@@ -321,6 +348,10 @@ impl KbdIntResponder for KbdIntSource {
     }
 
     fn respond(&mut self, request: KbdIntRequest<'_>) -> BoxFuture<'_, KbdIntResponse> {
+        if let Some(given) = self.given_password(request.prompts) {
+            let answer = emuterra_sshcore::Secret::new(given.expose());
+            return Box::pin(async move { KbdIntResponse::Answers(vec![answer]) });
+        }
         // `looks_like_password` is deliberately generous: rule 4 asks "may this
         // prompt be answered without asking the person", and a prompt that says
         // `Verification code:` must answer *no*. `asks_for_reusable_password` asks the
@@ -923,6 +954,47 @@ mod tests {
             "the remembered keyboard-interactive answer never reached the store under the \
              resolved host's own key"
         );
+    }
+
+    #[tokio::test]
+    async fn a_password_from_the_form_answers_the_password_prompt_and_no_other() {
+        let asker = Arc::new(Fixed {
+            answer: KbdIntAnswer::Cancelled,
+            asked: std::sync::Mutex::new(Vec::new()),
+        });
+        let store = Arc::new(emuterra_secrets::MemoryStore::new());
+        let (source, outcome, cache) = persisting(
+            asker.clone(),
+            Arc::clone(&store) as Arc<dyn SecretStore>,
+            PasswordPolicy::Always,
+            true,
+        );
+        let mut source = source.with_given_for("web-1");
+        let outcome = outcome.with_key_confirmed(Arc::new(|| true));
+        source.persistence.outcome = Some(outcome.clone());
+        cache.give("web-1", 22, "root", Secret::new(SECRET));
+
+        let code = [emuterra_sshcore::KbdIntPrompt {
+            prompt: "Verification code:".to_string(),
+            echo: false,
+        }];
+        let answer = source.respond(request(&code)).await;
+        assert!(matches!(answer, KbdIntResponse::Cancelled), "{answer:?}");
+
+        let prompts = password_prompts();
+        match source.respond(request(&prompts)).await {
+            KbdIntResponse::Answers(answers) => assert_eq!(answers[0].expose(), SECRET),
+            other => panic!("the form's password was not used: {other:?}"),
+        }
+        assert_eq!(asker.asked.lock().expect("the lock").len(), 1, "the code");
+
+        outcome.connected();
+        let saved = store.get(&SecretKey::ssh("192.0.2.82", 22, "root"));
+        assert!(saved.expect("the store reads").is_some());
+
+        // The server asks again: that password was wrong, so the person answers.
+        let again = source.respond(request(&prompts)).await;
+        assert!(matches!(again, KbdIntResponse::Cancelled), "{again:?}");
     }
 
     #[tokio::test]

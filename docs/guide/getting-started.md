@@ -120,7 +120,7 @@ Type the password and choose **Connect**. The number of attempts follows `Number
 
 - A stored password is used without asking.
 - If you do not save it, it is kept in memory until you close the program.
-- A password is not stored on the connection where you first confirm the host key. The next connection can save it. With `StrictHostKeyChecking no`, the first connection always behaves this way.
+- A password you type when asked is not stored on the connection where you first confirm the host key. The next connection can save it. A password typed in the [New session form](new-session.md#password) is saved at once if you accept and save the key. With `StrictHostKeyChecking no`, the first connection always behaves this way.
 - If saving fails, the status bar and the command line say why.
 
 Servers that use keyboard-interactive sign-in can ask several questions. A saved password is entered only when you press **Use the saved password**. One-time codes are never saved.

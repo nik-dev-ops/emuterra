@@ -83,6 +83,7 @@ fn the_panel_has_a_row_for_every_field() {
             connect_dialog::HOST,
             connect_dialog::PORT,
             connect_dialog::USER,
+            connect_dialog::PASSWORD,
             connect_dialog::AUTH_MODE,
             connect_dialog::IDENTITY_FILE,
             connect_dialog::SAVE,
@@ -260,6 +261,33 @@ fn the_bookmark_fields_are_a_disclosure_of_the_save_box() {
         !keys.contains(&connect_dialog::BOOKMARK_NAME) && !keys.contains(&connect_dialog::FOLDER),
         "the disclosure is open although the box is off: {keys:?}"
     );
+}
+
+/// The password is masked, and it is not a part of what the bookmark is made of.
+#[test]
+fn the_password_is_masked_and_kept_out_of_the_bookmark() {
+    let initial = connect_dialog::Initial {
+        host: "web-1".to_string(),
+        password: Some(emuterra_secrets::Secret::new("MARKER-SECRET-123")),
+        save: true,
+        ..Default::default()
+    };
+    let modal = connect_dialog::modal_with(&Defaults::default(), &initial);
+    let masked = modal.rows.iter().any(|row| {
+        matches!(row, emuterra_ui::modal::ModalRow::Input { key, field, .. }
+            if key == connect_dialog::PASSWORD && field.is_masked())
+    });
+    assert!(masked, "the field shows no characters");
+
+    let values = modal.submit();
+    let typed = connect_dialog::password_of(&values).expect("the password was typed");
+    assert_eq!(typed.expose(), "MARKER-SECRET-123");
+    let request = connect_dialog::read(&values, &Defaults::default()).expect("good values");
+    let bookmark = connect_dialog::bookmark_of(&request);
+    assert!(!format!("{request:?}{bookmark:?}").contains("MARKER-SECRET-123"));
+
+    let empty = connect_dialog::modal(&Defaults::default()).submit();
+    assert!(connect_dialog::password_of(&empty).is_none());
 }
 
 #[test]
@@ -777,7 +805,9 @@ fn the_dialog_connects_with_the_values_it_collected() {
     // *Identity file* follows Auth mode, so the next stop is Auth mode. The auth
     // mode (*Identity file* follows it in Sign-in): a **row of choices**,
     // so it is chosen from the **shared list** and not typed. It starts on the
-    // schema's default (`always`), and `ask` is the next one.
+    // schema's default (`always`), and `ask` is the next one. The password
+    // field stands between the two.
+    assert!(app.press(named(NamedKey::ArrowDown)).is_none());
     assert!(app.press(named(NamedKey::ArrowDown)).is_none());
     assert!(
         app.press(named(NamedKey::ArrowRight)).is_none(),
@@ -792,7 +822,7 @@ fn the_dialog_connects_with_the_values_it_collected() {
         "the list chooses the highlighted option"
     );
     assert!(
-        app.modal_lines().join("\n").contains("Auth mode: Ask"),
+        app.modal_lines().join("\n").contains("Save password: Ask"),
         "the row says which mode is chosen: {:?}",
         app.modal_lines()
     );
@@ -865,9 +895,10 @@ fn a_key_typed_into_the_dialog_is_the_key_the_dialog_connects_with() {
             "a character went to the field"
         );
     }
-    // Down over the port and the user to the **identity file**, and type the
-    // path the way a person pastes it out of Explorer.
-    for _ in 0..4 {
+    // Down over the port, the user, the password and the auth mode to the
+    // **identity file**, and type the path the way a person pastes it out of
+    // Explorer.
+    for _ in 0..5 {
         assert!(app.press(named(NamedKey::ArrowDown)).is_none());
     }
     let path = r"C:\Users\Ana\Kľúče s medzerou\id ed25519";
@@ -933,11 +964,11 @@ fn the_bookmark_is_written_through_the_store() {
             "a character went to the field"
         );
     }
-    // Down to the **save as bookmark** switch and turn it on. There are seven
-    // stops above it — host, port, user, identity file, its Browse… button, auth
-    // mode, the advanced expander — and the number is written out rather than counted
-    // by hand.
-    for _ in 0..7 {
+    // Down to the **save as bookmark** switch and turn it on. There are eight
+    // stops above it — host, port, user, password, auth mode, identity file, its
+    // Browse… button, the advanced expander — and the number is written out rather
+    // than counted by hand.
+    for _ in 0..8 {
         assert!(app.press(named(NamedKey::ArrowDown)).is_none());
     }
     assert!(app.press(typed(' ')).is_none(), "space turns the switch on");
@@ -1360,64 +1391,34 @@ fn renaming_a_host_in_its_edit_form_renames_it_and_keeps_its_key_and_jump() {
 
 // ── the sections and the disabled Connect  ───────────
 
-/// The New session form names its sections Connection and Sign-in, with the
-/// Advanced options expander after them.
+/// The New session form is one plain list, in the order it is filled in: where to,
+/// who, and how to sign in. What is optional comes last, in its expander.
 #[test]
-fn the_connect_form_has_connection_sign_in_and_advanced_sections() {
+fn the_connect_form_is_one_list_with_the_advanced_options_last() {
     use emuterra_ui::modal::ModalRow;
     let modal = connect_dialog::modal(&Defaults::default());
-    let groups: Vec<&str> = modal
+    let keys: Vec<&str> = modal
         .rows
         .iter()
         .filter_map(|row| match row {
             ModalRow::Heading(title) => Some(title.as_str()),
+            ModalRow::Input { key, .. }
+            | ModalRow::Select { key, .. }
+            | ModalRow::Expander { key, .. } => Some(key.as_str()),
             _ => None,
         })
         .collect();
-    assert_eq!(groups, ["Connection", "Sign-in"]);
-    let connection = modal
-        .rows
-        .iter()
-        .position(|row| matches!(row, ModalRow::Heading(t) if t == "Connection"))
-        .expect("Connection heading");
-    let host = modal
-        .rows
-        .iter()
-        .position(|row| matches!(row, ModalRow::Input { key, .. } if key == connect_dialog::HOST))
-        .expect("Host row");
-    let sign_in = modal
-        .rows
-        .iter()
-        .position(|row| matches!(row, ModalRow::Heading(t) if t == "Sign-in"))
-        .expect("Sign-in heading");
-    let auth = modal
-        .rows
-        .iter()
-        .position(
-            |row| matches!(row, ModalRow::Select { key, .. } if key == connect_dialog::AUTH_MODE),
-        )
-        .expect("Auth mode row");
-    let advanced = modal
-        .rows
-        .iter()
-        .position(
-            |row| matches!(row, ModalRow::Expander { key, .. } if key == connect_dialog::ADVANCED),
-        )
-        .expect("Advanced options expander");
-    let identity = modal
-        .rows
-        .iter()
-        .position(
-            |row| matches!(row, ModalRow::Input { key, .. } if key == connect_dialog::IDENTITY_FILE),
-        )
-        .expect("Identity file row");
-    assert!(
-        connection < host
-            && host < sign_in
-            && sign_in < auth
-            && auth < identity
-            && identity < advanced,
-        "Identity file stands in Sign-in beside Auth mode: {connection} {host} {sign_in} {auth} {identity} {advanced}"
+    assert_eq!(
+        keys,
+        [
+            connect_dialog::HOST,
+            connect_dialog::PORT,
+            connect_dialog::USER,
+            connect_dialog::PASSWORD,
+            connect_dialog::AUTH_MODE,
+            connect_dialog::IDENTITY_FILE,
+            connect_dialog::ADVANCED,
+        ]
     );
 }
 
@@ -1546,8 +1547,9 @@ fn the_advanced_values_survive_ticking_save_as_bookmark_with_the_expander_closed
     let mut app = an_app();
     app.open_connect_dialog();
     app.refresh_hits((1400, 900));
-    // host, port, user, identity file, Browse…, auth mode, then the expander: six downs.
-    for _ in 0..6 {
+    // host, port, user, password, auth mode, identity file, Browse…, then the
+    // expander: seven downs.
+    for _ in 0..7 {
         assert!(app.press(named(NamedKey::ArrowDown)).is_none());
     }
     assert!(app.press(typed(' ')).is_none(), "space opens the expander");
@@ -1578,7 +1580,7 @@ fn the_advanced_values_survive_ticking_save_as_bookmark_with_the_expander_closed
 /// gap before the first section. The panel used to open with the *New session*
 /// heading (the constructor drops it only when it equals the title, and an edit
 /// is titled *Edit session*), so the body said *New session* under *Edit
-/// session* with an empty band between it and *Connection*.
+/// session* with an empty band between it and the host.
 #[test]
 fn an_edit_has_no_new_session_heading_above_the_first_section() {
     use emuterra_ui::modal::{Modal, ModalRow};
@@ -1603,13 +1605,13 @@ fn an_edit_has_no_new_session_heading_above_the_first_section() {
         "the body says New session under Edit session: {:?}",
         modal.rows
     );
-    // The first row of the body is the first section, with nothing above it.
+    // The first row of the body is the host, with nothing above it.
     assert!(
         matches!(
             modal.rows.first(),
-            Some(ModalRow::Heading(text)) if text == &emuterra_session::tr!("connect-dialog.section-connection")
+            Some(ModalRow::Input { key, .. }) if key == connect_dialog::HOST
         ),
-        "the body does not start at Connection: {:?}",
+        "the body does not start at the host: {:?}",
         modal.rows.first()
     );
 }

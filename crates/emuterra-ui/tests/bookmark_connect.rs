@@ -400,6 +400,7 @@ fn a_window_writing_to(
         clipboard_clear_s: 60,
         clock: Arc::new(emuterra_ui::host_details_dialog::TestClock::new()),
     });
+    let app = app.with_credential_cache(Arc::clone(&passwords.cache));
     app.on_open_session(move |target, bridge| {
         calls.fetch_add(1, Ordering::SeqCst);
         emuterra_ui::connect::open_with_known_hosts(
@@ -838,6 +839,78 @@ mod remembering_the_password {
             key = fixture.host_key_line
         );
         std::fs::write(fixture.path("known_hosts"), line).expect("known_hosts is written");
+    }
+
+    /// Fills the *New session* form in for the fixture's host and connects.
+    fn connect_from_the_form(app: &mut TerminalApp, fixture: &Fixture, password: &str) {
+        app.open_connect_dialog();
+        app.refresh_hits((1400, 900));
+        let port = fixture.port.to_string();
+        for (row, text) in [HOST, &port, USER, password].into_iter().enumerate() {
+            if row > 0 {
+                assert!(app.press(named(NamedKey::ArrowDown)).is_none());
+            }
+            for _ in 0..8 {
+                assert!(app.press(named(NamedKey::Backspace)).is_none());
+            }
+            for character in text.chars() {
+                assert!(app.press(typed(character)).is_none());
+            }
+        }
+        assert!(app.press(named(NamedKey::Enter)).is_none());
+    }
+
+    /// Accepts and saves the key of a host nobody has seen before.
+    fn accept_the_host_key(app: &mut TerminalApp) {
+        wait_until(app, "the host key was not asked about", |app| {
+            app.modal_is_open()
+        });
+        app.refresh_hits((1400, 900));
+        let accept = app
+            .modal_buttons()
+            .into_iter()
+            .find(|(_, _, key)| key == emuterra_ui::prompt::TRUST_AND_SAVE)
+            .unwrap_or_else(|| panic!("no *Accept and save*: {}", panel_text(app)));
+        app.modal_button_press(accept.0);
+    }
+
+    /// The password typed into the form signs in to a **new** host, and is saved:
+    /// the person confirmed the key, so nothing else is asked, now or next time.
+    #[test]
+    fn a_password_from_the_form_signs_in_and_is_saved_on_the_first_connect() {
+        let fixture = Fixture::new("form-password");
+        fixture.write_config(&format!(
+            "Host *\n  PreferredAuthentications password\n  PubkeyAuthentication no\n  \
+             UserKnownHostsFile {}\n  StrictHostKeyChecking ask\n",
+            config_value(&fixture.path("known_hosts")),
+        ));
+        let mut app = a_window_with_an_empty_store(&fixture);
+        let tabs_before = tab_count(&app);
+        connect_from_the_form(&mut app, &fixture, RIGHT);
+        accept_the_host_key(&mut app);
+        wait_until(&mut app, "the form's password did not sign in", |app| {
+            tab_count(app) > tabs_before
+        });
+        let saved = fixture
+            .store
+            .get(&SecretKey::ssh(HOST, fixture.port, USER))
+            .expect("the store reads");
+        assert_eq!(saved.expect("the password is saved").expose(), RIGHT);
+    }
+
+    /// A wrong password from the form is asked about again, and never saved.
+    #[test]
+    fn a_wrong_password_from_the_form_is_asked_again_and_not_saved() {
+        let fixture = Fixture::new("form-wrong-password");
+        seed_known_hosts(&fixture);
+        let mut app = a_window_with_an_empty_store(&fixture);
+        connect_from_the_form(&mut app, &fixture, "not-the-password");
+        wait_for_the_password_panel(&mut app, "a wrong password was not asked about");
+        let saved = fixture
+            .store
+            .get(&SecretKey::ssh(HOST, fixture.port, USER))
+            .expect("the store reads");
+        assert!(saved.is_none(), "a refused password was saved");
     }
 
     /// The design's **warning in the dialogue**, on the connect where the key is

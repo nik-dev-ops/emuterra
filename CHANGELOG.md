@@ -9,6 +9,11 @@ All notable changes to Emuterra are listed here. The format follows
 ### Added
 
 - **Experimental macOS build**: `ci/package-macos.sh` makes `Emuterra.app` in a `.dmg` on a Mac.
+- **Password in New session**: type it with the host. It is used for that host only and saved after the sign-in, in the keychain or the vault.
+
+### Changed
+
+- **Auth mode** is now called **Save password**: *Always save*, *Ask each time* or *Never save*. The values in the settings are the same.
 
 ### Fixed
 

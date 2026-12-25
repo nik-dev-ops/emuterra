@@ -13,9 +13,10 @@ Use the Connect dialog for a host that is not in the tree, or when you need a di
 | **Host** | Alias or host name; titles the tab |
 | **Port** | Empty: the config's value, otherwise 22 |
 | **User** | Empty: the config's user |
+| **Password** | Empty: you are asked when the server wants one |
+| **Save password** | **Always save**, **Ask each time** or **Never save**; see [Password](#password) |
 | **Identity file** | Private key path, such as `~/.ssh/id_ed25519`. If you pick a `.pub` file, the private key beside it is used; without one it is refused. |
 | **Jump host (ProxyJump)** | Such as `deploy@jump.example:2222,backup.example` |
-| **Auth mode** | `always`, `ask` or `never`; empty uses `ssh.password_policy` |
 | **Save as bookmark** | Also writes the session to `bookmarks.toml` |
 | **Bookmark name** | Empty: the host name |
 | **Folder** | Sidebar folder; empty: top level |
@@ -24,13 +25,17 @@ Keys: `Up`/`Down` move between fields, `Space` toggles the check box, `Enter` co
 
 Values you enter override the SSH config; empty fields leave it in control. Host key checking follows the config and `known_hosts`. To change it for a saved host, see [Edit a session](host-panel.md). The Quick-connect field at the top of the sidebar is the short form.
 
-## Password modes
+## Password
 
-| Mode | Behaviour |
-|---|---|
-| `always` | The password is stored; "remember" starts on |
-| `ask` | You are asked; "remember" starts off |
-| `never` | You are asked; nothing is stored |
+A password you type in the form is used once, for this host only. A jump host is asked for its own. If the server refuses it, you are asked again. It is never written to `bookmarks.toml`; a saved one goes to the system keychain, or to the encrypted vault.
+
+| Save password | Mode | A password from the form | When you are asked |
+|---|---|---|---|
+| **Always save** | `always` | Saved after the sign-in | "Remember" starts on |
+| **Ask each time** | `ask` | Used, not saved | "Remember" starts off |
+| **Never save** | `never` | Used, not saved | Nothing is stored |
+
+On the first connection to a host, a password from the form is saved only if you choose **Accept and save** for its key. To change the password of a saved host, see [Edit a session](host-panel.md).
 
 The mode applies to this session. `ssh.save_passwords = false` or `ssh.password_policy = never` always wins: a session cannot store more than the settings allow, only less.
 

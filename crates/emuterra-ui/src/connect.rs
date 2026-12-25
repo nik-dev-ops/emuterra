@@ -961,6 +961,11 @@ fn hop_parts(
         Arc::new(BridgeAsker(bridge.clone())),
         Arc::new(key_just_accepted),
     );
+    let outcome = outcome.with_key_confirmed({
+        let verifier = Arc::clone(&verifier);
+        Arc::new(move || verifier.confirmed_new_key())
+    });
+    let source = source.with_given_for(&resolved.alias, &outcome);
     // One pending slot, one "only after the hop connected", one host-key rule and
     // one session cache — because "may this answer be remembered" is one question
     // per connect, and a responder with a copy of those rules of its own is a second
@@ -977,7 +982,8 @@ fn hop_parts(
         &resolved.hostname,
         resolved.port,
         &resolved.user,
-    );
+    )
+    .with_given_for(&resolved.alias);
     let passphrases = KeyringPassphraseSource::new(
         passwords.store.clone(),
         passwords.policy,

@@ -64,6 +64,8 @@ pub const BROWSE: &str = "browse";
 pub const ADVANCED: &str = "advanced";
 /// The key of the SSH `ProxyJump` row.
 pub const PROXY_JUMP: &str = "proxy-jump";
+/// The key of the **password** row.
+pub const PASSWORD: &str = "session-password";
 /// The key of the **auth mode** row.
 pub const AUTH_MODE: &str = "auth-mode";
 /// The key of the **legacy algorithms** row.
@@ -226,6 +228,8 @@ pub struct Initial {
     pub port: String,
     /// The user the field starts with.
     pub user: String,
+    /// The password the field starts with, when the form is rebuilt.
+    pub password: Option<emuterra_secrets::Secret>,
     /// The private key path the form starts with.
     pub identity_file: String,
     /// The `ProxyJump` chain the form starts with.
@@ -275,13 +279,11 @@ pub fn modal_with(defaults: &Defaults, initial: &Initial) -> Modal {
     } else {
         initial.port.clone()
     };
+    let password = initial.password.as_ref().map_or("", |p| p.expose());
     let mut rows = vec![
-        // The first section is the body's first row: a heading that repeated
-        // the title was dropped by the constructor only when it *equalled* the
-        // title, so an **edit** (titled *Edit session*) opened with the *New
-        // session* heading under it and an empty band before *Connection*. The title bar is the one place the name is
-        // written.
-        ModalRow::Heading(tr!("connect-dialog.section-connection").to_string()),
+        // No headings: these are the fields every connect needs, in the order they
+        // are filled in, and what is optional stands under *Advanced options*. The
+        // form has to fit a small window whole, and a heading costs it a field.
         ModalRow::Input {
             key: HOST.to_string(),
             label: tr!("connect-dialog.host").to_string(),
@@ -297,7 +299,6 @@ pub fn modal_with(defaults: &Defaults, initial: &Initial) -> Modal {
             label: tr!("connect-dialog.user").to_string(),
             field: Field::with_text(&initial.user),
         },
-        ModalRow::Heading(tr!("connect-dialog.section-sign-in").to_string()),
         // The auth mode is a **choice**, not a field to type into: the schema has
         // three names, and a field a person can spell wrong is a field that
         // produces a mode nobody has. The options are the schema's own list, so
@@ -317,7 +318,7 @@ pub fn modal_with(defaults: &Defaults, initial: &Initial) -> Modal {
                 "why" => &why.to_string()
             ))
         }),
-        // *Identity file* belongs to Sign-in, beside Auth mode.
+        // *Identity file* is the other way to sign in, so it follows the password.
         ModalRow::Input {
             key: IDENTITY_FILE.to_string(),
             label: tr!("connect-dialog.identity-file").to_string(),
@@ -335,6 +336,22 @@ pub fn modal_with(defaults: &Defaults, initial: &Initial) -> Modal {
         // the jump host and the legacy switch stand inside it.
         advanced_expander(defaults, initial),
     ];
+    // A saved host's password is changed in its own panel, which can also show
+    // whether one is saved.
+    if !initial.editing {
+        let below_the_user = rows
+            .iter()
+            .position(|row| matches!(row, ModalRow::Select { key, .. } if key == AUTH_MODE))
+            .unwrap_or(rows.len());
+        rows.insert(
+            below_the_user,
+            ModalRow::Input {
+                key: PASSWORD.to_string(),
+                label: tr!("connect-dialog.password").to_string(),
+                field: Field::with_text(password).masked(true),
+            },
+        );
+    }
     // An edit always saves: the box would only offer to throw the edit away.
     if !initial.editing {
         rows.push(ModalRow::Choice {
@@ -561,6 +578,14 @@ pub fn read(
     })
 }
 
+/// The password the person typed, or `None` when they left the field empty.
+///
+/// It is not a part of [`ConnectRequest`], which is written to the bookmark.
+pub fn password_of(values: &[(String, String)]) -> Option<emuterra_secrets::Secret> {
+    let typed = value_of(values, PASSWORD);
+    (!typed.is_empty()).then(|| emuterra_secrets::Secret::new(typed))
+}
+
 /// The bookmark the request describes.
 ///
 /// Every field the panel took is written down: the name, the hostname, the
@@ -779,7 +804,7 @@ mod tests {
             .collect();
         assert_eq!(
             labels,
-            vec!["Always offer", "Ask each time", "Never offer"],
+            vec!["Always save", "Ask each time", "Never save"],
             "the row's own words, and not the shared bare words"
         );
     }
@@ -816,6 +841,7 @@ mod tests {
                 HOST,
                 PORT,
                 USER,
+                PASSWORD,
                 AUTH_MODE,
                 IDENTITY_FILE,
                 SAVE,

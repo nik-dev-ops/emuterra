@@ -97,9 +97,9 @@ fn the_choices_of_a_setting_have_words_and_identifiers_keep_theirs() {
         value_label("general.start_tab", "browser"),
         "Session browser"
     );
-    assert_eq!(value_label("ssh.password_policy", "always"), "Always offer");
+    assert_eq!(value_label("ssh.password_policy", "always"), "Always save");
     assert_eq!(value_label("ssh.password_policy", "ask"), "Ask each time");
-    assert_eq!(value_label("ssh.password_policy", "never"), "Never offer");
+    assert_eq!(value_label("ssh.password_policy", "never"), "Never save");
     // An identifier is shown as it is.
     assert_eq!(value_label("ssh.keygen_type", "ed25519"), "ed25519");
 }
