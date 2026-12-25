@@ -14,7 +14,7 @@ For what each package holds, see [The packages](packages.md). To build from sour
 | `emuterra-<version>-linux-x64-portable.zip` | Linux portable copy |
 | `SHA256SUMS`, `SHA256SUMS.minisig` | checksums and their signature |
 | `manifest.json` | the [update](updating.md) manifest |
-| `EULA.txt`, `THIRD-PARTY-NOTICES.txt` | licence and third-party notices |
+| `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt` | licence and third-party notices |
 | `sbom/` | CycloneDX software bill of materials, when the release has one |
 
 ## Before you install

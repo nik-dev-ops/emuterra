@@ -37,7 +37,7 @@ if [ "$ONLY" = "check" ]; then
     bash ci/package-windows.sh --check || fail=1
     bash ci/package-linux.sh --check || fail=1
     for f in packaging/README.txt packaging/windows/emuterra.nsi \
-             EULA.txt packaging/linux/emuterra.desktop \
+             LICENSE packaging/linux/emuterra.desktop \
              packaging/linux/AppRun packaging/linux/emuterra.svg; do
         if [ -f "$f" ]; then
             echo "ok   $f"
@@ -257,6 +257,7 @@ if [ "$ONLY" = "all" ] || [ "$ONLY" = "portable" ]; then
         cp "$BIN_DIR/emuterra-gui" "$STAGE/emuterra-gui" || exit 1
     fi
     : > "$STAGE/portable.flag" || exit 1
+    cp "LICENSE" "$STAGE/LICENSE.txt" || exit 1
     cp "THIRD-PARTY-NOTICES.txt" "$STAGE/THIRD-PARTY-NOTICES.txt" || exit 1
     cp "packaging/README.txt" "$STAGE/README.txt" || exit 1
     chmod +x "$STAGE/emt" "$STAGE/emuterra-gui" 2>/dev/null

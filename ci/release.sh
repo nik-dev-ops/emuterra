@@ -79,23 +79,11 @@ fi
 COMMIT="$(git rev-parse HEAD)"
 SHORT_COMMIT="$(git rev-parse --short HEAD)"
 
-if [ ! -f "EULA.txt" ]; then
-    die "there is no EULA.txt; the product ships under a licence or it does not ship."
+if ! grep -q 'GNU GENERAL PUBLIC LICENSE' LICENSE 2>/dev/null; then
+    die "LICENSE does not hold the GNU General Public License; the product ships with its licence text."
 fi
 PRE_RELEASE=0
 case "$VERSION" in *-*) PRE_RELEASE=1 ;; esac
-if grep -qi 'draft' EULA.txt; then
-    if [ "$PRE_RELEASE" = "1" ]; then
-        log "release: LICENCE — EULA.txt is the DRAFT, accepted for the pre-release $VERSION."
-        log "release:   A final release is refused until a reviewed EULA replaces it."
-    else
-        die "EULA.txt is still the DRAFT and $VERSION is a final release.
-       A final release needs a reviewed licence. Cut a pre-release
-       (for example ${VERSION}-rc1) or replace EULA.txt first."
-    fi
-else
-    log "release: LICENCE — EULA.txt is not the draft."
-fi
 
 log "release: $VERSION from $SHORT_COMMIT ($(git log -1 --format=%cs))"
 
@@ -122,7 +110,7 @@ SKIPS=()
 if [ -d "$OUT_DIR" ]; then
     find "$OUT_DIR" -maxdepth 1 -type f \
         \( -name 'emuterra-*' -o -name 'manifest.json' -o -name 'SHA256SUMS*' \
-           -o -name 'THIRD-PARTY-NOTICES.txt' -o -name 'EULA.txt' \
+           -o -name 'THIRD-PARTY-NOTICES.txt' -o -name 'LICENSE.txt' \
            -o -name 'release-report.txt' -o -name '*.minisig' \) -delete
     rm -rf "$OUT_DIR/sbom"
 fi
@@ -239,7 +227,7 @@ else
 fi
 
 cp THIRD-PARTY-NOTICES.txt "$OUT_DIR/THIRD-PARTY-NOTICES.txt" || die "cannot copy the notices"
-cp EULA.txt "$OUT_DIR/EULA.txt" || die "cannot copy the licence"
+cp LICENSE "$OUT_DIR/LICENSE.txt" || die "cannot copy the licence"
 
 BASE_URL="${EMUTERRA_UPDATE_BASE_URL:-https://updates.emuterra.invalid/releases/$VERSION/}"
 case "$BASE_URL" in */) : ;; *) BASE_URL="$BASE_URL/" ;; esac

@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 NSI = ROOT / "packaging" / "windows" / "emuterra.nsi"
-EULA = ROOT / "EULA.txt"
+LICENCE = ROOT / "LICENSE"
 DESKTOP = ROOT / "packaging" / "linux" / "emuterra.desktop"
 APPRUN = ROOT / "packaging" / "linux" / "AppRun"
 ICON = ROOT / "packaging" / "linux" / "emuterra.svg"
@@ -120,11 +120,12 @@ def the_uninstaller_keeps_the_data_unless_purge_is_given():
     assert "DATA_DIR" in after, "the purge branch does not name the data directory"
 
 @test
-def the_installer_has_the_eula_page_and_names_the_file_it_reads():
+def the_installer_has_the_licence_page_and_names_the_file_it_reads():
     nsi = read(NSI)
     assert "MUI_PAGE_LICENSE" in nsi, "there is no licence page"
-    assert "EULA.txt" in nsi, "the licence page does not name the file it reads"
-    assert read(EULA).strip(), "the licence file is empty"
+    assert 'MUI_PAGE_LICENSE "LICENSE.txt"' in nsi, "the licence page does not name the file it reads"
+    assert 'File "LICENSE.txt"' in nsi, "the licence is not installed"
+    assert "GNU GENERAL PUBLIC LICENSE" in read(LICENCE), "LICENSE is not the GPL"
 
 @test
 def the_installer_installs_the_notices_file():
@@ -312,7 +313,7 @@ def no_packaging_file_names_a_real_host():
     allowed = {"127.0.0.1", "0.0.0.0", "192.0.2.10", "192.0.2.0"}
     for path in (
         NSI,
-        EULA,
+        LICENCE,
         DESKTOP,
         APPRUN,
         README,

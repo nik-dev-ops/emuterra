@@ -175,15 +175,12 @@ PY
     esac
 fi
 
-if [ ! -f "$DIST/EULA.txt" ]; then
-    fail "the licence — EULA.txt is not in the release"
-elif grep -qi 'draft' "$DIST/EULA.txt"; then
-    case "$VERSION" in
-        *-*) ok "the licence — the DRAFT EULA, which a pre-release ($VERSION) may ship" ;;
-        *) fail "the licence — the DRAFT EULA and $VERSION is a final release" ;;
-    esac
+if [ ! -f "$DIST/LICENSE.txt" ]; then
+    fail "the licence — LICENSE.txt is not in the release"
+elif ! cmp -s "$DIST/LICENSE.txt" "$ROOT/LICENSE"; then
+    fail "the licence — the shipped file is not the repository's LICENSE"
 else
-    ok "the licence — EULA.txt is not the draft"
+    ok "the licence — the repository's LICENSE"
 fi
 
 display_answers() {

@@ -44,7 +44,7 @@ command = "emt"
 [workspace.package]
 edition = "2021"
 rust-version = "1.99"
-license = "LicenseRef-Emuterra-EULA"
+license = "GPL-3.0-or-later"
 publish = false
 
 # ## Three profiles for three different jobs

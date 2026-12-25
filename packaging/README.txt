@@ -38,6 +38,14 @@ everything inside it, so removing the directory removes the program **and**
 its data; an installed copy keeps its data in the configuration directory,
 which is not removed with the program.
 
+Licence
+-------
+
+Emuterra is free software under the GNU General Public License, version 3 or (at
+your option) any later version. It comes with no warranty. The text is in
+`LICENSE.txt` (`/usr/share/common-licenses/GPL-3` for the Debian package), and the
+source code is at https://github.com/nik-dev-ops/emuterra
+
 Third-party licences
 --------------------
 

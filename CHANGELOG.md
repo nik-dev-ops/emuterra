@@ -16,6 +16,8 @@ All notable changes to Emuterra are listed here. The format follows
 
 ### Changed
 
+- Emuterra is now open source under the GNU General Public License, version 3 or
+  later.
 - The Settings page shows more settings at once. A description appears when the
   pointer rests on a row, or for all rows with **Help**.
 - The Settings page has **OK** and **Cancel**; both close it.

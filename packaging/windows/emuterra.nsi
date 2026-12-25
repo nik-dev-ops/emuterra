@@ -6,7 +6,7 @@
 ; `known_hosts`; only `/PURGE` removes them.
 ;
 ; `ci/package-windows.sh` stages this script beside the binaries, the notices
-; and `EULA.txt` and runs `makensis` there, so every path is relative. It exits
+; and `LICENSE.txt` and runs `makensis` there, so every path is relative. It exits
 ; **77** (skipped) when `makensis` is absent. `ci/package_test.py` checks this
 ; file's text, and `ci/verify-release.sh` builds and runs the installer.
 
@@ -68,7 +68,7 @@ SetCompressorDictSize 32
 !define MUI_FINISHPAGE_RUN "$INSTDIR\emuterra-gui.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Start Emuterra"
 
-!insertmacro MUI_PAGE_LICENSE "EULA.txt"
+!insertmacro MUI_PAGE_LICENSE "LICENSE.txt"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -151,7 +151,8 @@ Section "Emuterra (required)" SecProgram
   File "emuterra-gui.exe"
   File "emt.exe"
 
-  ; The notices. A licence obligation asks for the **text**.
+  ; The licence and the notices. A licence obligation asks for the **text**.
+  File "LICENSE.txt"
   File "THIRD-PARTY-NOTICES.txt"
 
   ; A short note beside the program: what a portable copy is, and where the
@@ -232,6 +233,7 @@ Section "Uninstall"
   ; else is in it.
   Delete "$INSTDIR\emuterra-gui.exe"
   Delete "$INSTDIR\emt.exe"
+  Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\THIRD-PARTY-NOTICES.txt"
   Delete "$INSTDIR\README.txt"
   Delete "$INSTDIR\uninstall.exe"

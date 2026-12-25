@@ -14,6 +14,8 @@
 
 ## Why Emuterra
 
+- **Open source.** Free to use, study, change and share under the
+  [GNU GPL](LICENSE).
 - **Fast and light.** Written in Rust and drawn on the GPU, with no browser engine
   and no runtime to install. Old scrollback is compressed, and very long scrollback
   moves to disk. Start-up time, memory and speed have
@@ -98,7 +100,10 @@ Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.
 
 ## License
 
-Emuterra is source-available software under an interim
-[End User Licence Agreement](EULA.txt). It is not open source. Bundled fonts, icons
-and libraries keep their own licences, listed in
+Emuterra is free and open-source software under the
+[GNU General Public License](LICENSE), version 3 or later. You may use, study,
+change and share it; a changed version that you share must stay under the same
+license. It comes with no warranty.
+
+Bundled fonts, icons and libraries keep their own licenses, listed in
 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

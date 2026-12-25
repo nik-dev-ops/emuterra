@@ -3,7 +3,7 @@ name = "emuterra-fuzz"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.99"
-license = "LicenseRef-Emuterra-EULA"
+license = "GPL-3.0-or-later"
 # Explicit, not `license.workspace = true`: the `[workspace]` line below makes
 # this package **its own** workspace root (that is what keeps a nightly fuzz
 # build out of `cargo build --workspace`), so `workspace = true` inherits from a

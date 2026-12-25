@@ -15,9 +15,7 @@ security problems privately; see [SECURITY.md](SECURITY.md).
 ## Suggest a change
 
 Open a feature request that describes the task you want to do, not only the
-solution. Discuss larger changes in an issue before you write code. Emuterra is
-source-available under the terms in [EULA.txt](EULA.txt), so agree on the change
-and its terms with the maintainer first.
+solution. Discuss larger changes in an issue before you write code.
 
 ## Set up the project
 
@@ -64,6 +62,12 @@ crate owns what.
 - **Commits:** small, with a
   [Conventional Commits](https://www.conventionalcommits.org/) subject, for example
   `fix(sftp): keep the queue after a reconnect`.
+
+## License of contributions
+
+Emuterra is licensed under the [GNU GPL, version 3 or later](LICENSE). By opening a
+pull request you agree that your contribution is available under the same terms, and
+you confirm that you have the right to submit it.
 
 ## Conduct
 

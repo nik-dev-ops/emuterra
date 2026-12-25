@@ -1,9 +1,9 @@
 //! The licence field.
 //!
-//! * `no_crate_says_mit_once_the_eula_is_adopted` — the workspace carries the EULA's
-//!   licence reference and **no** manifest of ours still says `MIT`.
+//! * `every_crate_carries_the_workspace_licence` — the workspace names the GPL and
+//!   every crate inherits it.
 //! * `every_crate_is_unpublishable` — every crate inherits `publish = false`.
-//! * `the_eula_is_a_marked_draft` — the file exists and says what it is.
+//! * `the_licence_text_is_the_gpl` — `LICENSE` holds the text the field names.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,19 +24,17 @@ fn manifests() -> Vec<PathBuf> {
 }
 
 #[test]
-fn no_crate_says_mit_once_the_eula_is_adopted() {
+fn every_crate_carries_the_workspace_licence() {
     let workspace = fs::read_to_string(root().join("Cargo.toml")).unwrap();
     assert!(
-        workspace.contains("license = \"LicenseRef-Emuterra-EULA\""),
-        "the workspace does not carry the EULA's licence reference"
+        workspace.contains("license = \"GPL-3.0-or-later\""),
+        "the workspace does not name its licence"
     );
     for m in manifests() {
         let text = fs::read_to_string(&m).unwrap();
         assert!(
-            !text
-                .lines()
-                .any(|l| l.trim_start().starts_with("license") && l.contains("MIT")),
-            "{} still says MIT",
+            text.lines().any(|l| l.trim() == "license.workspace = true"),
+            "{} does not inherit the workspace's licence",
             m.display()
         );
     }
@@ -60,7 +58,8 @@ fn every_crate_is_unpublishable() {
 }
 
 #[test]
-fn the_eula_is_a_marked_draft() {
-    let eula = fs::read_to_string(root().join("EULA.txt")).expect("EULA.txt exists");
-    assert!(eula.starts_with("DRAFT — NOT LEGAL ADVICE"));
+fn the_licence_text_is_the_gpl() {
+    let text = fs::read_to_string(root().join("LICENSE")).expect("LICENSE exists");
+    assert!(text.contains("GNU GENERAL PUBLIC LICENSE"));
+    assert!(text.contains("Version 3, 29 June 2007"));
 }

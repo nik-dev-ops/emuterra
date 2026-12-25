@@ -42,7 +42,7 @@ trap cleanup EXIT
 
 if [ "$CHECK_ONLY" = "1" ]; then
     fail=0
-    for f in "$NSI" "EULA.txt" "packaging/README.txt" "assets/icons/app.ico"; do
+    for f in "$NSI" "LICENSE" "packaging/README.txt" "assets/icons/app.ico"; do
         if [ -f "$f" ]; then
             echo "ok   $f"
         else
@@ -69,7 +69,8 @@ if [ "$CHECK_ONLY" = "1" ]; then
     need "per-machine install on request"         '/ALLUSERS'
     need "the uninstaller removes the program"      'Delete "$INSTDIR\emt.exe"'
     need "the data survives an uninstall"         '/PURGE'
-    need "the EULA page"                          'MUI_PAGE_LICENSE'
+    need "the licence page"                       'MUI_PAGE_LICENSE'
+    need "the licence is installed"               'File "LICENSE.txt"'
     need "the notices file is installed"          'THIRD-PARTY-NOTICES.txt'
     need "a Start-menu entry"                     'CreateShortCut "$SMPROGRAMS'
     need "the window's shortcut goes through the launcher" 'CreateShortCut "$SMPROGRAMS\emuterra\Emuterra.lnk" "$INSTDIR\emt.exe" "launch"'
@@ -118,7 +119,7 @@ cp "assets/icons/app.ico" "$STAGE/app.ico" || exit 1
 cp "$NOTICES" "$STAGE/THIRD-PARTY-NOTICES.txt" || exit 1
 cp "packaging/README.txt" "$STAGE/README.txt" || exit 1
 
-cp "EULA.txt" "$STAGE/EULA.txt" || exit 1
+cp "LICENSE" "$STAGE/LICENSE.txt" || exit 1
 
 mkdir -p "$OUT_DIR" || exit 1
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"

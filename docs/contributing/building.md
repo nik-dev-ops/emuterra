@@ -66,7 +66,7 @@ bash ci/linux-docker.sh package <commit> --out dist
 A script whose tool is missing reports a skip and exits `77`.
 
 - AppImage: put `appimagetool` on `PATH` (or set `EMUTERRA_APPIMAGETOOL`), or set `EMUTERRA_APPIMAGE_RUNTIME` to an AppImage runtime and have `mksquashfs`.
-- `ci/release.sh` requires a clean tree and a version equal to the one in both `crates/emuterra-cli/Cargo.toml` and `crates/emuterra-ui/Cargo.toml`. It refuses a final (non pre-release) version while `EULA.txt` is a draft.
+- `ci/release.sh` requires a clean tree and a version equal to the one in both `crates/emuterra-cli/Cargo.toml` and `crates/emuterra-ui/Cargo.toml`.
 - Signing runs only when `EMUTERRA_MINISIGN_SECRET`, `EMUTERRA_MINISIGN_PUBLIC` and an Authenticode certificate (`EMUTERRA_AUTHENTICODE_PFX` or `EMUTERRA_AUTHENTICODE_THUMBPRINT`) are set. `EMUTERRA_ALLOW_UNSIGNED_AUTHENTICODE=1` signs with minisign only.
 - `EMUTERRA_UPDATE_BASE_URL` sets the base of the URLs in `manifest.json`.
 

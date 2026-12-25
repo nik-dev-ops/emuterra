@@ -62,7 +62,7 @@ max_glibc() {
 if [ "$CHECK_ONLY" = "1" ]; then
     fail=0
     for f in "packaging/linux/emuterra.desktop" "packaging/linux/AppRun" \
-             "packaging/linux/emuterra.svg" "packaging/README.txt" "$NOTICES"; do
+             "packaging/linux/emuterra.svg" "packaging/README.txt" "LICENSE" "$NOTICES"; do
         if [ -f "$f" ]; then
             echo "ok   $f"
         else
@@ -139,6 +139,7 @@ rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/share/icons/hicolor/scalable/apps" || exit 1
 cp "$BIN_DIR/emt" "$APPDIR/emt" || exit 1
 cp "$BIN_DIR/emuterra-gui" "$APPDIR/emuterra-gui" || exit 1
+cp "LICENSE" "$APPDIR/LICENSE.txt" || exit 1
 cp "$NOTICES" "$APPDIR/THIRD-PARTY-NOTICES.txt" || exit 1
 cp "packaging/README.txt" "$APPDIR/README.txt" || exit 1
 cp "packaging/linux/emuterra.desktop" "$APPDIR/emuterra.desktop" || exit 1
@@ -170,6 +171,7 @@ if [ "$ONLY" != "appimage" ] && [ "$ONLY" != "deb" ]; then
     mkdir -p "$TARDIR" || exit 1
     cp "$BIN_DIR/emt" "$TARDIR/emt" || exit 1
     cp "$BIN_DIR/emuterra-gui" "$TARDIR/emuterra-gui" || exit 1
+    cp "LICENSE" "$TARDIR/LICENSE.txt" || exit 1
     cp "$NOTICES" "$TARDIR/THIRD-PARTY-NOTICES.txt" || exit 1
     cp "packaging/README.txt" "$TARDIR/README.txt" || exit 1
     cp "packaging/linux/emuterra.desktop" "$TARDIR/emuterra.desktop" || exit 1
@@ -202,6 +204,18 @@ if [ "$ONLY" != "appimage" ] && [ "$ONLY" != "tar" ]; then
            "$DEB_ROOT/usr/share/applications/emuterra.desktop" || exit 1
         cp "packaging/linux/emuterra.svg" \
            "$DEB_ROOT/usr/share/icons/hicolor/scalable/apps/emuterra.svg" || exit 1
+        cat > "$DEB_ROOT/usr/share/doc/emuterra/copyright" <<'EOF' || exit 1
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Emuterra
+Source: https://github.com/nik-dev-ops/emuterra
+
+Files: *
+Copyright: 2026 The Emuterra contributors
+License: GPL-3.0-or-later
+ On Debian systems the full text of the GNU General Public License version 3 is
+ in /usr/share/common-licenses/GPL-3. The licences of the bundled components are
+ in /usr/share/doc/emuterra/THIRD-PARTY-NOTICES.txt.
+EOF
         cp "$NOTICES" "$DEB_ROOT/usr/share/doc/emuterra/THIRD-PARTY-NOTICES.txt" || exit 1
         cp "packaging/README.txt" "$DEB_ROOT/usr/share/doc/emuterra/README.txt" || exit 1
         chmod 0755 "$DEB_ROOT/usr/bin/emt" "$DEB_ROOT/usr/bin/emuterra-gui"
