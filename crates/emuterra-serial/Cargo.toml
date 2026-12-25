@@ -1,0 +1,72 @@
+[package]
+name = "emuterra-serial"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The serial console of emuterra: the line settings, the enumeration of the ports and the ports themselves"
+
+[lints.rust]
+# `deny` and not `forbid`: the port halves
+# (`unix.rs` with `termios`, `windows.rs` with `CreateFileW` and `SetCommState`)
+# need `unsafe`, and `forbid` cannot be overridden. Every block carries a
+# `// SAFETY:` line; the other modules have no `unsafe` at all.
+unsafe_code = "deny"
+
+[dependencies]
+# **The schema and the paths, and nothing else of ours**.
+#
+# It does **not** depend on `emuterra-core` (the SSH stack), on `emuterra-ui`
+# (no GUI), on `emuterra-termcore` (the serial console is not a grid) or on
+# `emuterra-secrets` (a serial port has no password).
+#
+# The rule is **checked on the real manifest** by
+# `crates/emuterra-serial/tests/settings.rs::the_serial_crate_has_no_ssh_and_no_gui`,
+# so it is a check and not a comment.
+emuterra-session = { path = "../emuterra-session" }
+
+# Per platform, and **only** per platform: a Unix build must not carry the
+# Windows API and a Windows build must not carry `libc`.
+#
+# **Both packages are already in `Cargo.lock`** (`libc` through `emuterra-ptyx`
+# and `emuterra-ipc`, `windows-sys` 0.61 through `emuterra-ptyx`,
+# `emuterra-ipc` and `emuterra-ui`), so **no package enters `Cargo.lock`**
+# through this crate: the only thing that enters is the crate itself.
+#
+# `libc` is the Unix half of the port (`termios`: `cfsetispeed`, `cfsetospeed`,
+# `CSIZE`, `PARENB`, `CSTOPB`, `CRTSCTS`) and `windows-sys` the Windows half
+# (`DCB`, `SetCommState`, `CreateFileW`, the `SERIALCOMM` registry key).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# * `Win32_Devices_Communication` — `DCB`, `SetCommState`, `SetCommTimeouts`,
+#   `COMMTIMEOUTS` and the `DCB_*` / `RTS_CONTROL_*` constants.
+# * `Win32_Storage_FileSystem` — `CreateFileW` and `FILE_FLAG_OVERLAPPED`, the
+#   way a `COM` port is opened (`\\.\COM1`).
+# * `Win32_System_IO` — `ReadFile` and `WriteFile` over the `OVERLAPPED`
+#   structure.
+# * `Win32_System_Registry` — `HARDWARE\DEVICEMAP\SERIALCOMM`, the key the
+#   enumeration reads.
+#
+# They add **no package** to `Cargo.lock`: the features are of a package that is
+# already there.
+windows-sys = { version = "0.61", features = [
+    "Win32_Devices_Communication",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Registry",
+    # `CreateFileW` — the way a `COM` port is opened — names the
+    # `SECURITY_ATTRIBUTES` type, and `windows-sys` gates that module
+    # (and the function) behind this feature. A **feature** of a package
+    # that is already in `Cargo.lock` adds **no package** to it.
+    "Win32_Security",
+] }
+
+[dev-dependencies]
+# The tests write a `settings.toml` into a **temporary directory** — every one
+# of them, so that no test of the developer's own machine touches a file of
+# theirs. `tempfile` is in `Cargo.lock` already (a dev-dependency of eleven
+# crates of this workspace), so no package enters the lock.
+tempfile = "3"

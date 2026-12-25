@@ -1,0 +1,11 @@
+// The command line program's own icon, as a **resource** in the executable.
+//
+// The same mark the window carries (`crates/emuterra-ui/src/app_icon.rs`), so
+// that the two programs of this project are one project to the shell: the
+// file `emt.exe` in Explorer shows the application's icon and not the
+// platform's generic one.
+//
+// The image is the **exported** mark (`assets/icons/app.ico`), which carries
+// the seven sizes Windows asks for.
+
+1 ICON "../../assets/icons/app.ico"

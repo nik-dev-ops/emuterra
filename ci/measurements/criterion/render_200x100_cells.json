@@ -1,0 +1,8 @@
+{
+  "id": "render_200x100_cells",
+  "unit": "ms",
+  "candidate": 1.048,
+  "baseline": 1.02,
+  "date": "2026-11-12",
+  "runs": 100
+}

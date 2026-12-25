@@ -1,0 +1,87 @@
+[package]
+name = "emuterra-ipc"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The IPC protocol and transport of emuterra: length-prefixed, versioned JSON frames over a peer-checked socket"
+
+[lints.rust]
+# `deny` and not `forbid`: this crate needs `unsafe` for
+# `getsockopt(SO_PEERCRED)` / `getpeereid` and for the Windows pipe and token
+# calls, and `forbid` cannot be overridden.
+unsafe_code = "deny"
+
+[features]
+default = []
+# The **proof-only audit of the channel**: the recording of every
+# frame the server reads and writes.
+#
+# It is **off by default**, and it must stay off: the recording is a sink for
+# plaintext — a `SecretPrompt`'s answer is a secret — and the file it writes
+# is named by an **environment variable** that every child process inherits.
+# A release that carried the switch would ship a way to write the program's
+# own secrets to disk.
+#
+# The proof build asks for it by name (`--features emuterra-ipc/proof-audit`).
+proof-audit = []
+
+[dependencies]
+# The frame is JSON, and both crates are **already in `Cargo.lock`** through
+# `emuterra-session` and `emuterra-cli` — so **no package enters any closure**
+# through this crate.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The single-instance lock is a **file lock**, and the one implementation of
+# "create a file nobody else may create" in this repository is
+# `emuterra-fsutil`'s. That crate has **no dependencies at all**, so this
+# edge adds a workspace member and not a package: the closure's distinct
+# package names do not move.
+emuterra-fsutil = { path = "../emuterra-fsutil" }
+
+# Per platform, and **only** per platform: a Unix build must not carry the
+# Windows pipe API and a Windows build must not carry `libc`. Both packages are
+# already in `Cargo.lock` (`libc` through `emuterra-ptyx` and `emuterra-cli`,
+# `windows-sys` 0.61 through `emuterra-ptyx` and `emuterra-ui`), so **no
+# package enters `Cargo.lock`** through this crate.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# The features used:
+#
+# * `Win32_Foundation` — `HANDLE`, `CloseHandle`, `LocalFree`, the `ERROR_*`
+#   codes and the `WAIT_*` events.
+# * `Win32_Security` — `TOKEN_USER`, `GetTokenInformation`, `TokenUser`.
+# * `Win32_Security_Authorization` — `ConvertSidToStringSidW` (the SID the
+#   pipe's name carries) and `ConvertStringSecurityDescriptorToSecurityDescriptorW`
+#   (the descriptor that grants the pipe to that SID and to nobody else).
+# * `Win32_Storage_FileSystem` — `CreateFileW`, `ReadFile`, `PIPE_ACCESS_DUPLEX`,
+#   `SYNCHRONIZE`.
+# * `Win32_System_IO` — `ReadFile` and `WriteFile` (a pipe is a file handle)
+#   and `ConnectNamedPipe`'s `OVERLAPPED` type.
+# * `Win32_System_Pipes` — `CreateNamedPipeW`, `ConnectNamedPipe`,
+#   `PeekNamedPipe`, `GetNamedPipeClientProcessId`, `WaitNamedPipeW` and the
+#   `PIPE_*` mode flags.
+# * `Win32_System_Threading` — `GetCurrentProcess`, `OpenProcess`,
+#   `OpenProcessToken`, `WaitForSingleObject`.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+# `tempfile` is **already in `Cargo.lock`** (it is a dev-dependency of eleven
+# crates of this workspace), so the transport's tests can put their socket in a
+# temporary directory without a package entering any lock file.
+tempfile = "3"
+# The tests build a JSON payload for an answer. `serde_json` is a **normal**
+# dependency of this crate and is in `Cargo.lock` already; naming it here adds
+# no package either.
+serde_json = "1"

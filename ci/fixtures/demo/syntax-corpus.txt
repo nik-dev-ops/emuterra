@@ -1,0 +1,20 @@
+error: connection refused
+warning: disk usage 91% on /dev/sda1
+status: no  Enabled=yes  ok = true
+see http://example.com/x).
+[    0.052114] ACPI: Core revision 20230628
+     Active: active (running)
+    inet 192.0.2.10/24 brd 192.0.2.255
+    link/ether 00:00:5e:00:53:01
+64 bytes from 192.0.2.10: icmp_seq=1 ttl=64
+debug1: Connection established.
+# Deploy the front end on web-1
+APP_DIR=/srv/web-1
+if [ ! -d "$APP_DIR" ]; then
+  tar -xzf "$ARCHIVE" -C "$APP_DIR"
+GigabitEthernet0/0 is up, protocol is up
+  Internet address is 203.0.113.1/30
+my $config = '/etc/web-1.conf';
+my %options = (retries => 3, timeout => 30);
+db-1=# SELECT id, name FROM users
+db-1=web-1=# WHERE active = true;

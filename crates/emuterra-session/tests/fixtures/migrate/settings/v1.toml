@@ -1,0 +1,20 @@
+# The same `settings.toml` at the schema this build writes (`v1`): the file
+# carries its version mark, and **every other key is the same** — the ones the
+# schema describes and the ones it does not (§18.4).
+#
+# The mark goes **first**: TOML holds either a scalar value or a table in one
+# place, and a value after a table is not valid TOML.
+
+schema = 1
+
+[transfer]
+max_files = 8
+my_unknown = 1
+throttle_interactive = true
+
+[profiles.wan.transfer]
+max_files = 12
+throttle_interactive = false
+
+[links]
+host = "192.0.2.10"

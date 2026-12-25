@@ -1,0 +1,43 @@
+# Changelog
+
+All notable changes to Emuterra are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0-rc2] - 2026-12-25
+
+The first public pre-release, for Windows and Linux.
+
+### Added
+
+- **Terminal:** GPU-drawn terminal with tabs, split panes, scrollback search,
+  inline images, clickable links and syntax highlighting.
+- **Hosts:** a session tree with folders, search, sorting and drag and drop;
+  import from `~/.ssh/config`, PuTTY, Remote Desktop Manager, SecureCRT and CSV;
+  session presets; export in seven formats.
+- **Files:** a file manager with a local and a remote pane, a transfer queue that
+  pauses and resumes, folder comparison and sync, and optional `sudo` for remote
+  files.
+- **Server keys:** view, add and remove the keys an account accepts, for one host
+  or a whole folder. Paste a public key from the clipboard.
+- **Key rotation:** install a new key and prove that it works before the old one is
+  removed.
+- **Passwords:** the system keychain, or an encrypted vault that can be remembered
+  on this computer.
+- **Tunnels, serial consoles, macros** and commands on many hosts at once.
+- **Assistant:** optional command suggestions, and an MCP server for AI agents. An
+  agent works only on the hosts you have open and asks about any other; an answer
+  can hold once, while the agent is connected, or always for one kind of command on
+  one host. Credentials recognised in the output are masked.
+- **Command line:** every feature of the window is also an `emt` command.
+
+### Known limits
+
+- The Windows programs are not signed with a publisher certificate, so Windows may
+  show a warning when you start the installer.
+- The licence is an interim text.
+
+[Unreleased]: https://github.com/nik-dev-ops/emuterra/compare/v0.1.0-rc2...HEAD
+[0.1.0-rc2]: https://github.com/nik-dev-ops/emuterra/releases/tag/v0.1.0-rc2

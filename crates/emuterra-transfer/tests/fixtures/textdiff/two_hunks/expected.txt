@@ -1,0 +1,25 @@
+# The expected output of `diff -u`, produced by GNU diffutils on this
+# machine with the command written below (the files are the two files
+# beside this one):
+#
+#   diff -u --label a.txt --label b.txt a.txt b.txt
+#
+--- a.txt
++++ b.txt
+@@ -1,6 +1,6 @@
+ line 1
+ line 2
+-line 3
++line 3 changed
+ line 4
+ line 5
+ line 6
+@@ -12,7 +12,7 @@
+ line 12
+ line 13
+ line 14
+-line 15
++line 15 changed
+ line 16
+ line 17
+ line 18

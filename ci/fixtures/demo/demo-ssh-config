@@ -1,0 +1,85 @@
+# A demo SSH config with fictional hosts, used by tests and capture scripts.
+# Addresses come from the RFC 5737 documentation ranges and route nowhere.
+
+Host web-1
+    HostName 192.0.2.11
+    User deploy
+    Port 22
+    IdentityFile ~/.ssh/id_ed25519
+
+Host web-2
+    HostName 192.0.2.12
+    User deploy
+    Port 22
+    IdentityFile ~/.ssh/id_ed25519
+
+Host web-3
+    HostName 192.0.2.13
+    User deploy
+    Port 2222
+    IdentityFile ~/.ssh/id_rsa
+
+Host db-1
+    HostName 198.51.100.21
+    User dba
+    Port 22
+    IdentityFile ~/.ssh/id_ed25519
+
+Host db-2
+    HostName 198.51.100.22
+    User dba
+    Port 22
+    IdentityFile ~/.ssh/id_ed25519
+
+Host gitlab-1
+    HostName 203.0.113.31
+    User git
+    Port 22
+    IdentityFile ~/.ssh/id_ed25519
+
+Host app-2
+    HostName 192.0.2.41
+    User deploy
+    Port 8080
+    IdentityFile ~/.ssh/id_ed25519
+
+Host cache-1
+    HostName 192.0.2.42
+    User ops
+    Port 22
+    IdentityFile ~/.ssh/id_ed25519
+
+Host k8s-1
+    HostName 198.51.100.51
+    User root
+    Port 22
+    IdentityFile ~/.ssh/id_ed25519
+
+Host worker-1
+    HostName 198.51.100.52
+    User root
+    Port 22
+    IdentityFile ~/.ssh/id_ed25519
+
+Host docker-1
+    HostName 198.51.100.53
+    User root
+    Port 2375
+    IdentityFile ~/.ssh/id_ed25519
+
+Host legacy-1
+    HostName 203.0.113.61
+    User root
+    Port 22
+    PubkeyAuthentication no
+    PreferredAuthentications password
+    HostKeyAlgorithms +ssh-rsa
+    KexAlgorithms +diffie-hellman-group14-sha1
+    Ciphers +aes128-cbc,3des-cbc
+    MACs +hmac-sha1
+
+
+Host *
+    ServerAliveInterval 30
+    ServerAliveCountMax 3
+    StrictHostKeyChecking ask

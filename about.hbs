@@ -1,0 +1,19 @@
+{{! The plain-text third-party notices.
+
+     Rendered by `cargo about generate about.hbs -c about.toml`; the output is
+     the **crate table** and the **licence texts**. `ci/gen-notices.py` adds the
+     header and the section for the vendored assets (the fonts and the icons,
+     which are files and not crates) and writes `THIRD-PARTY-NOTICES.txt`.
+
+     The triple braces are deliberate: handlebars escapes HTML by default, and a
+     licence text full of `<`, `&` and `"` must reach the file byte for byte.
+}}
+{{#each crates}}
+crate: {{{package.name}}} {{{package.version}}} | {{{license}}}
+{{/each}}
+{{#each licenses}}
+--- licence: {{{name}}} ({{{id}}}) ---
+used by: {{#each used_by}}{{{crate.name}}} {{{crate.version}}}{{#unless @last}}, {{/unless}}{{/each}}
+
+{{{text}}}
+{{/each}}

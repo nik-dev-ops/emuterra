@@ -1,0 +1,10 @@
+{
+  "id": "cli_hosts_json_cold",
+  "unit": "ms",
+  "candidate": 51.054,
+  "baseline": 49.507,
+  "date": "2026-11-12",
+  "runs": 1,
+  "hosts": 200,
+  "files": 1
+}

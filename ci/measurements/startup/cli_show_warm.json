@@ -1,0 +1,8 @@
+{
+  "id": "cli_show_warm",
+  "unit": "ms",
+  "candidate": 55.992,
+  "baseline": 57.749,
+  "date": "2026-11-12",
+  "runs": 21
+}

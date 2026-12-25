@@ -1,0 +1,10 @@
+{
+  "id": "cli_run_45_hosts_rss",
+  "unit": "MiB",
+  "candidate": 22.5,
+  "baseline": 22.391,
+  "date": "2026-11-12",
+  "hosts": 45,
+  "runs": 5,
+  "parallel": 8
+}

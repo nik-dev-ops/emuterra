@@ -1,0 +1,10 @@
+0 0 6 Red errors
+2 12 18 Yellow cannot
+2 32 34 Red No
+3 8 10 Red no
+4 0 7 Green Enabled
+4 8 11 Green yes
+5 5 9 Green true
+6 8 19 Magenta 192.0.2.256
+7 0 7 Magenta 1.2.3.4
+8 4 26 Underline http://example.com/x).

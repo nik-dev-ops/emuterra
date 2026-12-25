@@ -1,0 +1,10 @@
+{
+  "id": "gui_input_to_pixel_p95",
+  "unit": "ms",
+  "candidate": 3.482,
+  "baseline": 7.592,
+  "date": "2026-10-30",
+  "samples": 16,
+  "keys_sent": 40,
+  "frame_p95_ms": 2.41
+}

@@ -1,0 +1,65 @@
+# `cargo-about` configuration for `THIRD-PARTY-NOTICES.txt`; `ci/notices.sh`
+# runs `cargo about generate -c about.toml`.
+#
+# The accepted licences are the same set as `licenses.allow` in `ci/deny.toml`,
+# which `cargo deny` enforces. `ci/check-notices.py` fails when a package in
+# `Cargo.lock` is missing from the notices.
+
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "0BSD",
+    "BSD-1-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Zlib",
+    "Unlicense",
+    "CC0-1.0",
+    # `LGPL-2.1-or-later` is **not** in this list: `cargo-about` parses it with
+    # the SPDX crate's *licensee* grammar, which spells that identifier
+    # `LGPL-2.1` and rejects the `or-later` suffix. It does not matter: the
+    # only crate that offers it (`r-efi`) offers `MIT OR Apache-2.0 OR
+    # LGPL-2.1-or-later`, and `MIT` and `Apache-2.0` are both accepted here, so
+    # the crate is accepted under a licence the project actually uses. The
+    # identifier stays in `ci/deny.toml`'s list, where the spelling is the one
+    # `cargo deny` wants.
+    "MPL-2.0",
+    "BSL-1.0",
+    # `CDLA-Permissive-2.0` (Community Data License Agreement Permissive 2.0),
+    # from `webpki-root-certs` 1.0.10 — the **root certificates** of the
+    # Mozilla/curl set.
+    #
+    # Why it is allowed: it is a permissive licence — the use, the modification
+    # and the distribution, with no copyleft and no source-distribution
+    # obligation — and it is the licence of a **data** file (the root
+    # certificates), which is used as a data file. The **same** entry, with the
+    # same reason, is in `ci/deny.toml`'s list: the two files are the **same
+    # set** written the way each tool wants it, so the two tools cannot
+    # disagree about what the project ships.
+    "CDLA-Permissive-2.0",
+]
+
+# `clearlydefined.io` is a network service; the notices file is built from the
+# licence texts that are **on this machine** (the crate sources in the cargo
+# registry cache) and from the licence files under `assets/`. A build that
+# needs the network to produce its own licence list is a build that cannot be
+# reproduced offline.
+no-clearly-defined = true
+
+# The vendored fonts and icons are **not** crates: they are files under
+# `assets/`, listed by hand in `assets/NOTICES-assets.toml` and appended to the
+# notices file by `ci/gen-notices.py`. `cargo-about` never sees them.
+
+# The workspace's own crates are not published, and their licence is the project's
+# own business. They are listed in the notices file as "the project itself" and are
+# not asked for a licence text.
+#
+# This table is **last** on purpose: in TOML every key after a `[table]` header
+# belongs to that table, and `cargo-about`'s configuration has `deny_unknown_fields`.
+[private]
+ignore = true

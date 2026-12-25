@@ -1,0 +1,11 @@
+{
+  "id": "gui_rss_20_sessions",
+  "unit": "MiB",
+  "candidate": 155.078,
+  "baseline": 393.691,
+  "date": "2026-10-30",
+  "sessions": 20,
+  "tabcount": 21,
+  "sample_seconds": 60.0,
+  "cpu_seconds": 1.83
+}

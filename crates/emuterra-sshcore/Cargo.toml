@@ -1,0 +1,54 @@
+[package]
+name = "emuterra-sshcore"
+version = "0.1.0"
+description = "SSH engine: connect, authentication (key/agent/password), channel with PTY"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[dependencies]
+# `des` is required for a legacy OpenSSH 4.3 server (`3des-cbc`), and `rsa` is the
+# default. Losing `des` would not show up as a build error: it would only leave a
+# legacy host unauthenticated on a server that asks for it.
+russh = { version = "0.64.1", features = ["des"] }
+tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
+tracing = "0.1"
+# "How a file reaches disk": the generated private key is written with `0600` at
+# creation, through a temporary file with the PID in its name and a `rename`
+# over the target. **`emuterra-fsutil` has no dependencies at all**, so this
+# edge adds **no package** to any closure.
+emuterra-fsutil = { path = "../emuterra-fsutil" }
+# `Secret`'s owned string is zeroized on drop and on demand. `zeroize` is
+# already in `Cargo.lock` (through `emuterra-secrets` and `russh`), so this
+# edge adds no package to any closure.
+zeroize = { version = "1.9", features = ["derive"] }
+
+# `src/test_support.rs` — the fixture `russh::server` and agent — is behind this
+# feature so that another crate's **tests** can raise the same server without
+# copying it. It is never in a product's closure: only `[dev-dependencies]` ask
+# for it, and the file says why a separate crate was not used instead.
+[features]
+test-support = []
+
+# A package may dev-depend on **itself**, and that is what lets `tests/connect.rs`
+# keep saying `mod support;` while the module lives in the library: the edge turns
+# the feature on for the copy of this crate that the integration test links
+# against. It adds no package to any closure — the path is the same package.
+[dev-dependencies]
+emuterra-sshcore = { path = ".", features = ["test-support"] }
+# `tests/fixtures/` and the keygen tests need a directory of their own.
+tempfile = "3"
+# `emuterra-sshconf` has **no dependencies at all**, so this adds no package to any
+# closure, and a `[dev-dependencies]` edge is not in a product's `cargo tree
+# --edges normal` either.
+emuterra-sshconf = { path = "../emuterra-sshconf" }
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[[test]]
+name = "connect"
+path = "tests/connect.rs"

@@ -1,0 +1,8 @@
+{
+  "id": "cli_version_cold",
+  "unit": "ms",
+  "candidate": 3.321,
+  "baseline": 3.871,
+  "date": "2026-10-24",
+  "runs": 1
+}

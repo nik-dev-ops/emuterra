@@ -1,0 +1,9 @@
+{
+  "id": "parse_10mb",
+  "unit": "ms",
+  "candidate": 345.51,
+  "baseline": 343.55,
+  "date": "2026-10-31",
+  "runs": 1,
+  "files": 1
+}

@@ -1,0 +1,9 @@
+{
+  "id": "cli_hosts_incremental",
+  "unit": "ms",
+  "candidate": 21.826,
+  "baseline": 21.129,
+  "date": "2026-10-24",
+  "runs": 20,
+  "changed_files": 1
+}

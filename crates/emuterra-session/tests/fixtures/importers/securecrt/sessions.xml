@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Written by hand for the importer tests. The addresses are
+     RFC 5737's documentation range and the names are examples. -->
+<Sessions>
+  <Session>
+    <Name>db-1</Name>
+    <Folder>STAGING</Folder>
+    <Connection>
+      <Protocol>SSH2</Protocol>
+      <Host>192.0.2.11</Host>
+      <Port>22</Port>
+      <Username>admin</Username>
+      <Description>the database</Description>
+    </Connection>
+  </Session>
+  <Session>
+    <Name>rdp-1</Name>
+    <Connection>
+      <Protocol>RDP</Protocol>
+      <Host>192.0.2.42</Host>
+    </Connection>
+  </Session>
+</Sessions>

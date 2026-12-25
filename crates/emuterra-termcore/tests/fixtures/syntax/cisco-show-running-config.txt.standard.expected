@@ -1,0 +1,26 @@
+0 0 8 Cyan Building
+3 0 1 Green !
+6 0 1 Green !
+8 0 1 Green !
+9 0 28 Magenta interface GigabitEthernet0/0
+10 1 12 Cyan description
+11 1 11 Cyan ip address
+11 12 23 Magenta 203.0.113.1
+13 0 1 Green !
+14 0 28 Magenta interface GigabitEthernet0/1
+15 1 12 Cyan description
+16 1 14 Cyan no ip address
+17 1 9 Yellow shutdown
+18 0 1 Green !
+19 0 28 Magenta interface GigabitEthernet0/2
+20 4 12 Yellow shutdown
+21 0 1 Green !
+22 0 16 Magenta interface Vlan10
+23 1 11 Cyan ip address
+23 12 24 Magenta 198.51.100.1
+24 0 1 Green !
+26 9 18 Magenta 192.0.2.0
+27 0 1 Green !
+28 25 36 Magenta 203.0.113.2
+29 0 1 Green !
+35 0 1 Green !

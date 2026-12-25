@@ -1,0 +1,116 @@
+[package]
+name = "emuterra-termcore"
+version = "0.1.0"
+description = "Terminal emulation: cell grid, VT parser, widths, colours — with no GUI dependency at all"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+# `forbid`, not `deny`: The proof is
+# `tests/no_gui_dependencies.rs::the_crate_forbids_unsafe`.
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+# **Correction to the inherited manifest.** The manifest arrived with
+# `vte = { version = "0.15.0", features = ["unicode-width"] }`, and `vte 0.15.0`
+# has **no** `unicode-width` feature — `vte/Cargo.toml` declares only
+# `ansi`, `bitflags`, `cursor-icon`, `default`, `log`, `serde`, `std`. Because of
+# that the crate could not even be built:
+#
+#     cargo check -p emuterra-termcore
+#     → package `emuterra-termcore` depends on `vte` with feature
+#       `unicode-width` but `vte` does not have that feature
+#
+# `vte` never gave cell widths; the width comes from `unicode-width`, which is
+# therefore already a **direct** dependency of this crate (the same manifest
+# line). That is why the line was returned to `vte = { version = "0.15.0" }` with
+# the `default` feature (`std`), and the width is computed by a call to
+# `unicode_width::UnicodeWidthChar::width` in `cell.rs`. There is not a single
+# new dependency — only a false one disappeared.
+#
+# The `ansi` feature is **not** enabled: it pulls in `log`, `cursor-icon` and
+# `bitflags`, and this crate deliberately does not use their types
+# (`vte::ansi::Color`, `vte::ansi::Attr`).
+vte = { version = "0.15.0" }
+unicode-width = "0.2.2"
+unicode-segmentation = "1.13.3"
+# **`miniz_oxide` and not `flate2`**, and the reason is a measurement: both
+# are in `Cargo.lock` already, `miniz_oxide` **is** `flate2`'s own back end,
+# and taking it directly puts **one** package into this crate's closure where
+# `flate2` would put two.
+miniz_oxide = "0.9.1"
+# **Default features, not `default-features = false, features = ["std", "unicode-perl",
+# "unicode-case"]`.** The narrower set was the first idea and it was measured out of
+# existence by what is already compiled: `regex 1.13.1` is in `Cargo.lock` through
+# `criterion` and `windows-native-keyring-store`, and `cargo tree -e features -p criterion
+# --depth 2` reports `regex feature "std"` and nothing else — so `unicode-case` and
+# `unicode-perl` are **not** a subset of today's closure, and asking for them would compile
+# something no other crate compiles.
+#
+# **No package is added.** `regex`, `regex-automata`, `regex-syntax`,
+# `aho-corasick` and `memchr` were all already in the lock, so
+# `tests/no_gui_dependencies.rs` records `regex` in its closed `ALLOWED` list
+# with the reason rather than the guard being loosened.
+#
+# **Plain mode never uses it at all** — only a definition whose entries are
+# patterns (`SyntaxDef::regex`) compiles one. `src/syntax.rs` says why, and the
+# measurement that forced the change (a quadratic byte→column walk, 5.76 s for a
+# 180 000-character row) is in the comment there.
+regex = "1.13.1"
+
+[dev-dependencies]
+tempfile = "3"
+# `default-features = false` keeps `plotters` and `rayon` out of the closure: they
+# are a plotting convenience and a thread pool, and neither is needed to time four
+# functions. That matters here because `cli_binary_gui_deps` has to stay **0** and
+# every crate in the closure is something to audit.
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+# For `examples/capture.rs` alone: running a real program under a PTY and recording
+# what it sent. A **dev** dependency, so the library still builds with nothing but
+# `vte`, `unicode-width` and `unicode-segmentation` — which is the point of that
+# manifest, and `tests/no_gui_dependencies.rs` is what checks it.
+emuterra-ptyx = { path = "../emuterra-ptyx" }
+
+# `harness = false` is **required** and its absence is silent: with cargo's
+# default `harness = true`, a file in `benches/` is run by libtest, which finds no
+# `#[test]` functions and reports
+#
+#     running 0 tests
+#     test result: ok. 0 passed; 0 failed
+#
+# — a **passing** run that never called the `main` that `criterion_main!`
+# generates. The benchmark appeared to work and measured nothing. The tell is the
+# word "tests" in a benchmark's output.
+#
+# One file per benchmark, named after its row id in `docs/budgets.md`:
+# `ci/quality-gate.py` reads `criterion/<name>/new/estimates.json` and takes the
+# directory above `new/` as the id, so the two cannot drift apart.
+[[bench]]
+name = "parse_10mb"
+harness = false
+
+[[bench]]
+name = "scroll_10k_lines"
+harness = false
+
+[[bench]]
+name = "reflow_10k_lines"
+harness = false
+
+# The scrollback's **push throughput** — the encoding, the block's closing
+# and the compression. It is **not** a budget row: there is no
+# stated bound for it, and a row with a bound nobody wrote would be a number
+# with no promise behind it.
+[[bench]]
+name = "scrollback_100k_lines"
+harness = false
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+# Own processes: `file_links` flips a process-wide switch, `io_boundary` scans src.
+

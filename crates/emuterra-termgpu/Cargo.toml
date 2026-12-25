@@ -1,0 +1,69 @@
+[package]
+name = "emuterra-termgpu"
+version = "0.1.0"
+description = "GPU drawing of the terminal grid: pipeline, font atlas, first draw"
+edition = "2021"
+rust-version = "1.99"
+license.workspace = true
+publish = false
+autotests = false
+
+# This crate joined `workspace.members` with the pipeline in place: the reason
+# it was kept standalone (wgpu slowing the Windows check) is re-measured in the
+# same commit that joins it, not assumed either way.
+
+[dependencies]
+# Shaping. `harfrust` is the maintained HarfBuzz port. The earlier note here,
+# that harfrust "does not apply the chained-context substitutions" of the
+# programming-ligature faces, was re-measured and found **wrong**: shaping `->`
+# in JetBrains Mono (default liga+calt, script Latin, LTR, the whole run as one
+# buffer) returns the `hyphen_greater.liga` contextual alternate, in harfrust
+# 0.1.2 and rustybuzz 0.20.1 alike. So harfrust is declared, and `shaper.rs`
+# shapes a run with it when `terminal.font_ligatures` is on; the GSUB tables are
+# parsed only then.
+harfrust = "0.1.2"
+fontdue = "0.9.4"
+emuterra-termcore = { path = "../emuterra-termcore" }
+emuterra-session = { path = "../emuterra-session" }
+# One line in the log rather than a second return value: a terminal face that
+# cannot be measured falls back to `terminal.fallback_advance_em`, and a cell
+# width that came from a fallback while looking like a measurement is exactly the
+# class of silent fault this repository keeps finding. Pure Rust, already in the
+# tree through `emuterra-secrets` and `emuterra-sshcore`, and **not** in
+# `emuterra-cli`'s closure — the CLI does not depend on this crate, so
+# `cli_binary_size` and `cli_binary_gui_deps` do not move.
+tracing = "0.1"
+# A blocking bridge for the async wgpu calls (adapter/device/buffer maps).
+# Pure Rust; wgpu's own examples use it.
+pollster = "0.4"
+# Pod/Zeroable for the instance buffer. Pure derive, no runtime.
+bytemuck = { version = "1", features = ["derive"] }
+
+softbuffer = "0.4.8"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "dx12", "vulkan", "gles", "wgsl"] }
+
+[target.'cfg(not(windows))'.dependencies]
+wgpu = "30.0.1"
+
+[dev-dependencies]
+tempfile = "3"
+# The `render_200x100_cells` benchmark — the same crate and the same version
+# the other benches in the workspace use.
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+# The metrics test builds a real `Settings`; the crate itself depends on it too,
+# but the dev-dependency keeps the intent explicit for a reader of this file.
+# `harness = false` because it is a criterion benchmark and not a test binary.
+[[bench]]
+name = "render_200x100_cells"
+harness = false
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[[test]]
+name = "device"
+path = "tests/device/main.rs"

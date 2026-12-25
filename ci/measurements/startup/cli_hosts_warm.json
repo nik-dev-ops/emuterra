@@ -1,0 +1,8 @@
+{
+  "id": "cli_hosts_warm",
+  "unit": "ms",
+  "candidate": 22.698,
+  "baseline": 29.779,
+  "date": "2026-10-24",
+  "runs": 19
+}

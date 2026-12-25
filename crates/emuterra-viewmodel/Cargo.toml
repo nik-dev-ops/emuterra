@@ -1,0 +1,26 @@
+[package]
+name = "emuterra-viewmodel"
+version = "0.1.0-rc2"
+description = "The window-independent view models: the file pane, the queue rows, the session tree, the counted sentences"
+edition = "2021"
+rust-version = "1.99"
+license.workspace = true
+publish = false
+
+# The logic that was not drawing is moved out of
+# `emuterra-ui` here, and the window re-exports it so no path in the window or its
+# tests changes. The dependency direction is one-way: `emuterra-ui` may know this
+# crate, this crate may know only the GUI-free crates below — all of which are
+# already in the window's closure, so **no package enters any closure**.
+
+[dependencies]
+# The settings schema and the catalogue: the pane and the queue read their
+# keys through it, and every sentence a person reads is a key of it.
+emuterra-session = { path = "../emuterra-session" }
+emuterra-termcore = { path = "../emuterra-termcore" }
+# The copy rule of `emuterra cp`: the pane's `copy_paths` is that rule, and the
+# command line must answer the same question the same way.
+emuterra-core = { path = "../emuterra-core" }
+# The engine's own `TaskView` — the queue's rows are a projection of it, and a
+# second copy of "how far along is this file" is a second answer.
+emuterra-transfer = { path = "../emuterra-transfer" }

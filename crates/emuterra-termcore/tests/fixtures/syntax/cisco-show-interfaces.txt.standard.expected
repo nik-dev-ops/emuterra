@@ -1,0 +1,21 @@
+0 0 18 Magenta GigabitEthernet0/0
+0 22 24 Green up
+0 43 45 Green up
+1 34 51 Magenta 00:00:5e:00:53:0a
+1 57 74 Magenta 00:00:5e:00:53:0a
+3 22 33 Magenta 203.0.113.1
+9 0 18 Magenta GigabitEthernet0/1
+9 22 43 Red administratively down
+9 62 66 Red down
+10 34 51 Magenta 00:00:5e:00:53:0b
+10 57 74 Magenta 00:00:5e:00:53:0b
+12 22 31 Magenta 192.0.2.1
+15 0 6 Magenta Vlan10
+15 10 12 Green up
+15 31 33 Green up
+16 35 52 Magenta 00:00:5e:00:53:0c
+16 58 75 Magenta 00:00:5e:00:53:0c
+17 22 34 Magenta 198.51.100.1
+20 13 15 Green up
+20 34 36 Green up
+22 22 31 Magenta 192.0.2.9

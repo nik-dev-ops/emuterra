@@ -1,0 +1,17 @@
+{
+  "id": "gui_rss_per_session",
+  "unit": "MiB",
+  "candidate": 7.961,
+  "baseline": 4.315,
+  "date": "2026-11-12",
+  "sessions": 3,
+  "scrollback_lines_requested": 50000,
+  "scrollback_lines_min_ssh_pane": 49980,
+  "rss_base_mib": 192.582,
+  "rss_final_mib": 215.965,
+  "runs": [
+    7.794,
+    8.279,
+    7.961
+  ]
+}

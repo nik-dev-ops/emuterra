@@ -1,0 +1,4 @@
+HostName=192.0.2.11
+PortNumber=22
+UserName=admin
+Protocol=ssh

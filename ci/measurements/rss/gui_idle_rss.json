@@ -1,0 +1,15 @@
+{
+  "id": "gui_idle_rss",
+  "unit": "MiB",
+  "candidate": 189.559,
+  "baseline": 155.992,
+  "date": "2026-11-12",
+  "runs": 3,
+  "sample_seconds": 60.0,
+  "sessions": 0,
+  "working_set_mib": 189.559,
+  "private_commit_mib": 236.582,
+  "gpu_dedicated_mib": 48.332,
+  "gpu_shared_mib": 44.152,
+  "cpu_percent": 1.1706
+}

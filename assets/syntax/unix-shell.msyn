@@ -1,0 +1,33 @@
+# The `unix-shell` preset: colours for Unix shell scripts. Case-sensitive.
+#
+# One `Key=Value` per line. Words match whole: letters, `_` and `-` are word
+# characters and digits are not.
+
+Name=unix-shell
+UseRegex=0
+CaseSensitive=1
+
+# Underline: URLs, through the `Url` matcher.
+Underline=
+
+# Red: no words. Command substitutions are a matcher.
+Red=
+
+# Green: no words. `#` comments are a matcher.
+Green=
+
+# Yellow: no words. Variables are a matcher.
+Yellow=
+
+# Blue: no words. `/dev/null`, `||`, `&&` and escapes are a matcher.
+Blue=
+
+# Magenta: control words.
+Magenta=break,case,coproc,done,elif,else,endif,esac,fi,for,foreach,if,then,time,while
+
+# Cyan: builtins.
+Cyan=alias,bg,builtin,cd,compgen,complete,declare,dirs,disown,echo,exec,export,fg,function,hash,history,information,jobs,let,logout,mapfile,popd,printf,pushd,pwd,readarray,setenv,shopt,source,suspend,test,times,trap,type,typeset,ulimit,umask,unalias,unset,wait
+Blinking=
+
+# EmuterraMatchers: URLs, variables, command substitutions, operators and `#` comments.
+EmuterraMatchers=Url,ShellVar,ShellExpansion,BlueSymbols,CommentLine

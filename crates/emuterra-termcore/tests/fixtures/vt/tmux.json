@@ -1,0 +1,152 @@
+{
+  "name": "tmux",
+  "cols": 80,
+  "rows": 24,
+  "cursor": [25, 0, true],
+  "lines": [
+    {
+      "text": "user@devhost:~/git/demo$                                                        ",
+      "wrapped": false,
+      "cells": [{"col": 0, "text": "u", "w": 1, "fg": "i2", "bg": "d", "attrs": "bold"},{"col": 1, "text": "s", "w": 1, "fg": "i2", "bg": "d", "attrs": "bold"},{"col": 2, "text": "e", "w": 1, "fg": "i2", "bg": "d", "attrs": "bold"},{"col": 3, "text": "r", "w": 1, "fg": "i2", "bg": "d", "attrs": "bold"},
+       {"col": 4, "text": "@", "w": 1, "fg": "i2", "bg": "d", "attrs": "bold"},{"col": 5, "text": "d", "w": 1, "fg": "i2", "bg": "d", "attrs": "bold"},{"col": 6, "text": "e", "w": 1, "fg": "i2", "bg": "d", "attrs": "bold"},{"col": 7, "text": "v", "w": 1, "fg": "i2", "bg": "d", "attrs": "bold"},
+       {"col": 8, "text": "h", "w": 1, "fg": "i2", "bg": "d", "attrs": "bold"},{"col": 9, "text": "o", "w": 1, "fg": "i2", "bg": "d", "attrs": "bold"},{"col": 10, "text": "s", "w": 1, "fg": "i2", "bg": "d", "attrs": "bold"},{"col": 11, "text": "t", "w": 1, "fg": "i2", "bg": "d", "attrs": "bold"},
+       {"col": 13, "text": "~", "w": 1, "fg": "i4", "bg": "d", "attrs": "bold"},{"col": 14, "text": "/", "w": 1, "fg": "i4", "bg": "d", "attrs": "bold"},{"col": 15, "text": "g", "w": 1, "fg": "i4", "bg": "d", "attrs": "bold"},{"col": 16, "text": "i", "w": 1, "fg": "i4", "bg": "d", "attrs": "bold"},
+       {"col": 17, "text": "t", "w": 1, "fg": "i4", "bg": "d", "attrs": "bold"},{"col": 18, "text": "/", "w": 1, "fg": "i4", "bg": "d", "attrs": "bold"},{"col": 19, "text": "d", "w": 1, "fg": "i4", "bg": "d", "attrs": "bold"},{"col": 20, "text": "e", "w": 1, "fg": "i4", "bg": "d", "attrs": "bold"},
+       {"col": 21, "text": "m", "w": 1, "fg": "i4", "bg": "d", "attrs": "bold"},{"col": 22, "text": "o", "w": 1, "fg": "i4", "bg": "d", "attrs": "bold"}]
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "                                                                                ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "[golden] 0:bash*                                       \"devhost\" 16:14 17-Oct-26",
+      "wrapped": false,
+      "cells": [{"col": 0, "text": "[", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 1, "text": "g", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 2, "text": "o", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 3, "text": "l", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 4, "text": "d", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 5, "text": "e", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 6, "text": "n", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 7, "text": "]", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 8, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 9, "text": "0", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 10, "text": ":", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 11, "text": "b", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 12, "text": "a", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 13, "text": "s", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 14, "text": "h", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 15, "text": "*", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 16, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 17, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 18, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 19, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 20, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 21, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 22, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 23, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 24, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 25, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 26, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 27, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 28, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 29, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 30, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 31, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 32, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 33, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 34, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 35, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 36, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 37, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 38, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 39, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 40, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 41, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 42, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 43, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 44, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 45, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 46, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 47, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 48, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 49, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 50, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 51, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 52, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 53, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 54, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 55, "text": "\"", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 56, "text": "d", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 57, "text": "e", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 58, "text": "v", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 59, "text": "h", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 60, "text": "o", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 61, "text": "s", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 62, "text": "t", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 63, "text": "\"", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 64, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 65, "text": "1", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 66, "text": "6", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 67, "text": ":", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 68, "text": "1", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 69, "text": "4", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 70, "text": " ", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 71, "text": "1", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 72, "text": "7", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 73, "text": "-", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 74, "text": "O", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 75, "text": "c", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},
+       {"col": 76, "text": "t", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 77, "text": "-", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 78, "text": "2", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""},{"col": 79, "text": "6", "w": 1, "fg": "i0", "bg": "i2", "attrs": ""}]
+    }
+  ]
+}

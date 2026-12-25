@@ -1,0 +1,18 @@
+[package]
+name = "emuterra-sshconf"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+description = "Parser for OpenSSH client configuration files"
+
+[lints.rust]
+unsafe_code = "forbid"
+[dev-dependencies]
+tempfile = "3"
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"

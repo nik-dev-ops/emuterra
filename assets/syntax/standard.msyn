@@ -1,0 +1,23 @@
+# The `standard` preset: general keywords, numbers, addresses and URLs.
+#
+# One `Key=Value` per line. Words match whole: letters, `_` and `-` are word
+# characters and digits are not.
+
+Name=standard
+UseRegex=0
+CaseSensitive=0
+
+# Underline: URLs, through the `Url` matcher, including trailing punctuation.
+Underline=
+Red=administratively down,core dump,corrupt,corrupted,corruption,crash,crashed,denied,disallowed,does not exist,does not match,erreurs,erro,error,errore,errors,failed,failure,fehlers,fejl,fel,improperly,invalid,no valid signature found,not allowed,not implemented,not ok,not permitted,not properly,not supported,overflow,permerrors,problem,rejected,session closed,session disconnected,underrun,unimplemented,unsuccessfull,unsupported,virhe
+Green=accepted,allowed,connected,enabled,erfolgreich,exitoso,session opened,succeeded,success,successful,successfully,successo,sucedido
+Yellow=achtung,advarsel,advertencia,alerts,attention,avertissement,aviso,avvertimento,cannot,closed,could not,deprecated,disabled,discarded,discarding,disconnect,disconnected,exclamation,exited,not found,not responding,ooops,pedwarn,peringatan,refused,shutdown,stopped,terminated,unable to,unassigned,unexpected,unknown,upozorenje,uyari,varning,varoitus,warn,warning,warnings,warnungs
+
+# Blue: paths, `||`, `&&`, escapes and bracketed numbers are matchers.
+Blue=
+Magenta=localhost,none,null
+Cyan=access-list,alias,bindkey,booting,building,builtin,checking,class-map,creating,echo,export,function,important,info,informasi,information,informational,informationen,informations,informazioni,ip address,launching,loading,logging event,media-type,no ip address,note,notice,oplysninger,policy-map,printf,radius-server,running-config,service-policy,setenv,setopt,shopt,spanning-tree,starting,startup-config,switchport,unalias,unset,unsetopt,user access verification,vlan-range
+Blinking=
+
+# EmuterraMatchers: the built-in matchers, each in its default colour.
+EmuterraMatchers=Url,Ipv4,Mac,ValueWord,CommentLine,Option,BracketedNumber,BlueSymbols,ShellVar,LinkState,CiscoPortName,TableStatus,ShellKeyword,ShellExpansion,LogMarkers,BangComment,ConfigDescription

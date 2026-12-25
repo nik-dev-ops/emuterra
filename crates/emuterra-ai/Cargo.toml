@@ -1,0 +1,124 @@
+[package]
+name = "emuterra-ai"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+description = "The AI layer of emuterra: the profile file, the providers, the budget, the redaction and the MCP server"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# **No GUI and no SSH**. The crate depends on `emuterra-session` (the settings
+# schema and the paths), `emuterra-secrets` (the key in the keychain),
+# `emuterra-ipc` (the window bridge) and the three crates the wire and the
+# file need — `serde`, `serde_json` and `toml`.
+#
+# It does **not** depend on `emuterra-termcore` (the context is *text* handed
+# to it, so the crate never reads a grid), on `emuterra-ui` (no GUI) and on
+# `emuterra-core` (the SSH stack): every operation that needs a live session
+# is answered by **the window**, over the IPC protocol.
+#
+# **Why it matters:** a crate that depends on `russh` cannot be tested without
+# a host, and a crate that depends on `wgpu` cannot be tested without a
+# display — and the AI's own rules (the redaction, the budget, the
+# permission) are the rules most worth testing in isolation.
+#
+# The rule is **checked on the real manifest** by
+# `crates/emuterra-ai/tests/profile.rs::the_ai_crate_has_no_gui_and_no_ssh`,
+# so it is a check and not a comment.
+#
+# **Every internal dependency the crate will need is declared here**, so that
+# only the HTTP client touches the manifest again: `emuterra-secrets` and
+# `emuterra-ipc` are named here although not every module that uses them is
+# written.
+#
+# **The crate's own edge adds no package to `Cargo.lock`**: `serde`,
+# `serde_json` and `toml` are already in the lock (through `emuterra-session`
+# and `emuterra-cli`), and the internal dependencies are workspace members.
+#
+# **The HTTP edge does** — and the section below names every package it
+# brings: **eleven** new names in the closure on Linux (**nine** on Windows)
+# and **52** entries in the lock, because a lockfile lists what a feature
+# selection *can* enable (`ring` is one of them, and it is **not compiled**:
+# the crypto provider is `aws-lc-rs`, the tree's own). The measurement is in
+# `crates/emuterra-cli/tests/budget.rs`, and the licences of the new packages
+# are in `THIRD-PARTY-NOTICES.txt` (`ci/notices.sh`).
+[dependencies]
+emuterra-session = { path = "../emuterra-session" }
+emuterra-secrets = { path = "../emuterra-secrets" }
+emuterra-ipc = { path = "../emuterra-ipc" }
+# The atomic writer and the **owner-only permissions**: `restrict_to_owner` for the
+# audit directory and the log, `check_owner_only` for the proof. **The edge adds no
+# package to any closure** — `emuterra-fsutil` is already here through
+# `emuterra-session` and `emuterra-secrets` (the same reasoning as
+# `crates/emuterra-core/Cargo.toml`), and the crate itself has no dependencies at
+# all; the budget table in `crates/emuterra-cli/tests/budget.rs` does not move.
+emuterra-fsutil = { path = "../emuterra-fsutil" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+
+# **The randomness** the MCP bearer token is made of (`mcp::listen`).
+#
+# `getrandom` 0.3 is **already in `Cargo.lock`** and **already in this
+# crate's closure** (through `emuterra-secrets`, which uses it for the
+# vault's own keys), so this edge adds **no package** to the closure and
+# **no entry** to the lock — the budget table in
+# `crates/emuterra-cli/tests/budget.rs` does not move.
+#
+# **Why the crate asks for it and not for a helper in `emuterra-secrets`:**
+# the token is generated once per install and kept in the credential store,
+# and the store already has a key of its own for the vault's keys. A second
+# place that makes secrets would be a second place that can leak them.
+getrandom = "0.3"
+
+# The HTTP client: **`ureq` 3 over `rustls` 0.23**, with the `aws-lc-rs` provider
+# the tree already builds for `russh` and the **platform's** trust store.
+#
+# **Why `ureq` and not `reqwest`:** Nothing HTTP is in the lock, so every choice
+# adds packages.
+#
+# **`default-features = false` is the whole point of the line.** `ureq`'s default
+# features are `rustls` and `gzip`, and `ureq`'s `rustls` feature is
+# `rustls-no-provider` **plus `_ring`** — and `ring` is a second crypto library
+# in a tree that already builds `aws-lc-rs` for `russh`. So the features are
+# named one by one:
+#
+# * `rustls-no-provider` — rustls without a crypto provider of its own, so the
+#   provider is ours;
+# * `platform-verifier` — the **system's** trust store, so a company proxy's CA
+#   that the operating system trusts is trusted here too (`webpki-roots` would
+#   refuse it);
+# * `json` — `serde_json` on the wire, which the crate already depends on.
+#
+# **`rustls` is a direct dependency** so that the `aws_lc_rs` provider can be
+# installed as the process-wide default (`ureq` with `rustls-no-provider` has no
+# provider of its own and says so in a panic if none is installed). The feature
+# set is `aws_lc_rs` and `std` — `default-features = false`, because rustls's own
+# default is `aws_lc_rs` **plus** `prefer-post-quantum` and the crate does not
+# need it.
+#
+# **The packages this edge adds to `Cargo.lock` are the ones it names** —
+# `ureq`, `ureq-proto`, `rustls` and what they bring: **eleven** new names in
+# the closure on Linux, **nine** on Windows, and **52** entries in the lock.
+# The measurement (before and after, on Linux and for Windows) is in
+# `crates/emuterra-cli/tests/budget.rs`.
+ureq = { version = "3", default-features = false, features = [
+    "rustls-no-provider",
+    "platform-verifier",
+    "json",
+] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+
+[dev-dependencies]
+# The tests write their `ai.toml` into a temporary directory — every one of
+# them, so that no test of the developer's own machine touches a file of
+# theirs. `tempfile` is in `Cargo.lock` already.
+tempfile = "3"
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"

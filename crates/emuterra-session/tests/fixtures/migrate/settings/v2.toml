@@ -1,0 +1,13 @@
+# The v1 file after the schema migration removes only the unused
+# `transfer.throttle_interactive` value; unrelated settings survive.
+schema = 2
+
+[transfer]
+max_files = 8
+my_unknown = 1
+
+[profiles.wan.transfer]
+max_files = 12
+
+[links]
+host = "192.0.2.10"

@@ -1,0 +1,8 @@
+{
+  "id": "gui_startup_warm",
+  "unit": "ms",
+  "candidate": 12.226,
+  "baseline": 29.72,
+  "date": "2026-11-01",
+  "frames": 899
+}

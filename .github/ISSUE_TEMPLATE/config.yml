@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/nik-dev-ops/emuterra/tree/main/docs
+    about: Guides, references and troubleshooting
+  - name: Report a vulnerability
+    url: https://github.com/nik-dev-ops/emuterra/security/advisories/new
+    about: Please report security problems privately

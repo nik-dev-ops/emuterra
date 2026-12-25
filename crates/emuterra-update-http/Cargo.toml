@@ -1,0 +1,71 @@
+[package]
+name = "emuterra-update-http"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "How the updater's bytes travel: the HTTP transport of emuterra-update"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# ## The crate's whole reason to exist
+#
+# **This crate is the product's half of that seam** — the one client
+# they use, so that the command line and the window cannot disagree
+# about what the update server said.
+#
+# ## No package enters `Cargo.lock`
+#
+# The crate depends on `emuterra-update` (a **workspace member**) and on
+# **nothing else**: the transport is `std::net::TcpStream` and the standard
+# library's own parsing. So the edge adds **one** name to a closure and
+# **no package** to the lock.
+#
+# ## Why the transport speaks **plain HTTP**
+#
+# Three reasons, and the third is the one that matters:
+#
+# 1. **The binary budget.** The shipped command line is 14.176 MiB against a
+#    bound of 15 (`docs/budgets.md`, row `cli_binary_size`), and a TLS stack
+#    (`rustls` with `ureq` over it) is about a megabyte of it. A megabyte
+#    the fast scripting tool does not need is a megabyte the fast scripting
+#    tool does not have.
+# 2. **The trust is the signature, not the channel.** The manifest is signed
+#    with minisign and the artefact is checked against the SHA-256 the signed
+#    manifest names — so a tampered download is refused whatever the channel
+#    was.
+# 3. **There is no server yet.**
+#
+# ## What the transport does **not** do
+#
+# It does not follow a redirect, it does not send a credential, and it does
+# not retry. The updater's rules are above it, and a request that is answered
+# with a redirect is a request the updater refuses — the transport says so
+# instead of following it.
+[dependencies]
+emuterra-update = { path = "../emuterra-update" }
+
+# ## HTTPS
+#
+# The `tls` feature adds an `https://` path over `ureq` 3 + `rustls` with the
+# tree's own `aws-lc-rs` provider and the platform trust store, configured
+# exactly as `emuterra-ai` does (no redirects, a global timeout). It is a
+# feature because the command line's size budget has no room for a TLS stack;
+# the window enables it. No package is new to `Cargo.lock`.
+[features]
+default = []
+tls = ["dep:ureq", "dep:rustls"]
+
+[dependencies.ureq]
+version = "3"
+default-features = false
+features = ["rustls-no-provider", "platform-verifier"]
+optional = true
+
+[dependencies.rustls]
+version = "0.23"
+default-features = false
+features = ["aws_lc_rs", "std"]
+optional = true

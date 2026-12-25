@@ -1,0 +1,37 @@
+Building configuration...
+
+Current configuration : 2874 bytes
+!
+version 15.7
+service timestamps debug datetime msec
+!
+hostname edge.example.com
+!
+interface GigabitEthernet0/0
+ description uplink to web-1
+ ip address 203.0.113.1 255.255.255.252
+ negotiation auto
+!
+interface GigabitEthernet0/1
+ description reserved
+ no ip address
+ shutdown
+!
+interface GigabitEthernet0/2
+ no shutdown
+!
+interface Vlan10
+ ip address 198.51.100.1 255.255.255.0
+!
+router ospf 1
+ network 192.0.2.0 0.0.0.255 area 0
+!
+ip route 0.0.0.0 0.0.0.0 203.0.113.2
+!
+line con 0
+ logging synchronous
+line vty 0 4
+ login local
+ transport input ssh
+!
+end

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Emuterra
+GenericName=SSH terminal
+Comment=An SSH terminal emulator with bookmarks, SFTP, tunnels and parallel execution
+Exec=emuterra-gui
+TryExec=emuterra-gui
+Icon=emuterra
+Terminal=false
+StartupNotify=true
+Categories=System;TerminalEmulator;
+Keywords=ssh;terminal;console;sftp;shell;remote;

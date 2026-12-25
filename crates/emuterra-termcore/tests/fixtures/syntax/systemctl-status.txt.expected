@@ -1,0 +1,16 @@
+1 56 63 Green enabled
+1 80 87 Green enabled
+7 34 36 Cyan -g
+10 55 63 Yellow disabled
+10 80 88 Yellow disabled
+12 45 47 Cyan -D
+12 74 80 Yellow exited
+12 91 98 Green SUCCESS
+15 2 8 Red failed
+15 31 37 Red failed
+16 41 47 Red failed
+16 57 64 Green enabled
+17 13 19 Red failed
+18 49 55 Yellow exited
+18 66 73 Red FAILURE
+19 21 30 Yellow could not

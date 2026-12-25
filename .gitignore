@@ -1,0 +1,17 @@
+# Build output
+target/
+/dist/
+/ci-logs/
+*.log
+*.profraw
+
+# Fuzzing output
+/fuzz/corpus/
+/fuzz/artifacts/
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Operating system files
+.DS_Store

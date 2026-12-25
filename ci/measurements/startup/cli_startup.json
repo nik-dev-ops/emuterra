@@ -1,0 +1,8 @@
+{
+  "id": "cli_startup",
+  "unit": "ms",
+  "candidate": 17.262,
+  "baseline": 690.0,
+  "date": "2026-11-12",
+  "runs": 11
+}

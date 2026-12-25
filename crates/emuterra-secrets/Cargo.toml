@@ -1,0 +1,34 @@
+[package]
+name = "emuterra-secrets"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Credential storage for emuterra: OS keyring and an encrypted vault"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+keyring = "4.2"
+# `create_owner_only` + `temp_path` (atomic write, `0600` at creation).
+# Without a dependency of its own: `emuterra-session` and `emuterra-cli` use it,
+# and they must not pull `keyring` along because of that
+# (`crates/emuterra-cli/tests/budget.rs`).
+emuterra-fsutil = { path = "../emuterra-fsutil" }
+argon2 = "0.6"
+chacha20poly1305 = "0.11"
+getrandom = "0.3"
+serde = { version = "1", features = ["derive"] }
+zeroize = { version = "1.9", features = ["derive"] }
+toml = "0.9"
+dirs = "7"
+
+[dev-dependencies]
+tempfile = "3"
+# Only for `tests/no_leak.rs`: a subscriber that captures the formatted `tracing`
+# output in memory. A dev dependency and not a normal one: `emuterra-cli` must
+# not pull in either `emuterra-secrets` or `tracing`
+# (`crates/emuterra-cli/tests/budget.rs`).
+tracing = "0.1"

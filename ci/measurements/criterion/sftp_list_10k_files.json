@@ -1,0 +1,7 @@
+{
+  "id": "sftp_list_10k_files",
+  "unit": "ms",
+  "candidate": 45.014755,
+  "baseline": 39.408978,
+  "date": "2026-11-12"
+}

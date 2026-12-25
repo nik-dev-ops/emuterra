@@ -1,0 +1,13 @@
+{
+  "id": "gui_bookmark_click_lan",
+  "unit": "ms",
+  "candidate": 38.008,
+  "baseline": 228.3,
+  "date": "2026-11-12",
+  "runs": 3,
+  "p50_ms": 38.008,
+  "min_ms": 33.909,
+  "max_ms": 68.976,
+  "connected_p50_ms": 27.273,
+  "relay_chunks_down_max": 13
+}

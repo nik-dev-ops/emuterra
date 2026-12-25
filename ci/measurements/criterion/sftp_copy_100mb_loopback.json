@@ -1,0 +1,7 @@
+{
+  "id": "sftp_copy_100mb_loopback",
+  "unit": "MB/s",
+  "candidate": 238.756091,
+  "baseline": 225.535555,
+  "date": "2026-11-12"
+}

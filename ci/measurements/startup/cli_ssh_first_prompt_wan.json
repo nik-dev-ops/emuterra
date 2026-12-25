@@ -1,0 +1,10 @@
+{
+  "id": "cli_ssh_first_prompt_wan",
+  "unit": "ms",
+  "candidate": 720.194,
+  "baseline": 644.0,
+  "date": "2026-11-12",
+  "runs": 9,
+  "min_ms": 705.739,
+  "max_ms": 734.013
+}

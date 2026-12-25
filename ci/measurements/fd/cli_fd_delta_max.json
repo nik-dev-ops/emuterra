@@ -1,0 +1,8 @@
+{
+  "id": "cli_fd_delta_max",
+  "unit": "count",
+  "baseline": 134,
+  "candidate": 134,
+  "cycles": 200,
+  "date": "2026-11-16"
+}

@@ -1,0 +1,13 @@
+OpenSSH_9.2p1 Debian-2+deb12u2, OpenSSL 3.0.11 19 Sep 2023
+debug1: Reading configuration data /home/operator/.ssh/config
+debug2: resolving "example.com" port 22
+debug1: Connecting to example.com [203.0.113.5] port 22.
+debug1: Connection established.
+debug3: identity file /home/operator/.ssh/id_ed25519 type 3
+debug1: Authentication succeeded (publickey).
+Authenticated to example.com ([203.0.113.5]) port 22.
+debug1: Local version string SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u2
+debug1: Remote protocol version 2.0, remote software version OpenSSH_9.6p1
+debug1: Sending environment.
+debug1: Entering interactive session.
+debug1: pledge: filesystem

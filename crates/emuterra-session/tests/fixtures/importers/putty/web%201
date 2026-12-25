@@ -1,0 +1,8 @@
+HostName=192.0.2.10
+PortNumber=2222
+UserName=root
+PublicKeyFile=/home/you/.ssh/id_ed25519
+Protocol=ssh
+ProxyHost=192.0.2.1
+ProxyPort=3022
+ProxyMethod=1

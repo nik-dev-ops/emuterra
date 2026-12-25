@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by hand for the importer tests. The addresses are
+     RFC 5737's documentation range and the names are examples. -->
+<ArrayOfConnection xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <Connection>
+    <ID>1</ID>
+    <Name>web-1</Name>
+    <Group>PROD\web</Group>
+    <Host>192.0.2.10</Host>
+    <Port>2222</Port>
+    <UserName>root</UserName>
+    <Protocol>SSH</Protocol>
+    <IdentityFile>/home/you/.ssh/id_ed25519</IdentityFile>
+    <Description>the web server</Description>
+  </Connection>
+  <Connection>
+    <ID>2</ID>
+    <Name>rdp-1</Name>
+    <Group>OFFICE</Group>
+    <Host>192.0.2.40</Host>
+    <Protocol>RDP</Protocol>
+  </Connection>
+</ArrayOfConnection>

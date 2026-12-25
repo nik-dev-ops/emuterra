@@ -1,0 +1,33 @@
+# The `cisco` preset: colours for Cisco network configuration.
+#
+# One `Key=Value` per line. Words match whole: letters, `_` and `-` are word
+# characters and digits are not.
+
+Name=cisco
+UseRegex=0
+CaseSensitive=0
+
+# Underline: URLs, through the `Url` matcher.
+Underline=
+
+# Red: failures and interfaces that are down.
+Red=authentication failed,collision,denied,disabled,disallowed,disconnected,down,error,failed,failure,fault,line protocol is down,no response,not allowed,not connected,not permitted,notconnect,problem,refused,shutdown,unknown,unreachable
+
+# Green: the working state.
+Green=administratively up,connected,enabled,established,line protocol is up,no error,no shutdown,ok,up,up/up,yes
+
+# Yellow: `localhost` and a few phrases. Addresses and interface names are matchers.
+Yellow=configuration is not saved,localhost,software version is not supported,up/down
+
+# Blue: no words. `!` comments are a matcher.
+Blue=
+
+# Magenta: configuration nouns.
+Magenta=class,failover,global,interface,logging,logging event,policy-map,security-level,service,service-policy,spanning-tree,static,switchport
+
+# Cyan: configuration verbs and nouns.
+Cyan=access-list,autoneg,building configuration,current configuration,debug,duplex,encapsulation,flash,ip,ip address,media-type,monitor,mtu,nvram,port-forward,rate-limit,route,show,snmp-server,speed,vlan,vlan-range
+Blinking=
+
+# EmuterraMatchers: URLs, addresses, MAC addresses, interface names and `!` comments.
+EmuterraMatchers=Url,Ipv4:Yellow,Mac:Yellow,CiscoInterface:Yellow,BangComment:Blue

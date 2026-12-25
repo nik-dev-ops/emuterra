@@ -1,0 +1,19 @@
+# A `settings.toml` written **before** the version mark was required
+# (`PLAN.md` §18.4): it carries no `schema` line at all, so it is the oldest
+# format — `v0`.
+#
+# `transfer.max_files` is a setting this build knows. `transfer.my_unknown` and
+# the whole `[links]` table are **not**: they were written by another program,
+# and a migration that drops them is a reset rather than a migration (§18.4).
+
+[transfer]
+max_files = 8
+my_unknown = 1
+throttle_interactive = true
+
+[profiles.wan.transfer]
+max_files = 12
+throttle_interactive = false
+
+[links]
+host = "192.0.2.10"

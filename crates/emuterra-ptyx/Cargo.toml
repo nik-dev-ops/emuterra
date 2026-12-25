@@ -1,0 +1,58 @@
+[package]
+name = "emuterra-ptyx"
+version = "0.1.0"
+description = "Pty/ConPTY: fork, process group, resize, signals — one API, two implementations"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The arrangement is not arbitrary.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+portable-pty = { version = "0.9.0", optional = true }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[features]
+# The **Windows pseudoconsole** — the `conpty` half of this crate.
+#
+# ## Why a feature at all
+#
+# `portable-pty` is the ConPTY implementation, and it is **fifteen packages**
+# of the Windows dependency closure: `portable-pty` itself with `anyhow`,
+# `serial2`, `nix`, `shared_library`, `shell-words`, `filedescriptor`,
+# `downcast-rs`, `lazy_static`, `log`, `libc`, `thiserror` and `cfg-if`.
+#
+# A consumer that never opens a terminal must not carry them: the command
+# line's **fast build** (`crates/emuterra-cli`) uses this crate for the
+# terminal's echo, its raw mode and its size, and nothing else. With the
+# feature off, the Windows half of this crate is the terminal's guards alone
+# and `portable-pty` is not in the closure at all — measured: **74 → 58**
+# package names for the command line's default build, which is the budget in
+# `crates/emuterra-cli/tests/budget.rs`.
+#
+# ## Why the feature is Windows-shaped
+#
+# On Unix the pty half is **hand-written** and it has no dependency to gate,
+# so it is always compiled. The feature therefore names the one implementation
+# that is a **package**: the Windows pseudoconsole.
+#
+# The window (`crates/emuterra-ui`) needs it and takes the default features;
+# the command line's **tests** need it and take it on their **dev** edge.
+default = ["conpty"]
+conpty = ["dep:portable-pty"]

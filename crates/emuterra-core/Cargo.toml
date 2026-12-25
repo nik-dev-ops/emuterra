@@ -1,0 +1,215 @@
+[package]
+name = "emuterra-core"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+description = "The GUI-free application layer: connect orchestration, the session model, the tree rows, the IPC server"
+
+# `forbid`, not `deny`, for the same reason the other four crates carry it:
+# a claim the compiler cannot see is an intention. Nothing here needs to be
+# `unsafe` — the SSH transport is `emuterra-sshcore`'s business.
+[lints.rust]
+unsafe_code = "forbid"
+
+# The only two dependencies, and the test `core_links_no_window_or_gpu_crate`
+# exists to keep it that way.
+#
+# The reason is the comment on the edge below. A connect still takes a
+# `ResolvedHost` from its caller.
+[dependencies]
+emuterra-sshconf = { path = "../emuterra-sshconf" }
+emuterra-sshcore = { path = "../emuterra-sshcore" }
+# **The bookmarks and the settings schema**: the host panel shows every value
+# of a host **with its source**, and the source of a value is
+# `emuterra_session::hosts::Source` — the ssh config's `file:line`, the
+# bookmark, or the schema's default.
+#
+# The edge **keeps** that ownership: `emuterra-session` still owns the bookmark
+# store and the `Source` type, and this crate reads them **through** it rather
+# than defining a second copy of either. The alternative was measured:
+#
+# * the function in `emuterra-session` — it needs the credential store, and
+#   `emuterra-secrets` drags `keyring` (96 packages) into the **CLI's default**
+#   closure, against `crates/emuterra-cli/tests/budget.rs`'s bound of 58;
+# * a second `Source` in this crate — two owners of one type, which is the
+#   failure the amendment names.
+#
+# **No package enters any closure**: `emuterra-session`'s dependencies
+# (`serde`, `toml`, `dirs`, `emuterra-fsutil`, `emuterra-sshconf`) are all
+# already in this crate's closure through `emuterra-secrets` and
+# `emuterra-sshconf`.
+emuterra-session = { path = "../emuterra-session" }
+# **The SFTP protocol**: the browser's transport — the channel it rides, the
+# pool of channels (L2) and the pool of extra transports (L3) — lives here, and
+# the protocol itself lives in `emuterra-sshfs`.
+#
+# `emuterra-sshfs` takes a **byte stream** and knows no SSH, and the channel is
+# opened **here**, in the crate that already owns the connect orchestration.
+#
+# **No package enters `Cargo.lock`**: `emuterra-sshfs` depends on
+# `emuterra-session` (a workspace member) and on `tokio` (already here), so
+# the closure moves by **one workspace member** and by no package at all.
+emuterra-sshfs = { path = "../emuterra-sshfs" }
+# **The tunnels' model**: the doors the forwards open their channels through
+# (`ChannelOpener`, `RemoteForwarder`), the pump's traits and the failure
+# classification (`FailureKind`) live in the tunnels crate, and this crate
+# implements them over SSH — the resolution, the verifier and the credential
+# store are **here**.
+#
+# The edge is **one way**: the tunnels crate knows nothing of the core, and
+# this crate is not a dependency of it. It is a **workspace member**, so **no
+# package enters `Cargo.lock`**: the crate's only dependency is
+# `emuterra-session`, which this crate already had.
+emuterra-tunnels = { path = "../emuterra-tunnels" }
+# The **transfer engine**: the runner drives the engine and the SFTP backend
+# together, and the engine is the half that decides **what** happens — the
+# backend only does it.
+#
+# The edge is one way: the engine is sans-IO and knows nothing about SFTP, and
+# this crate knows neither the engine's queue nor the SFTP protocol. The crate
+# is a **workspace member**, so **no package enters `Cargo.lock`** through it.
+emuterra-transfer = { path = "../emuterra-transfer" }
+# The **parallel model**: the selection, the token substitution, the
+# scheduler and the output capture.
+#
+# The edge is one way: the model is sans-IO and knows nothing about SSH, and
+# this crate owns the connection — the **runner** implements the model's
+# `HostRunner` trait.
+#
+# The crate is a **workspace member**, so **no package** enters `Cargo.lock`
+# through this line: `emuterra-parallel` depends on `emuterra-session` (a
+# workspace member) and on nothing else.
+emuterra-parallel = { path = "../emuterra-parallel" }
+# **This edge adds packages to this crate's closure** — `keyring`, `argon2`,
+# `chacha20poly1305`, `zeroize`, `dirs` and their transitive dependencies.
+#
+# `emuterra-cli`'s closure does **not** move: it does not depend on this crate.
+emuterra-secrets = { path = "../emuterra-secrets" }
+# `known_hosts` writes through the one crate that owns "how a file reaches disk":
+# atomic write + the read-modify-write lock. `fsutil` has **no dependencies at all**,
+# so this edge adds no package to any closure.
+emuterra-fsutil = { path = "../emuterra-fsutil" }
+# `tokio` is `emuterra-sshcore`'s dependency already — this edge adds no package.
+# The **features** are the parallel runner's and the tunnels': `time` for the
+# cancel poll, `sync` for the channel between the runner's task and its caller
+# **and** for the tunnels' registry, and `io-util` for the pump's traits — they
+# are implemented over `tokio`'s `AsyncRead`/`AsyncWrite`, whose
+# `read`/`write`/`shutdown` helpers are the `io-util` ones. A feature adds **no
+# package** to `Cargo.lock`.
+#
+# **`net`** is the listeners' feature: a `-L` and a `-D` tunnel bind a
+# `tokio::net::TcpListener` on this machine. It adds **no package** either.
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "io-util", "net"] }
+
+# **All four are already in `Cargo.lock`** through `russh`/`ssh-key`, so these lines
+# add no package to any closure — `crates/emuterra-cli` does not depend on this
+# crate, and `emuterra-ui` already had every one of them through `sshcore`.
+# `getrandom` is the OS entropy source for a hashed entry's salt; the version is the
+# one `Cargo.lock` already pins.
+base64 = "0.22"
+getrandom = "0.3"
+hmac = "0.13"
+md5 = "0.8"
+# The version of an authorized_keys file (re-read and compare before a write) and
+# a key blob's fingerprint. `sha2` is already in `Cargo.lock` (updater, russh):
+# no package is added.
+sha2 = "0.11"
+sha1 = "0.11"
+# The **export's cryptography**: the native format's envelope is sealed with
+# the **vault's own scheme** (argon2id + XChaCha20-Poly1305), and mRemoteNG's
+# fields are encrypted with AES-256-GCM over a PBKDF2-HMAC-SHA1 key.
+#
+# **No package enters `Cargo.lock`**: `argon2` and `chacha20poly1305` are
+# already there through `emuterra-secrets` (this crate's own dependency), and
+# `aes-gcm`, `pbkdf2` and `sha1` are already there through `russh`/`ssh-key`.
+# These lines are **names on existing dependencies**, not new ones —
+# `grep -c '^name = "aes-gcm"$' Cargo.lock` must stay `1`.
+#
+# The edge is **behind the `trust` feature's reach** and not in the CLI's
+# default closure: `emuterra-core` itself is behind that feature, so the fast
+# scripting build does not carry an AEAD it never calls.
+argon2 = "0.6"
+chacha20poly1305 = "0.11"
+# AES-GCM with a **16-byte** nonce — mRemoteNG's own choice, and not the
+# usual 12. `aes-gcm` 0.11's `AesGcm` is generic over the nonce size, so the
+# crate is told about it explicitly (`AesGcm<Aes256, U16>`).
+aes-gcm = "0.11"
+# PBKDF2-HMAC-SHA1, for the same reason: it is mRemoteNG's key derivation.
+pbkdf2 = "0.13"
+tracing = "0.1"
+
+# The tests, and only the tests.
+[dev-dependencies]
+# The **bookmark store**, for the rotation's own test: step 5 records the new
+# key in the host's bookmark, and the test that proves it has to write through
+# the **real** store — a second implementation of "write a bookmark" in the
+# test would prove nothing about the one the product uses.
+#
+# Written when this was the crate's only edge to `emuterra-session`. No package
+# enters any closure either way.
+emuterra-session = { path = "../emuterra-session" }
+# The fixture server therefore has to be reachable from another crate, which is
+# what `emuterra-sshcore`'s `test-support` feature is for (its own docs say why a
+# separate crate was not used instead). Nothing here is a production dependency:
+# the module is compiled only when this feature is on, and only dev-dependencies
+# turn it on.
+emuterra-sshcore = { path = "../emuterra-sshcore", features = ["test-support"] }
+# The edge is a **dev-dependency** on a crate that is already a dependency, and
+# it adds no package: `emuterra-sshfs` needs `emuterra-session` and `tokio`,
+# and both are here.
+emuterra-sshfs = { path = "../emuterra-sshfs", features = ["test-support"] }
+# The temporary directory the host-details fixture owns. Dev-only: a test that
+# wrote into the person's own `~/.ssh` would be a test that changes the world.
+tempfile = "3"
+# `tokio` with `macros` (for `#[tokio::test]`), `net` (the fixture's listener),
+# `time` and `io-util` (its timeouts and reads). Dev-only on purpose: putting
+# these in `[dependencies]` would compile `tokio/net` into every product that
+# links this crate, over a feature unification that has nothing to do with it.
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time", "io-util", "sync"] }
+
+# `default-features = false` with `cargo_bench_support` is the same shape the
+# other three crates use: the harness criterion would otherwise pull in.
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+
+# The benchmark is a **criterion** program: with cargo's default harness it
+# would be run by `libtest`, which reports "running 0 tests … ok" — a passing
+# run that never called the `main` that `criterion_main!` generates.
+[[bench]]
+name = "ssh_handshake_local"
+harness = false
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[[test]]
+name = "scp_transfer_hostile"
+path = "tests/scp_transfer_hostile.rs"
+
+[[test]]
+name = "chain_connect"
+path = "tests/chain_connect.rs"
+
+[[test]]
+name = "kbdint"
+path = "tests/kbdint.rs"
+
+[[test]]
+name = "password"
+path = "tests/password.rs"
+
+[[test]]
+name = "session_lifetime"
+path = "tests/session_lifetime.rs"
+
+[[test]]
+name = "parallel"
+path = "tests/parallel.rs"
+
+[[test]]
+name = "chain_descriptors"
+path = "tests/chain_descriptors.rs"
+

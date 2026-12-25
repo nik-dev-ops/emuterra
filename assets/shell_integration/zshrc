@@ -1,0 +1,32 @@
+# emuterra shell integration — zsh's rc file
+#
+# zsh is started with `ZDOTDIR` pointing at the directory this file is in, and
+# zsh reads its startup files from `ZDOTDIR` and from nowhere else. This file
+# is therefore what zsh reads instead of the person's own `~/.zshrc` — so it
+# reads the person's own startup files **first**, in the order zsh itself
+# reads them, and only then the integration, which lives next to this file.
+#
+# **No file of the person is written.** The integration is *sourced*, and the
+# only thing it does is print `OSC 133` marks.
+
+# The person's own `.zshenv` — the file zsh reads for **every** shell, and the
+# one that holds the environment variables.
+if [ -f "$HOME/.zshenv" ]; then
+    . "$HOME/.zshenv"
+fi
+
+# The person's own `.zprofile` — a **login** shell's profile, and only that.
+if [[ -o login ]] && [ -f "$HOME/.zprofile" ]; then
+    . "$HOME/.zprofile"
+fi
+
+# The person's own `.zshrc`, the file a login shell reads as well.
+if [ -f "$HOME/.zshrc" ]; then
+    . "$HOME/.zshrc"
+fi
+
+# The integration, last. `ZDOTDIR` is where zsh was told to look, and the
+# script is beside this file.
+if [ -f "${ZDOTDIR:-.}/zsh.sh" ]; then
+    . "${ZDOTDIR:-.}/zsh.sh"
+fi

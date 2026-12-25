@@ -1,0 +1,26 @@
+[package]
+name = "emuterra-fsutil"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Atomic writes and owner-only permissions for emt config files"
+
+[lints.rust]
+# `deny` and not `forbid`. The two exceptions are `src/win_dacl.rs` and (the
+# remembered vault master password), `src/win_dpapi.rs`; each carries a
+# targeted `#[allow(unsafe_code)]` with a `// SAFETY:` comment on every block
+# — the shape `emuterra-ipc` documents — because the crate must stay **without
+# dependencies** (see `tests/no_dependencies.rs`), so the calls are
+# hand-declared against the system DLLs and cannot come from a wrapper crate
+# or package. Everything outside that module has no `unsafe` at all, and a
+# gate checks both halves of that claim by execution.
+unsafe_code = "deny"
+
+# Deliberately without a single dependency:
+# `crates/emuterra-fsutil/tests/no_dependencies.rs` proves that claim by
+# execution — for `[dependencies]`, `[dev-dependencies]` and
+# `[build-dependencies]`, in key and tabular form. Writing a file to disk must
+# not pull in anything outside `std`.
+[dependencies]

@@ -1,0 +1,21 @@
+# A `bookmarks.toml` written **before** the version mark was required
+# (`PLAN.md` §18.4): it carries no `schema` line at all, so it is the oldest
+# format — `v0`.
+#
+# `[[bookmark]]` is a name this format describes. The `[meta]` table is
+# **not**: it was written by another program, and a migration that drops it is
+# a reset rather than a migration (§18.4).
+
+[[bookmark]]
+name = "web-1"
+hostname = "192.0.2.10"
+port = 22
+user = "root"
+auth = { mode = "password", remember = true }
+legacy_algorithms = false
+note = ""
+tags = []
+tunnels = []
+
+[meta]
+source = "import"

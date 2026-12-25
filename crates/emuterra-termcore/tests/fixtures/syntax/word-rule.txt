@@ -1,0 +1,9 @@
+errors terrors
+token
+bash: stat: cannot stat 'nope': No such file or directory
+status: no
+Enabled=yes
+ok = true
+version 192.0.2.256 here
+1.2.3.4.5
+see http://example.com/x).

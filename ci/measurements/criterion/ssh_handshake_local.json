@@ -1,0 +1,7 @@
+{
+  "id": "ssh_handshake_local",
+  "unit": "ms",
+  "candidate": 1.92415,
+  "baseline": 1.726001,
+  "date": "2026-11-12"
+}

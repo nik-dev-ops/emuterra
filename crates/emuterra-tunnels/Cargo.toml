@@ -1,0 +1,82 @@
+[package]
+name = "emuterra-tunnels"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The tunnels model, the state machine, the SOCKS5 codec and the pump"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# ## Why this one and no others
+#
+# The crate is **sans-IO**: the model and the state machine are fed events and the time and they
+# answer actions. It never opens a socket, never spawns a thread and never reads the clock — the
+# time is an argument, so a test can hand it a fake clock and get the same answer every run.
+#
+# * `emuterra-session` — the settings schema, because every number this crate uses comes from
+#   `settings.toml` and nowhere else. The three keys read here (`tunnels.default_bind`,
+#   `tunnels.max_parallel` and `tunnels.expose_bind_warning`) are their **first** product readers.
+#
+# **No `russh` directly.** The rule is the crate's, and it is checked on the
+# real manifest by
+# `crates/emuterra-tunnels/tests/tunnels.rs::the_crate_depends_on_the_settings_schema_and_on_nothing_else`,
+# so it is a check and not a comment: the SSH protocol is the stack's business
+# and this crate's business is the model of a tunnel.
+#
+# **No `emuterra-sshcore` either.** The rule is a **ceiling** and not a floor: the
+# crate may depend on the SSH stack and on the settings schema, and on nothing else.
+#
+# `tokio` is **not** a
+# dependency of the model, because a state machine that awaits is a state machine whose decisions
+# can only be tested with real timing. It is a **dev-dependency** today — the pump's tests run over
+# `tokio::io::duplex` — and a dev-dependency does not enter the product's closure (see the
+# `[dev-dependencies]` table below).
+[dependencies]
+emuterra-session = { path = "../emuterra-session" }
+# The SOCKS credentials' password is zeroized on drop. `zeroize` is already in
+# `Cargo.lock` (through `emuterra-sshcore`, `emuterra-secrets` and `russh`).
+zeroize = "1.9"
+
+# The **stall watchdog**: a test run that hangs must name the test that
+# waits, because libtest prints a test's name only when it finishes, and a
+# hung binary's log says nothing about where it waits.
+#
+# The feature is **off** unless somebody asks for it, and the only thing that
+# asks is the `[dev-dependencies]` edge below — so the watchdog is in no
+# closure that ships, and the crate's own rule (the model and the state
+# machine never spawn a thread) is kept.
+[features]
+test-support = []
+
+# `tokio` is a **dev-dependency** and only that.
+#
+# The pump's **tests** run over `tokio::io::duplex`, so the test needs
+# `tokio`; the **product** does not, and the crate's rule is that no
+# `tokio` enters its `[dependencies]` — the pump is pure over the crate's
+# **own** `AsyncRead` / `AsyncWrite` traits (`src/pump.rs`), and the test
+# adapts `tokio`'s duplex to them.
+#
+# A dev-dependency does not enter the product's closure, so the crate's own
+# guard (`tests/tunnels.rs::the_crate_depends_on_the_settings_schema_and_on_nothing_else`)
+# reads the **`[dependencies]`** section and not the dev-dependencies: a
+# guard that cannot tell the two apart fails a crate that is correct.
+#
+# `tokio` is **already** in `Cargo.lock` (through `russh` and `emuterra-core`),
+# so **no package enters the lock** — only this crate's own entry names it.
+#
+# The **`net`** feature arrived with the SOCKS5 server's test: the proxy's test listens on
+# the **loopback** on port `0` and speaks SOCKS5 over a real socket, because a proxy's
+# rules are about a socket. It is a **feature of a package that is already in the lock** —
+# `mio` and `socket2` are in `Cargo.lock` through `russh` and `emuterra-core` — so **no
+# package enters the lock** and the lock does not move at all.
+[dev-dependencies]
+tokio = { version = "1.53.3", features = ["macros", "net", "rt", "io-util", "time"] }
+
+# The crate **dev-depends on itself** with the `test-support` feature on, and
+# that is what lets `tests/*.rs` reach the watchdog in `src/stall.rs`: a
+# package may dev-depend on itself, and the edge adds **no package** to any
+# closure (`cargo tree --edges normal` does not see a dev-dependency).
+emuterra-tunnels = { path = ".", features = ["test-support"] }

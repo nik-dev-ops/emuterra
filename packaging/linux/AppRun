@@ -1,0 +1,36 @@
+#!/bin/sh
+# The AppImage's entry point.
+#
+# ## What it does
+#
+# It runs the **window** (`emuterra-gui`) with the arguments it was given, so
+# `emuterra.AppImage --verify 60` is the same thing as the window's own
+# `--verify` and the packaging script can prove the packaged program draws
+# from inside the packaged copy.
+#
+# The **command line** is in the same image, because a person who installs one
+# file wants both. `emuterra.AppImage cli hosts` runs the command line with
+# the rest of the arguments — the shape a person expects from an image that
+# carries two programs.
+#
+# ## Why the directory is found and not assumed
+#
+# `$APPDIR` is the directory the runtime mounted, and it is the answer when
+# there is one. The fallback — the directory of this script — is what makes
+# the same file work when it is run **unpacked** (the tar.gz), which is how
+# the packaging script checks the layout without mounting anything.
+
+set -eu
+
+if [ -n "${APPDIR:-}" ]; then
+    here="$APPDIR"
+else
+    here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+fi
+
+if [ "${1:-}" = "cli" ]; then
+    shift
+    exec "$here/emt" "$@"
+fi
+
+exec "$here/emuterra-gui" "$@"

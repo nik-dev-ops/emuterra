@@ -1,0 +1,20 @@
+● web-1.service - Web front end for example.com
+     Loaded: loaded (/lib/systemd/system/web-1.service; enabled; vendor preset: enabled)
+     Active: active (running) since Mon 2026-10-19 09:12:44 CEST; 5h 01min ago
+   Main PID: 4417 (nginx: master process)
+      Tasks: 5 (limit: 4915)
+     Memory: 24.3M
+   CGroup: /system.slice/web-1.service
+           └─4417 /usr/sbin/nginx -g daemon off;
+
+● db-1.service - Database
+     Loaded: loaded (/lib/systemd/system/db-1.service; disabled; vendor preset: disabled)
+     Active: inactive (dead) since Sun 2026-10-18 22:04:11 CEST; 11h ago
+   Process: 9921 ExecStart=/usr/bin/postgres -D /var/lib/postgresql (code=exited, status=0/SUCCESS)
+    Status: 28 (dead)
+
+● failed.service - A unit that failed
+     Loaded: loaded (/etc/systemd/system/failed.service; enabled)
+     Active: failed (Result: exit-code) since Mon 2026-10-19 13:59:02 CEST; 14s ago
+    Process: 9922 ExecStart=/usr/bin/false (code=exited, status=1/FAILURE)
+   Message: the unit could not be started, see the journal for details

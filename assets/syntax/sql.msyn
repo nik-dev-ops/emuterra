@@ -1,0 +1,33 @@
+# The `sql` preset: colours for SQL.
+#
+# One `Key=Value` per line. Words match whole: letters, `_` and `-` are word
+# characters and digits are not.
+
+Name=sql
+UseRegex=0
+CaseSensitive=0
+
+# Underline: URLs, through the `Url` matcher.
+Underline=
+
+# Red: the ways a query fails.
+Red=deadlock,division by zero,exception,fatal,foreign key violation,invalid input syntax,not null violation,permission denied,syntax error,unique violation
+
+# Green: database names and successful results.
+Green=affected,committed,database,db,deleted,enable,inserted,mysql,ok,oracle,postgre,postgresql,rows affected,server,success,successful,updated
+
+# Yellow: client commands and values.
+Yellow=auto_increment,coerced,databases,default,dump,echo,exit,explain,header,help,implicit,indices,lock,mode,not,not null,not vacuumed,notices,notnull,null,nullvalue,output,prompt,quit,read,schema,separator,show,tables,timeout,truncated,unlock,width,will be removed
+
+# Blue: types.
+Blue=array,bigint,bigserial,blob,boolean,bytea,char,character,cidr,decimal,double,double precision,float,inet,integer,interval,json,jsonb,macaddr,money,numeric,real,serial,smallint,text,time,timestamp,timestamptz,uuid,varchar,xml
+
+# Magenta: storage engine and dump words.
+Magenta=charset,cursor,declare,dropping,dumping,engine,exception,fetch,foreign key,grant,group by,ilike,is not null,is null,loop,main,oid,on conflict,on delete,on update,order by,primary key,procedure,recursive,returning,returns,revoke,rowid,savepoint,sequence,similar,sqlite_master,sqlite_temp_master,table,truncate,with
+
+# Cyan: statements and functions.
+Cyan=abs,age,all,alter,and,array_agg,as,avg,between,by,case,cast,ceil,char_length,check,coalesce,collate,commit,concat,concat_ws,constraint,count,create,current_date,current_time,current_timestamp,date_trunc,deferrable,delete,dense_rank,distinct,else,except,extract,floor,foreign,from,generate_series,glob,greatest,group,having,if exists,in,index,inner join,insert,intersect,into,is,isnull,join,jsonb_build_object,lag,lead,least,like,limit,lower,ltrim,max,md5,min,mod,now,nullif,on,or,order,power,primary,random,rank,references,rollback,round,row_number,rtrim,select,set,sqrt,string_agg,substring,sum,then,to_char,to_date,to_number,transaction,trim,union,unique,update,upper,using,values,when,where
+Blinking=
+
+# EmuterraMatchers: URLs.
+EmuterraMatchers=Url

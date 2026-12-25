@@ -1,0 +1,539 @@
+[package]
+name = "emuterra-ui"
+version = "0.1.0-rc2"
+description = "The window: winit loop, DPI, theme, design system, status bar"
+edition = "2021"
+rust-version = "1.99"
+license.workspace = true
+publish = false
+autotests = false
+
+# This crate joins `workspace.members` in the last task of the plan, after
+# the Windows check has been re-measured with winit in the tree.
+
+[dependencies]
+# `ui` may know `core`, never the reverse — which `crates/emuterra-core/tests/
+# no_gui_dependencies.rs` enforces by reading the real closure.
+#
+# `emuterra-sshconf` is here for the same reason and **only** for the same reason.
+# The library's modules reach for the config through `emuterra-session`, which owns
+# it; the binary needs a path and a resolver of its own, and `emuterra-core::
+# connect_by_alias` is the resolver.
+emuterra-core = { path = "../emuterra-core" }
+# The **view models**: the file pane, the queue rows, the session tree and
+# the counted sentences moved there verbatim and are re-exported here, so no
+# path in the window changes. **No package enters
+# any closure**: every dependency of `emuterra-viewmodel` is already in this
+# crate's closure through `emuterra-core`, `emuterra-session` and
+# `emuterra-transfer` below.
+emuterra-viewmodel = { path = "../emuterra-viewmodel" }
+emuterra-sshconf = { path = "../emuterra-sshconf" }
+# The **IPC protocol and transport**: the window's half of the socket a
+# second program talks to it over — the framing, the peer check, the dedup
+# table and the pool of workers that answers each connection on its own
+# thread.
+#
+# **No package enters any closure**: `emuterra-ipc` is a **workspace member**
+# (its own entry in `Cargo.lock`) whose dependencies are `serde`,
+# `serde_json` and `emuterra-fsutil` — every one of them already in this
+# crate's closure — plus `libc` on Unix and `windows-sys` on Windows, both
+# already in `Cargo.lock` and both already in this crate's closure. The edge
+# adds **one name** to a manifest that needs it, and not a package.
+emuterra-ipc = { path = "../emuterra-ipc" }
+winit = "0.30.13"
+# **The accessibility tree**.
+#
+# `accesskit` is the tree's own vocabulary — the roles, the names, the actions —
+# and `accesskit_winit` is the adapter that hands it to the platform's screen
+# reader (NVDA on Windows, Orca on Linux). The adapter re-exports the
+# *adapter's* `Event` and **not** the tree's types, so the tree's own crate is
+# a **direct** dependency and not a transitive one.
+#
+# `accesskit_winit` **0.34.1** needs `winit ^0.30.5`, which unifies with this
+# window's **0.30.13** — **one** `winit` in the lock, before and after. `grep -c
+# '^name = "winit"$' Cargo.lock` must stay **1**.
+#
+# The Linux half is the AT-SPI/D-Bus stack and the Windows half is
+# `accesskit_windows`. The `emuterra-cli` closure does **not** move: the command
+# line does not depend on the window.
+accesskit = "0.25.1"
+accesskit_winit = "0.34.1"
+emuterra-termgpu = { path = "../emuterra-termgpu" }
+emuterra-termcore = { path = "../emuterra-termcore" }
+emuterra-session = { path = "../emuterra-session" }
+emuterra-macro = { path = "../emuterra-macro" }
+# "How a file reaches disk": the atomic write the syntax editor uses for a
+# person's `.msyn` definition.
+#
+# **No package enters any closure**: `emuterra-fsutil` has **no dependencies
+# at all**, and it is already in the GUI closure through `emuterra-session`.
+# `crates/emuterra-fsutil/tests/no_dependencies.rs` is what keeps it that way.
+emuterra-fsutil = { path = "../emuterra-fsutil" }
+emuterra-ptyx = { path = "../emuterra-ptyx" }
+# The **AI's own call**: the palette's action is answered by the provider of
+# `emuterra-ai` — the profile, the HTTP client, the redaction and the prompt
+# builder — and the window only hands the request over and draws the answer.
+# The library does not name this crate; the binary (`src/main.rs`) and the
+# `shell` example do, and the palette's seam is `ai_request::Provider`.
+#
+# **The closure moves** — 367 → 380 names on Linux, twelve packages and the
+# workspace member itself: `http`, `httparse`, `openssl-probe`, `rustls`,
+# `rustls-native-certs`, `rustls-pki-types`, `rustls-platform-verifier`,
+# `rustls-webpki`, `ureq`, `ureq-proto`, `utf8-zero`.
+emuterra-ai = { path = "../emuterra-ai" }
+
+# The tunnel panel's **model**: the rows, the row's text, the sparkline's
+# geometry, the duplicate, the reorder and the two questions the panel asks.
+# The panel reads the tunnels crate's own `TunnelView` — the manager's
+# read-only picture of a tunnel — so the window and the manager cannot disagree
+# about what a row says.
+#
+# **No package enters any closure**: `emuterra-tunnels` is a **workspace
+# member** (its own entry in `Cargo.lock`) whose only dependency is
+# `emuterra-session`, which this crate already has. The edge adds one name to
+# this crate's closure and nothing to `emuterra-cli`'s, which does not depend
+# on the window.
+emuterra-tunnels = { path = "../emuterra-tunnels" }
+# The **transfer engine's** own types: the Files tab's queue is a **projection** of
+# the engine's tasks — `TaskView` and the journal's own types — so the window and
+# the engine cannot disagree about how far along a transfer is.
+#
+# **No package enters any closure**: `emuterra-transfer` is a **workspace member**
+# (its own entry in `Cargo.lock`) whose only dependencies are `emuterra-session` and
+# `serde`, and both are already in this crate's closure. The edge adds one name in a
+# manifest that needs it, not a package.
+emuterra-transfer = { path = "../emuterra-transfer" }
+# The **parallel run's** own types: the dialog's preview is the crate's own
+# selection and token substitution, and its three views are the crate's own text
+# — so the window and `emt run` cannot disagree about which host is
+# selected, what command it gets or what the run looks like. A second renderer in
+# the window would be a second answer to all three.
+#
+# **No package enters any closure**: `emuterra-parallel` is a **workspace
+# member** (its own entry in `Cargo.lock`) whose only dependency is
+# `emuterra-session`, which this crate already has. The edge adds one name to
+# this crate's closure and nothing to `emuterra-cli`'s.
+emuterra-parallel = { path = "../emuterra-parallel" }
+# The **serial console**: the serial session model, the line settings and the
+# platform's port. The window's serial tab is a **transport** over that model,
+# so the window and the shell's `emt serial` open a device the same way.
+#
+# **No package enters any closure**: `emuterra-serial` is a **workspace
+# member** (its own entry in `Cargo.lock`) whose only dependency is
+# `emuterra-session`, which this crate already has. The edge adds one name to
+# this crate's closure and nothing to `emuterra-cli`'s — and the command line
+# already had the crate itself, so its budget does not move.
+emuterra-serial = { path = "../emuterra-serial" }
+emuterra-sshcore = { path = "../emuterra-sshcore" }
+# The **updater's** rules: the **rollback** — the marker the window writes when
+# it comes up, and the answer the launcher gets when the build in place never
+# came up.
+#
+# The window needs **one** thing from it: the file the marker goes into and
+# the rule that says whether a rollback is waiting at all. The path is the
+# window's own (`Paths::updates_dir()`), and the setting
+# (`update.keep_previous`) is read by the window and handed over — the crate
+# depends on no crate of ours and knows nothing about `settings.toml`.
+#
+# **No package enters `Cargo.lock`**: `emuterra-update` is a **workspace
+# member** (its own entry in the lock) and its packages (`minisign-verify`,
+# `serde`, `serde_json`, `sha2`) are already there. The edge adds **one** name
+# to this crate's closure — `minisign-verify`, the signature format — and
+# nothing to `emuterra-cli`'s, which does not depend on the window.
+emuterra-update = { path = "../emuterra-update" }
+# The **transport** the updater's bytes come through: the window's *Check for
+# updates…* row fetches the manifest on a worker thread.
+#
+# The crate is `std::net::TcpStream` and the standard library, and **nothing
+# else**: it adds **no package** to any closure. The window has no size bound
+# of its own, and this is the same transport the command line uses — one
+# client, so the two cannot disagree about what the server said.
+emuterra-update-http = { path = "../emuterra-update-http", features = ["tls"] }
+fontdue = "0.9.4"
+# The clipboard.  is one API over X11, Wayland and Windows; hand-rolling three clipboards
+# behind a trait would be more code than this crate and three chances to be wrong. It is a
+# dependency of the **GUI** only — the CLI's closure is budgeted at 48 packages and is
+# measured at 38, and `emuterra-ui` is not in it. `default-features = false` drops
+# `image-data`, which is what pulls the whole `image` crate in for a terminal that copies
+# **text**. `wayland-data-control` stays on, because a Wayland clipboard without it cannot
+# be read at all — and the cost is `wl-clipboard-rs`, not `image`.
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
+# The system font lookup for `terminal.font_family` / `ui.font_family`, **pure
+# Rust**: it scans `C:\Windows\Fonts`, `/usr/share/fonts` and
+# `~/.local/share/fonts` itself, so nothing may need fontconfig, freetype or
+# cairo. The two *shipped* faces are embedded with `include_bytes!` and this only
+# finds the optional third-party ones. GUI-only: `emuterra-cli`'s closure and its
+# `cli_binary_gui_deps` row in `docs/budgets.md` must not move.
+#
+# `default-features = false` is the whole point and not a size optimisation:
+# fontdb's defaults add `fontconfig` (which parses `~/.config/fonts/fonts.conf`
+# through `fontconfig-parser` and logs a warning through `log`) and `memmap`
+# (`memmap2`). With only `std` + `fs`, `load_system_fonts` calls fontdb's own
+# `load_no_fontconfig()` — a directory walk with no config file and no C library.
+fontdb = { version = "0.24", default-features = false, features = ["std", "fs"] }
+
+# The SVG rasteriser. **Pinned to an exact version on purpose**: resvg 0.45 renders
+# with `tiny-skia` 0.11.4, which is already in `Cargo.lock` through `wgpu`, so this
+# adds no second copy of a rasteriser; 0.48 needs `tiny-skia` 0.12 and would. `grep -c
+# '^name = "tiny-skia"$' Cargo.lock` printing `1` is the check.
+#
+# `default-features = false` drops resvg's `text` feature, which is `fontdb` and a text
+# shaper. Not one of the twenty Fluent icons contains a glyph, so the whole of it is
+# dead weight in a terminal that already has a font resolver of its own.
+#
+# GUI-only: `emuterra-cli`'s closure and its `cli_binary_gui_deps` / `cli_binary_size`
+# rows in `docs/budgets.md` must not move.
+resvg = { version = "=0.45.1", default-features = false }
+# The manifest (`assets/icons/MANIFEST.toml`) is TOML with a `[icons]` table, parsed once
+# into a `OnceLock`. **Same versions `emuterra-session` already uses**, so this adds no
+# new package to `Cargo.lock` — `toml` and `serde` are already in the tree and are two
+# more names on an existing dependency rather than a second copy of it.
+serde = { version = "1", features = ["derive"] }
+# The **payload** of an IPC answer: the window's `ListTabs` and `Status`
+# answers are JSON objects, and the protocol's own answer type carries a
+# `serde_json::Value`.
+#
+# **No package enters `Cargo.lock`**: `serde_json` is already there (through
+# `emuterra-session` and `emuterra-ipc`), and it is in this crate's closure
+# already. This is a new **edge** and not a new package —
+# `grep -c '^name = "serde_json"$' Cargo.lock` must stay **1**.
+serde_json = "1"
+toml = "0.9"
+# Only for `tracing::warn!` when an icon cannot be rasterised. Already in the tree
+# through `emuterra-termgpu`, `emuterra-secrets` and `emuterra-sshcore`, so this is a
+# name on an existing dependency rather than a new one.
+tracing = "0.1"
+# For `Field::display` and `Field::display_caret`: a mask is one bullet per **grapheme**,
+# and the caret is placed in the same unit the bullets are counted in. A mask built from
+# `chars()` draws two bullets for a dead-key `é` and puts the caret between them.
+#
+# **Already in `Cargo.lock`** through `emuterra-termcore`, at the same version, so this
+# adds no package to any closure — `grep -c '^name = "unicode-segmentation"$' Cargo.lock`
+# must stay `1`. It is a new name in a manifest that needs it, not a new dependency.
+unicode-segmentation = "1.13.3"
+
+# **The password type, and only the password type**: the reply a password prompt
+# produces carries a `emuterra_secrets::Secret`, whose `Debug` and `Display` are
+# `«redacted»` and which has no `Serialize` at all.
+#
+# **This edge adds packages to the GUI closure**.
+#
+# `emuterra-cli`'s closure does **not** move: it does not depend on `emuterra-ui`,
+# and `crates/emuterra-cli/tests/budget.rs::no_one_drags_in_gui_libraries` only
+# excludes the GUI-side crates by name.
+emuterra-secrets = { path = "../emuterra-secrets" }
+
+# The **tunnel runtime's** worker thread: the window's own thread draws and does
+# not wait for a host, and the runtime's `start` is **async** — so the runtime
+# lives on a worker thread with its own tokio runtime, and the window sends it
+# commands and reads the rows back.
+#
+# **No package enters any closure**: `tokio` is already in this crate's closure
+# through `emuterra-core` — at the same version and with the features the
+# worker needs (`rt` for the current-thread runtime, `sync` for the runtime's
+# own channel, `time` for the step's clock and `macros` for the `select!`).
+# This is a new **edge** and not a new package, and `grep -c '^name = "tokio"$'`
+# in `Cargo.lock` must stay **1**.
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+
+# Only for `instrument::rss_bytes` on Windows, for `clock::offset_at`, which asks Windows
+# itself (`SystemTimeToTzSpecificLocalTime`) instead of guessing at a zone, for
+# `urls::SystemOpener`, which opens a URL with `ShellExecuteW` — the platform's own
+# answer, and not `cmd /c start`, because a command line is parsed by a shell and a URL
+# is a thing a shell interprets. `windows-sys` is **already** in the tree through `winit`
+# and `wgpu`, so this adds no weight to the binary — it is a declared dependency for a
+# crate that is compiled anyway, which is what the reason is for. `Win32_System_Time` is
+# a **feature of an existing package**, not a new one: `grep -c '^name = ' Cargo.lock`
+# must not move. Linux reads `/proc/self/status` and the TZif file under
+# `/usr/share/zoneinfo`, and needs neither.
+#
+# `Win32_Graphics_Dwm` was added for
+# `DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE)` — the dark title bar. `grep -c
+# '^name = ' Cargo.lock` printed **547** before and **547** after.
+#
+# `Win32_UI_HiDpi` was added for the **product's own** DPI-awareness call
+# (`theme::apply_platform_dpi_awareness`): `SetProcessDpiAwarenessContext` and
+# `GetDpiAwarenessContextForProcess` live there, and the proof test reads the
+# **effective** context with the second of them. It is a **feature of an existing
+# package** as well — `windows-sys` is already in the tree — so `grep -c '^name = '
+# Cargo.lock` does not move.
+#
+# `raw-window-handle` is the **window's own handle** (the same task), which is how
+# the dark title bar finds the window it is about: `DwmSetWindowAttribute` needs an
+# `HWND`, and winit 0.30 does not hand one out on Windows (`WindowExtWindows` has no
+# `hwnd`), so it is read through `raw-window-handle`'s `HasWindowHandle`.
+#
+# **No package enters `Cargo.lock`**: `raw-window-handle` 0.6.2 is already there through
+# `winit`'s own `rwh_06` feature, at the same version — `grep -c '^name =
+# "raw-window-handle"$' Cargo.lock` must stay `1`. It is a new *edge* for this crate and
+# not a new package, and the edge is read on that platform only. The **software** window:
+# the fallback for a machine with no GPU adapter. It was already in `Cargo.lock` and
+# already in this crate's closure — `emuterra-termgpu` declares it — so **no package
+# enters any closure**; what changes is that a declared dependency is now used.
+softbuffer = "0.4.8"
+
+[target.'cfg(not(windows))'.dependencies]
+wgpu = "30.0.1"
+
+# `malloc_trim(0)` after a pane closes: glibc keeps the freed scrollback in its arenas
+# and the process' RSS stays at the flood's peak. `libc` is already in the lock file.
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "dx12", "vulkan", "gles", "wgsl"] }
+windows-sys = { version = "0.61.2", features = ["Win32_System_Console", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_Time", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_UI_Shell_Common", "Win32_UI_Accessibility", "Win32_Graphics_Gdi"] }
+raw-window-handle = "0.6"
+# `Win32_UI_Accessibility` is `HIGHCONTRASTW` for `SPI_GETHIGHCONTRAST`, and
+# `Win32_Graphics_Gdi` is `GetSysColor` and `InvalidateRect` (`high_contrast.rs`).
+# Features of the existing package; `Cargo.lock` does not move.
+
+# The **operating system's own file picker**: the shell's `IFileOpenDialog`
+# and `IFileSaveDialog`.
+#
+# The **`windows`** crate and not `windows-sys`: the COM **vtable** of
+# `IFileOpenDialog` and `IFileSaveDialog` lives in the `windows` crate, and a
+# `windows-sys`-only implementation would hand-roll the vtable.
+#
+# **No package enters `Cargo.lock`**: `windows` 0.62.2 is already there
+# through `accesskit_windows`, `wgpu-hal`, `gpu-allocator` and `pageant`, at
+# the same version — `grep -c '^name = ' Cargo.lock` must print the **same
+# number** before and after. What changes is that a package already in the
+# closure is now a **declared** dependency of this crate, and that is an
+# **edge**, not a package.
+#
+# The **features** are features of that same package: `Win32_System_Com` for
+# COM itself (`CoCreateInstance`, `CoInitializeEx`, `CoTaskMemFree`) and
+# `Win32_UI_Shell` for the shell's dialogs. `Win32_Foundation` is the
+# `HWND` the dialog's owner window is, and `Win32_UI_Shell_Common` is the
+# shell's own item types.
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+
+[build-dependencies]
+# **The icon in the executable**: `emuterra-gui.exe` carried no icon resource,
+# so Explorer drew the platform's generic application icon for it.
+#
+# `embed-resource` compiles the resource script (`emuterra-gui.rc`) with
+# `rc.exe` — the Windows resource compiler, found in the Windows Kits — and
+# hands the result to the linker. It is a **build** dependency and not a
+# product one: nothing of it is in the binary but the icon itself.
+#
+# **Why this crate and not a hand-written `rc.exe` call**: the crate finds the
+# resource compiler, passes the include path, and links the compiled resource
+# into the binary — four things that are each easy to get wrong and hard to
+# notice. The cost is one crate in the **build** closure.
+#
+# **The lock moves**: `embed-resource` and its own small dependencies (`cc`,
+# `rustc_version`, `vswhom`, `winreg`) enter `Cargo.lock`. They are **build**
+# dependencies, so they are in no product's runtime closure: `emuterra-cli`'s
+# package budget (`crates/emuterra-cli/tests/budget.rs`) does not move, and
+# `emuterra-ui`'s own closure does not either.
+#
+# **Only Windows needs it**: the resource script is compiled by the Windows
+# resource compiler and the resource section is a Windows thing. The build
+# script checks the *target*'s operating system and does nothing on Linux, so
+# the Docker and AppImage builds are untouched.
+embed-resource = "3"
+
+[dev-dependencies]
+# The **command's own half**, for `tests/shell_integration_dialog.rs`: the test
+# that says the panel and `emt shell-integration` write the **same bytes**
+# has to run **both** — the window's panel and the command's installer — and
+# the command's installer lives in the command's crate.
+#
+# **Dev-only**, and **no package enters `Cargo.lock`**: `emuterra-cli` is a
+# **workspace member** (its own entry in the lock) and every one of its
+# dependencies is already in the tree. The edge is a `[dev-dependencies]` one,
+# so it is in no product's closure — `crates/emuterra-cli/tests/budget.rs`
+# measures `--edges normal`, which does not see it.
+#
+# The **`trust`** feature is what the two IPC targets that came from the
+# command line's `integration` target need: `ssh --gui`, `transfer`, `tunnel`
+# and `put`/`get` over the window's socket are behind it, and those tests are
+# **not** feature-gated (`tests/ipc_commands.rs`) — this edge is the one that
+# decides whether they exist.
+emuterra-cli = { path = "../emuterra-cli", features = ["trust"] }
+# The **in-process SFTP server**, behind its own `test-support` feature: the
+# file-operation panels are proved against the crate's own server over an
+# in-memory channel — **no host, no network** — and the same server the SFTP
+# crate's own tests use.
+#
+# Dev-only, and **no package enters `Cargo.lock`**: `emuterra-sshfs` is a
+# workspace member (its own entry in the lock) and its only dependencies are
+# `emuterra-session` and `tokio`, which are both already here.
+emuterra-sshfs = { path = "../emuterra-sshfs", features = ["test-support"] }
+# The **independent oracle** for the mask's own tests: `tests/field.rs` counts the
+# graphemes of a dead-key value with the same crate the library uses, which is the
+# only way the assertion "three bullets, not four" is a measurement rather than a
+# restatement of the implementation. Same version, same package, already in
+# `Cargo.lock` — a dev-dependency, so it is not in `emuterra-gui`'s closure.
+unicode-segmentation = "1.13.3"
+tempfile = "3"
+# For the `ssh` example and for `tests/host_key_window.rs`, whose fixture starts a
+# real `russh::server` on a `TcpListener` and retries a rebind with a sleep: the
+# **library** must not depend on a runtime or on the config parser, and an example
+# that cannot do its own connecting is not an example of anything. `net`, `time` and
+# `io-util` are here for that fixture and are dev-only — putting them in
+# `[dependencies]` would compile `tokio/net` into every product that links this
+# crate, over a feature unification with nothing to do with them (the same reason
+# `emuterra-core`'s block records).
+tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "sync"] }
+emuterra-sshconf = { path = "../emuterra-sshconf" }
+
+# The library's own version of that test
+# (`emuterra-core/tests/host_key_connect.rs`) proves the verifier reaches a
+# connection; this one proves the **dialog** answers, and every part between the
+# two is code that test does not touch.
+#
+# `emuterra-sshcore` is already a **dependency** of this crate; re-declaring it
+# with `features = ["test-support"]` is the same trick `emuterra-core` uses, and it
+# is dev-only: the feature is not in the closure `cargo build` sees for
+# `emuterra-gui`. **No package enters any closure** — the fixture module speaks
+# `russh::server`, and `russh` is already here through the normal dependency.
+# `grep -c '^name = "russh"$' Cargo.lock` must stay `1`.
+emuterra-sshcore = { path = "../emuterra-sshcore", features = ["test-support"] }
+# `winit`'s own `KeyEvent`/`ModifiersState`, to build the keys the window is
+# pressed with exactly as the event loop builds them. Already a dependency; here so
+# that a test cannot disagree with the loop about what a chord is.
+winit = "0.30.13"
+
+# The GUI binary's name. It was `emuterra`, which is **the CLI's** name
+# (`crates/emuterra-cli/Cargo.toml`), so `cargo build --release --workspace`
+# printed `warning: output filename collision at .../release/emt` and one
+# binary silently overwrote the other — a build in which you cannot tell which of
+# the two you are running. The CLI therefore keeps `emuterra` and this becomes
+# `emuterra-gui` (`emuterra-gui.exe` on Windows). The **crate** is still
+# `emuterra-ui`: renaming it would rename the library every other crate depends on
+# for a name that belongs to one of its binaries. `test-hooks`: **off in every
+# shipped build.** It compiles the proof drivers' doors into the window, and only
+# those: today the dialog windows' scale-change injector (`dialog_test_hook`),
+# which `ci/dialog-proof.ps1 -DpiPercent` uses because Windows refuses a
+# WM_DPICHANGED sent or posted from another process.
+[features]
+test-hooks = []
+
+[[bin]]
+name = "emuterra-gui"
+path = "src/main.rs"
+
+# Test sources stay at tests/*.rs so their include_str! and fixture paths remain
+# stable. Cargo's auto-discovery is disabled because these files are modules of
+# the grouped targets below, except for the explicit process/window targets.
+[[test]]
+name = "model"
+path = "tests/model/main.rs"
+
+[[test]]
+name = "gpu"
+path = "tests/gpu/main.rs"
+
+[[test]]
+name = "close_leak"
+path = "tests/close_leak.rs"
+
+[[test]]
+name = "edit_i18n"
+path = "tests/edit_i18n.rs"
+
+[[test]]
+name = "i18n_overrides"
+path = "tests/i18n_overrides.rs"
+
+[[test]]
+name = "language"
+path = "tests/language/main.rs"
+
+[[test]]
+name = "live_language"
+path = "tests/live_language.rs"
+
+[[test]]
+name = "menu_i18n"
+path = "tests/menu_i18n.rs"
+
+[[test]]
+name = "panel_text_fits_sr"
+path = "tests/panel_text_fits_sr.rs"
+
+[[test]]
+name = "parallel_dialog_sr"
+path = "tests/parallel_dialog_sr.rs"
+
+[[test]]
+name = "settings_label_fallback"
+
+[[test]]
+name = "serial"
+path = "tests/serial/main.rs"
+
+[[test]]
+name = "window_parallel"
+path = "tests/window_parallel/main.rs"
+
+[[test]]
+name = "theme_icons"
+path = "tests/theme_icons.rs"
+
+[[test]]
+name = "software_fallback"
+path = "tests/software_fallback.rs"
+
+[[test]]
+name = "software_icons"
+path = "tests/software_icons.rs"
+
+[[test]]
+name = "software_note"
+path = "tests/software_note.rs"
+
+[[test]]
+name = "window_geometry"
+path = "tests/window_geometry.rs"
+
+[[test]]
+name = "pseudo_locale"
+path = "tests/pseudo_locale.rs"
+
+[[test]]
+name = "cli_exit_codes"
+path = "tests/cli_exit_codes.rs"
+
+[[test]]
+name = "ipc_server"
+path = "tests/ipc_server.rs"
+
+# The **command line's half** of the window's IPC, and the **round trip**
+# through the real binary. Both came out of `emuterra-cli`'s `integration`
+# target, because the window they drive is this package's and a window carries
+# the renderer: keeping them there put `wgpu` into the command line's test
+# build for no other reason.
+#
+# Own targets, not the `serial` or `model` group: each one **owns a socket and
+# ticks a window on its own thread** — a `TerminalApp` per test, an `IpcServer`
+# per harness — and the round trip's harness waits on a child process between
+# the ticks, so a shared process would share its pipe names and its schedule.
+[[test]]
+name = "ipc_commands"
+path = "tests/ipc_commands.rs"
+
+[[test]]
+name = "ipc_round_trip"
+path = "tests/ipc_round_trip.rs"
+
+[[test]]
+name = "settings_page"
+path = "tests/settings_page.rs"
+
+# The **words** of the catalogue: a target of its own, because the catalogue
+# is read through a **global** translator and a Serbian reading has to
+# install it.
+[[test]]
+name = "ui_wording"
+path = "tests/ui_wording.rs"
+
+# The **icon in the executable**: the test reads the built binary's PE
+# resource directory and says whether the icon group is there. A target of
+# its own, because it reads `CARGO_BIN_EXE_emuterra-gui`.
+[[test]]
+name = "exe_icon"
+path = "tests/exe_icon.rs"

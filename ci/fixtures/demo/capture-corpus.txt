@@ -1,0 +1,6 @@
+web-1.example.com    192.0.2.10    up
+db-1.example.com     192.0.2.11    up
+web-1.example.com    192.0.2.12    up
+cache-1.example.com  192.0.2.13    up
+web-1.example.com    192.0.2.14    up
+db-1.example.com     192.0.2.15    up

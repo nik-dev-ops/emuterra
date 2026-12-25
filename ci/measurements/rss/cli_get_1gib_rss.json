@@ -1,0 +1,8 @@
+{
+  "id": "cli_get_1gib_rss",
+  "unit": "MiB",
+  "candidate": 20.824,
+  "baseline": null,
+  "date": "2026-11-12",
+  "elapsed_ms": 6867.65
+}

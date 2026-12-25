@@ -1,0 +1,8 @@
+{
+  "id": "cli_idle_rss",
+  "unit": "MiB",
+  "candidate": 20.047,
+  "baseline": 19.996,
+  "date": "2026-10-24",
+  "runs": 20
+}

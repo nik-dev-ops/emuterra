@@ -1,0 +1,67 @@
+[package]
+name = "emuterra-update"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The updater's rules: the update manifest, its minisign signature, the decision to install and the verification of an artefact"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# **No network, no GUI, no SSH and no settings**. The crate holds the updater's
+# *decisions* — the manifest, the signature, the decision to install and the
+# verification of an artefact — the *fetch* over a **seam** and the *staging* on
+# disk.
+#
+# It does **not** depend on `emuterra-ui` (no window), on `emuterra-core`
+# (no SSH) and on `emuterra-session` (no settings and no paths: the running
+# version, the channel, the four update settings and the time are
+# **arguments**, so every rule is a test that needs neither a settings file
+# nor a machine).
+#
+# It does **not** depend on an HTTP client either: the crate is testable without
+# a socket, and the rule is checked on the real manifest by
+# `crates/emuterra-update/tests/manifest.rs::the_crate_has_no_network_dependency`
+# — so it is a check and not a comment. The fetch goes through the `Transport`
+# **seam** and the HTTP client is the product's; the tree already carries one
+# (`ureq` over `rustls`, in `emuterra-ai`).
+#
+# **Why it matters:** a rule that can only be checked with a socket, a window
+# or a host is a rule that is checked once and then believed; these are the
+# rules a person is told about when an update is refused.
+#
+# **The packages:** `minisign-verify` (the signature format), `serde` and
+# `serde_json` (the manifest's JSON) and `sha2` (the artefact's hash).
+# `minisign-verify` is the **one** package this crate adds to `Cargo.lock`;
+# the other three were already there.
+#
+# **The staging added `emuterra-fsutil`** — the tree's contract about how a file
+# is written to disk (a temporary file in the same directory, `fsync`, then
+# `rename`, and the permission in the `open` itself). It is a crate of ours with
+# **no dependency at all** (`std` and `cfg(unix)`), so the edge adds **no
+# package** to `Cargo.lock` — only a line in it. The alternative would have been
+# a second way of writing a file, and two ways of writing a file are two ways of
+# overwriting each other.
+[dependencies]
+emuterra-fsutil = { path = "../emuterra-fsutil" }
+minisign-verify = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+
+[dev-dependencies]
+# The tests **sign** their own manifests, so that every rule can be proved
+# against a signature the test made: `ed25519-dalek` signs, `blake2` is the
+# hash minisign's pre-hashed mode signs over, and `base64` is minisign's own
+# encoding. All three are already in `Cargo.lock` — the tests add no package.
+# `serde_json` and `sha2` are here as well because the test builds a manifest
+# and counts a hash of its own; both are normal dependencies of the crate
+# above, and neither is a new package.
+base64 = "0.22"
+blake2 = "0.11"
+ed25519-dalek = "3"
+serde_json = "1"
+sha2 = "0.11"
+tempfile = "3"

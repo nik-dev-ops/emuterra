@@ -1,0 +1,41 @@
+[package]
+name = "emuterra-parallel"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The parallel exec model: the target selection, the token substitution and the scheduler"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# **Sans-IO and one dependency**.
+#
+# The crate is a **model**: the target selection, the token substitution, the
+# scheduler, the output capture and the displays are all **text and decisions**.
+# It never opens a socket, never spawns a thread, never sleeps and never reads
+# the clock — the time is an argument wherever a time is needed, so a test can
+# hand it a fake clock and get the same answer every run.
+#
+# The only dependency is `emuterra-session` — the settings schema and the **filter**
+# (`emuterra_session::filter`), which is the sidebar's own query language: a filter here is
+# the same query `emt hosts --filter` runs, and a second copy of it would be a second
+# answer to "which host does this query mean".
+#
+# **No package enters `Cargo.lock`** through this crate: `emuterra-session` is a
+# workspace member, and the crate's own work is pure text and pure decisions.
+#
+# The rule is **checked on the real manifest** by
+# `crates/emuterra-parallel/tests/targets.rs::the_crate_depends_on_the_session_crate_only`,
+# and the sans-IO rule is checked on the crate's own sources by
+# `the_crate_reads_no_clock_no_thread_no_socket_and_no_file`.
+[dependencies]
+emuterra-session = { path = "../emuterra-session" }
+
+[dev-dependencies]
+# The test writes a `settings.toml` into a temporary directory — every one of
+# them, so that no test of the developer's own machine touches a file of
+# theirs. `tempfile` is in `Cargo.lock` already (the session crate's own
+# dev-dependency), so **no package enters the lock** through this line.
+tempfile = "3"

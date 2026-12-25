@@ -1,0 +1,11 @@
+[package]
+name = "emuterra-macro"
+version = "0.1.0"
+description = "Shared macro playback engine for desktop front ends"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+emuterra-session = { path = "../emuterra-session" }

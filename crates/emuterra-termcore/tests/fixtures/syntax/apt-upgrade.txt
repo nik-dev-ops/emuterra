@@ -1,0 +1,17 @@
+Reading package lists... Done
+Building dependency tree... Done
+Reading state information... Done
+The following packages will be upgraded:
+  base-files db-1 web-1
+2 packages, 3 files, 214.7 kB to download.
+Need to get 214.7 kB of archives.
+After this operation, 12.4 MB of additional disk space will be used.
+Do you want to continue? [Y/n] y
+Get:1 http://deb.example.com/debian bookworm/main amd64 base-files all 4.7kB [214 B/214.7 kB 93%]
+Get:2 http://deb.example.com/debian bookworm/main amd64 db-1 all 210kB [214 B/214.7 kB 93%]
+Fetched 214.7 kB in 0.02 s (10.4 MB/s)
+Reading database ... 18542 files and directories currently installed.
+Preparing to unpack .../base-files_12.4_all.deb ...
+Unpacking base-files (12.4) over (12.3) ...
+Setting up base-files (12.4) ...
+Processing triggers for man-db (2.11.2-1) ...

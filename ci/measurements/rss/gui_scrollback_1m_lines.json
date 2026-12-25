@@ -1,0 +1,10 @@
+{
+  "id": "gui_scrollback_1m_lines",
+  "unit": "MiB",
+  "candidate": 7.101,
+  "baseline": null,
+  "date": "2026-11-02",
+  "lines": 1583309,
+  "asked_for": 1000000,
+  "rss_bytes": 172343296
+}

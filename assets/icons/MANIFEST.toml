@@ -1,0 +1,104 @@
+# Emuterra's original icon family. The manifest maps stable semantic uses to SVGs.
+# Every monochrome icon uses the same optical grid, 1.8 px rounded stroke, and 24 px viewBox.
+# `app.svg` carries its own palette for operating-system surfaces outside the window.
+#
+# The **use** is what the code asks for; the file behind it may be replaced by
+# another vendor's tomorrow. The command that asks for a use is listed in
+# `crates/emuterra-viewmodel/src/icon_map.rs` (the window's chrome) and in
+# `crates/emuterra-ui/src/icons.rs` (the window's dialogs) — the manifest says
+# which picture answers a use, and those two tables say which command asks.
+[icons]
+app = { file = "app.svg" }
+session = { file = "terminal.svg", tint = "icon-grey" }
+terminal = { file = "terminal.svg", tint = "icon-grey" }
+session_new = { file = "new-session.svg", tint = "icon-grey" }
+servers = { file = "bookmark.svg", tint = "icon-grey" }
+tools = { file = "tools.svg", tint = "icon-grey" }
+sessions = { file = "star.svg", tint = "icon-grey" }
+view = { file = "view.svg", tint = "icon-grey" }
+split = { file = "split.svg", tint = "icon-grey" }
+multiexec = { file = "multi-exec.svg", tint = "icon-grey" }
+tunneling = { file = "tunnels.svg", tint = "icon-grey" }
+packages = { file = "package.svg", tint = "icon-grey" }
+settings = { file = "settings.svg", tint = "icon-grey" }
+help = { file = "help.svg", tint = "icon-grey" }
+exit = { file = "exit.svg", tint = "icon-grey" }
+macros = { file = "macros.svg", tint = "icon-grey" }
+home = { file = "home.svg", tint = "icon-grey" }
+sftp = { file = "files.svg", tint = "icon-grey" }
+# A folder is amber and a host is blue: the tree's rows were three grey outline
+# pictures in one column and a person read them by shape alone. The two colours are
+# the theme's own `icon-amber` and `icon-blue`, both of which reach 3:1 on every fill
+# a tree row is drawn on in all six themes (`crates/emuterra-ui/tests/tree_icons.rs`).
+folder = { file = "folder.svg", tint = "icon-amber" }
+folder_open = { file = "folder-open.svg", tint = "icon-amber" }
+host = { file = "server.svg", tint = "icon-blue" }
+local = { file = "monitor.svg", tint = "icon-grey" }
+diagnostics = { file = "diagnostics.svg", tint = "icon-grey" }
+serial = { file = "device.svg", tint = "icon-grey" }
+close = { file = "close.svg", tint = "icon-grey" }
+warning = { file = "warning.svg", tint = "icon-red" }
+add = { file = "add.svg", tint = "icon-grey" }
+search = { file = "search.svg", tint = "icon-grey" }
+ai = { file = "ai.svg", tint = "icon-grey" }
+mouse = { file = "mouse.svg", tint = "icon-grey" }
+keyboard = { file = "keyboard.svg", tint = "icon-grey" }
+shell = { file = "shell.svg", tint = "icon-grey" }
+appearance = { file = "palette.svg", tint = "icon-grey" }
+advanced = { file = "sliders.svg", tint = "icon-grey" }
+form = { file = "form.svg", tint = "icon-grey" }
+status = { file = "list.svg", tint = "icon-grey" }
+key = { file = "key.svg", tint = "icon-grey" }
+clipboard = { file = "clipboard.svg", tint = "icon-grey" }
+import = { file = "import.svg", tint = "icon-grey" }
+commands = { file = "commands.svg", tint = "icon-grey" }
+config = { file = "gear-alert.svg", tint = "icon-grey" }
+download = { file = "download.svg", tint = "icon-grey" }
+info = { file = "info.svg", tint = "icon-grey" }
+badge_saved_password = { file = "key.svg", tint = "icon-green" }
+badge_password_only = { file = "lock.svg", tint = "icon-violet" }
+badge_legacy = { file = "warning.svg", tint = "icon-amber" }
+badge_tunnels = { file = "link.svg", tint = "icon-blue" }
+badge_proxy_jump = { file = "move.svg", tint = "icon-grey" }
+badge_sftp_notes = { file = "tag.svg", tint = "icon-violet" }
+badge_insecure = { file = "shield.svg", tint = "icon-red" }
+badge_config_problem = { file = "gear-alert.svg", tint = "icon-red" }
+sftp_up = { file = "arrow-up.svg", tint = "icon-grey" }
+transfers_move_up = { file = "arrow-up.svg", tint = "icon-grey" }
+transfers_move_down = { file = "arrow-down.svg", tint = "icon-grey" }
+sftp_refresh = { file = "refresh.svg", tint = "icon-grey" }
+sftp_download = { file = "download.svg", tint = "icon-grey" }
+sftp_upload = { file = "upload.svg", tint = "icon-grey" }
+sftp_upload_folder = { file = "folder-upload.svg", tint = "icon-grey" }
+sftp_new_folder = { file = "folder-add.svg", tint = "icon-grey" }
+sftp_new_file = { file = "file-add.svg", tint = "icon-grey" }
+sftp_delete = { file = "delete.svg", tint = "icon-grey" }
+sftp_hidden = { file = "view.svg", tint = "icon-grey" }
+sftp_sudo = { file = "shield.svg", tint = "icon-grey" }
+sftp_copy_path = { file = "clipboard.svg", tint = "icon-grey" }
+sftp_path_to_terminal = { file = "terminal.svg", tint = "icon-grey" }
+sftp_follow = { file = "link.svg", tint = "icon-grey" }
+tab_left = { file = "chevron-left.svg", tint = "icon-grey" }
+tab_right = { file = "chevron-right.svg", tint = "icon-grey" }
+chevron_down = { file = "chevron-down.svg", tint = "icon-grey" }
+disclosure_closed = { file = "chevron-right.svg", tint = "icon-grey" }
+disclosure_open = { file = "chevron-down.svg", tint = "icon-grey" }
+entry_file = { file = "document.svg", tint = "icon-grey" }
+entry_symlink = { file = "link.svg", tint = "icon-grey" }
+folder_selected = { file = "folder.svg", tint = "text-on-accent" }
+entry_file_selected = { file = "document.svg", tint = "text-on-accent" }
+entry_symlink_selected = { file = "link.svg", tint = "text-on-accent" }
+files_copy = { file = "copy.svg", tint = "icon-grey" }
+files_move = { file = "move.svg", tint = "icon-grey" }
+files_sync = { file = "sync.svg", tint = "icon-grey" }
+files_properties = { file = "info.svg", tint = "icon-grey" }
+files_permissions = { file = "lock.svg", tint = "icon-grey" }
+files_edit = { file = "edit.svg", tint = "icon-grey" }
+files_rename = { file = "rename.svg", tint = "icon-grey" }
+files_delete = { file = "delete.svg", tint = "icon-grey" }
+# The **danger** copy of the delete icon: the button wears the grey one at rest
+# and the danger one under the pointer.
+files_delete_danger = { file = "delete.svg", tint = "icon-red" }
+files_more = { file = "more.svg", tint = "icon-grey" }
+transfers_pause = { file = "pause.svg", tint = "icon-grey" }
+transfers_resume = { file = "resume.svg", tint = "icon-grey" }

@@ -1,0 +1,26 @@
+0 0 18 Yellow GigabitEthernet0/0
+0 22 24 Green up
+0 26 45 Green line protocol is up
+1 34 51 Yellow 00:00:5e:00:53:0a
+1 57 74 Yellow 00:00:5e:00:53:0a
+3 22 33 Yellow 203.0.113.1
+4 2 5 Cyan MTU
+6 2 15 Cyan Encapsulation
+7 7 13 Cyan Duplex
+9 0 18 Yellow GigabitEthernet0/1
+9 39 43 Red down
+9 45 66 Red line protocol is down
+10 34 51 Yellow 00:00:5e:00:53:0b
+10 57 74 Yellow 00:00:5e:00:53:0b
+12 22 31 Yellow 192.0.2.1
+13 2 5 Cyan MTU
+15 0 6 Yellow Vlan10
+15 10 12 Green up
+15 14 33 Green line protocol is up
+16 35 52 Yellow 00:00:5e:00:53:0c
+16 58 75 Yellow 00:00:5e:00:53:0c
+17 22 34 Yellow 198.51.100.1
+18 2 5 Cyan MTU
+20 13 15 Green up
+20 17 36 Green line protocol is up
+22 22 31 Yellow 192.0.2.9

@@ -1,0 +1,18 @@
+{
+  "Connections": [
+    {
+      "Name": "db-1",
+      "Group": "STAGING",
+      "Host": "192.0.2.11",
+      "Port": 22,
+      "UserName": "admin",
+      "Protocol": "SSH"
+    },
+    {
+      "Name": "vnc-1",
+      "Group": "OFFICE",
+      "Host": "192.0.2.41",
+      "Protocol": "VNC"
+    }
+  ]
+}

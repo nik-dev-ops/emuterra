@@ -1,0 +1,11 @@
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.exe binary
+*.pdf binary
+
+# Byte-exact test fixtures. Line-ending conversion would change what they test.
+*.bin binary
+crates/emuterra-termgpu/tests/fixtures/*.rgba binary
+crates/emuterra-core/tests/fixtures/known_hosts/*.crlf binary

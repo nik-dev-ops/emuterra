@@ -1,0 +1,128 @@
+{
+  "name": "less_open",
+  "cols": 80,
+  "rows": 24,
+  "cursor": [6, 23, true],
+  "lines": [
+    {
+      "text": "fsp             21/udp          fspd                                            ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "ssh             22/tcp                          # SSH Remote Login Protocol     ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "telnet          23/tcp                                                          ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "smtp            25/tcp          mail                                            ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "time            37/tcp          timserver                                       ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "time            37/udp          timserver                                       ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "whois           43/tcp          nicname                                         ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "tacacs          49/tcp                          # Login Host Protocol (TACACS)  ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "tacacs          49/udp                                                          ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "domain          53/tcp                          # Domain Name Server            ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "domain          53/udp                                                          ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "bootps          67/udp                                                          ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "bootpc          68/udp                                                          ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "tftp            69/udp                                                          ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "gopher          70/tcp                          # Internet Gopher               ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "finger          79/tcp                                                          ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "http            80/tcp          www             # WorldWideWeb HTTP             ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "kerberos        88/tcp          kerberos5 krb5 kerberos-sec     # Kerberos v5   ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "kerberos        88/udp          kerberos5 krb5 kerberos-sec     # Kerberos v5   ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "iso-tsap        102/tcp         tsap            # part of ISODE                 ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "acr-nema        104/tcp         dicom           # Digital Imag. & Comm. 300     ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "pop3            110/tcp         pop-3           # POP version 3                 ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "sunrpc          111/tcp         portmapper      # RPC 4.0 portmapper            ",
+      "wrapped": false,
+      "cells": []
+    },
+    {
+      "text": "/httpq                                                                          ",
+      "wrapped": false,
+      "cells": []
+    }
+  ]
+}

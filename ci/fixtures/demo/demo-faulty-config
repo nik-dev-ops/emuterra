@@ -1,0 +1,37 @@
+# A gallery-only ssh config, for the SSH-config-diagnostics capture.
+ #
+ # WHAT THIS FILE IS
+ #
+ # The panel Task 16 built lists the problems of a config and of the files it
+ # includes. The demo config beside this file is **clean**, so a picture of the
+ # panel against it would be a picture of the empty sentence. This file is the
+ # one the diagnostics capture is taken against, and its fault is **planted**
+ # in `f.conf`, next to it, so the picture shows a real
+ # finding with a real `file:line`.
+ #
+ # The same rules as `demo-ssh-config` hold: every alias is of the shape
+ # `word-N`, every address is from an RFC 5737 documentation range and can
+ # never be routed to, and no credential is written here. Every comment is
+ # indented except the group header, because `groups.rs` reads a column-0
+ # comment as a group folder (see `demo-ssh-config`).
+
+# GALLERY
+Host web-1
+    HostName 192.0.2.71
+    User deploy
+    Port 22
+    IdentityFile ~/.ssh/id_ed25519
+
+ # The include is the **gallery-only** one: it holds a bad port and a directive
+ # this parser does not know, so the panel has two findings in an included file
+ # rather than one in the file it was handed.
+Include f.conf
+
+Host db-1
+    HostName 198.51.100.71
+    User dba
+    Port 22
+    IdentityFile ~/.ssh/id_ed25519
+
+Host *
+    StrictHostKeyChecking ask

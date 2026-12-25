@@ -1,0 +1,94 @@
+[package]
+name = "emuterra-session"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+description = "Settings, profiles and bookmarks for emuterra"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+emuterra-sshconf = { path = "../emuterra-sshconf" }
+# Atomic write: a temporary file name with the PID + `0600` at creation.
+# Shared with `emuterra-secrets` **and with `emuterra-cli`** through this crate,
+# but without an extraction from `emuterra-secrets`: that crate on Linux pulls
+# `keyring` and with it 96 additional packages into the binary closure, and
+# writing `settings.toml` must not depend on a password store
+# (`crates/emuterra-cli/tests/budget.rs`).
+emuterra-fsutil = { path = "../emuterra-fsutil" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+dirs = "7"
+# The **export formats** of the other programs: RDM's and SecureCRT's XML
+# exports, and RDM's JSON export.
+#
+# **`roxmltree` has no dependencies at all** — it is already in `Cargo.lock`
+# through `resvg` (the icon rasteriser), and it is **one** package in the
+# closure. It is a *reader* with no `unsafe`, which is what an importer of
+# somebody else's file wants: a hand-written XML scanner would be a second
+# parser of a format nobody in this repository owns, and the formats are
+# machine-written, so a wrong reading is a wrong import.
+#
+# `serde_json` is in the closure of every consumer already (`emuterra-cli`
+# depends on it directly), so **no package enters any closure** through it.
+roxmltree = "0.20"
+serde_json = "1"
+
+# The **Windows registry**, for PuTTY's saved sessions
+# (`HKCU\Software\SimonTatham\PuTTY\Sessions`).
+#
+# `winreg` is a **safe** wrapper over the registry calls, and this crate
+# forbids `unsafe`, so the alternative was a `windows-sys` call with a
+# `// SAFETY:` comment, which `unsafe_code = "forbid"` cannot allow. The crate
+# is **already in `Cargo.lock`** (through `portable-pty`, which `emuterra-ptyx`
+# uses), so no package enters the lock; the edge is Windows-only, so the
+# Linux closure does not move at all.
+#
+# The reader is behind a **trait** (`importers::putty::PuttyStore`), so the
+# parser is tested on Linux with a hand-written map and the registry is read in
+# exactly one place.
+[target.'cfg(windows)'.dependencies]
+winreg = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
+# The TOML reader, for the migration tests (`tests/migrate.rs`): the chain
+# works on a `toml::Table`, and an integration test cannot reach this crate's
+# own dependency — it needs its own.
+#
+# **No package enters `Cargo.lock`**: `toml` is already there through this
+# crate's normal dependency, and a dev-dependency is linked only into this
+# crate's tests, so no product's closure moves.
+toml = "0.9"
+# **The credential store**, for the portable-mode test.
+#
+# A **dev-dependency** and not a normal one: this crate is what the CLI's
+# *fast* build reads its settings with, and `emuterra-secrets` drags `keyring`
+# (96 packages on Linux) into the closure — the rule
+# `crates/emuterra-cli/tests/budget.rs` exists to keep. A dev-dependency is
+# only linked into **this crate's own tests**, so the product's closures do not
+# move (`cargo tree -p emuterra-cli --edges normal` does not show it).
+#
+# A test that could not reach it would be a test of the flag's existence and
+# not of the rule.
+emuterra-secrets = { path = "../emuterra-secrets" }
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[[test]]
+name = "user_themes"
+path = "tests/user_themes.rs"
+
+[[test]]
+name = "i18n"
+path = "tests/i18n.rs"
+
+[[test]]
+name = "ssh_config_env"
+path = "tests/ssh_config_env.rs"

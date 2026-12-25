@@ -1,0 +1,21 @@
+// The application's own icon, as a **resource** in the executable.
+//
+// A window icon and an executable icon are two different things, and Windows
+// needs both:
+//
+// - the **window** icon is what the title bar, the taskbar and the Alt-Tab
+//   list draw, and it is set at runtime (`crates/emuterra-ui/src/app_icon.rs`);
+// - the **executable** icon is what Explorer draws for the file, what the
+//   taskbar shows for a shortcut, and what the taskbar falls back to when the
+//   window has no icon of its own.
+//
+// Without this resource the file `emuterra-gui.exe` carries the platform's
+// generic application icon, and a person cannot tell it from any other
+// program in a folder full of them.
+//
+// The image is the **exported** mark (`assets/icons/app.ico`), which carries
+// the seven sizes Windows asks for: 16, 24, 32, 48, 64, 128 and 256 px. It is
+// exported from the same SVG the window rasterises at runtime, by
+// `cargo run -p emuterra-ui --example export_app_icon`.
+
+1 ICON "../../assets/icons/app.ico"

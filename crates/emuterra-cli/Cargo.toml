@@ -1,0 +1,382 @@
+[package]
+name = "emuterra-cli"
+version = "0.1.0-rc2"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+description = "emuterra command line interface"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[[bin]]
+name = "emt"
+path = "src/main.rs"
+
+[build-dependencies]
+# **The icon in the executable**: `emt.exe` carried no icon resource, so
+# Explorer drew the platform's generic application icon for it.
+#
+# `embed-resource` compiles the resource script (`emuterra.rc`) with `rc.exe` —
+# the Windows resource compiler, found in the Windows Kits — and hands the
+# result to the linker. It is a **build** dependency and not a product one, so
+# it is in no runtime closure: the command line's package budget
+# (`crates/emuterra-cli/tests/budget.rs`) does not move.
+#
+# The same crate, at the same version, as the window's — one resource compiler
+# in the build, not two.
+embed-resource = "3"
+
+[dependencies]
+emuterra-session = { path = "../emuterra-session" }
+emuterra-sshconf = { path = "../emuterra-sshconf" }
+# The **tunnels' model**: the command `emt tunnel ls|add|rm|start|status`
+# reads the stored tunnels, turns them into the model's own specs (the
+# conversion that **refuses** what the program cannot run, naming the field)
+# and asks the model whether a bind may go on.
+#
+# The edge is **one way**: the tunnels crate knows nothing of the CLI, and this
+# crate names the model, not the runtime — the runtime is `emuterra-core`'s.
+#
+# **No package enters `Cargo.lock`**: the crate is a workspace member whose
+# only dependency is `emuterra-session`, and it is already in the shipped
+# closure through `emuterra-core`. It is optional and only the `trust` feature
+# turns it on, so the **default** build does not see it at all.
+emuterra-tunnels = { path = "../emuterra-tunnels", optional = true }
+# `tokio` — the **runtime** the tunnel command's forwards live on.
+#
+# The command line has no runtime of its own, and the tunnels' forwards are
+# served by `emuterra-core`'s driver — so this crate needs a runtime to await
+# the tunnel's opening and to wait for the interrupt. Two features are
+# needed: `rt-multi-thread` (the runtime) and `signal` (the interrupt and the
+# terminate the command waits for).
+#
+# **No package enters `Cargo.lock`**: `tokio` is already there through
+# `emuterra-core`, and `signal-hook-registry` — the one package the `signal`
+# feature adds on Unix — is already there through the keyring's own stack.
+# The edge is optional and only the `trust` feature turns it on, so the
+# **default** build's closure does not move.
+tokio = { version = "1", features = ["rt-multi-thread", "time", "signal"], optional = true }
+# The `.msyn` **format** — the reader, the writer and the vocabulary of a
+# definition.
+#
+# **This edge adds nine packages to the CLI's closure**: `vte`,
+# `unicode-width`, `unicode-segmentation`, `regex`, `regex-automata`,
+# `regex-syntax`, `aho-corasick`, `arrayvec` and the crate itself (`memchr` was
+# already there through `clap`). The measured numbers — **48** distinct package
+# names for the default build and **234** for the shipped one — and the bounds
+# they moved are in `crates/emuterra-cli/tests/budget.rs` and in
+# `docs/budgets.md`.
+#
+# The alternative was a crate of its own for the format, which would have cost
+# the same nine packages in the **terminal engine's** crate and put the
+# vocabulary of a terminal definition in a crate with no other business
+# knowing about terminals. The format's home is `emuterra-termcore`, where the
+# engine that applies it already is, and the command is part of the product.
+#
+# The **schema** crate stays free of this edge on purpose: `emuterra-session`
+# is what the CLI reads its *settings* with, and a settings crate that dragged
+# the terminal engine into every consumer would be a worse trade than the
+# checked duplication of the syntax names
+# (`crates/emuterra-termcore/tests/preset_names.rs`).
+emuterra-termcore = { path = "../emuterra-termcore" }
+# The display width of a table cell (an emoji is two columns, not one char).
+# Already in every closure through `emuterra-termcore`: no new package.
+unicode-width = "0.2.2"
+# "How a file reaches disk": the atomic write an import and an export use.
+# **No package enters any closure** — `emuterra-fsutil` has no dependencies at
+# all, and it is already here through `emuterra-session`.
+emuterra-fsutil = { path = "../emuterra-fsutil" }
+# The **IPC protocol**: the commands `open`, `tabs`, `close` and `broadcast`
+# speak it to a running window, and they must do it **without the credential
+# store** — `open` and `tabs` are fast commands and the keyring is 96
+# packages on Linux.
+#
+# **One** package enters the closure: the crate itself. `serde` and
+# `serde_json` are already in it (`serde_json` is a direct dependency of this
+# crate), so the edge costs one name and no new package in `Cargo.lock`.
+# The measured numbers are in `crates/emuterra-cli/tests/budget.rs`.
+emuterra-ipc = { path = "../emuterra-ipc" }
+# The **serial console**: `emt serial ls|open|send|recv` is in the
+# **default** build, because a serial port touches **no SSH** and **no
+# credential store** — the command must not cost the fast scripting binary the
+# SSH stack.
+#
+# **One** workspace member enters the default closure and **no package enters
+# `Cargo.lock`**: the crate is a workspace member, and its own Unix dependency
+# (`libc`) is already in this closure.
+emuterra-serial = { path = "../emuterra-serial" }
+# The terminal's **raw mode**: `emt serial open` attaches the person's
+# terminal to the line through `RawMode`, whose platform code (`termios` on
+# Unix, `SetConsoleMode` on Windows) lives here because this crate forbids
+# `unsafe`.
+#
+# It adds **one** workspace member and **no package** to the default closure:
+# on Unix it depends on `libc` alone, which is already here (measured in
+# `crates/emuterra-cli/tests/budget.rs` — 51 → 53 names, the bound stays 58).
+#
+# : the edge takes the terminal half only.** The crate's **Windows
+# pseudoconsole** is `portable-pty` and **fifteen** packages with it, and the
+# command line opens no terminal — it needs the echo guard, the raw mode and
+# the size, and the pseudoconsole is the window's business. That half is behind
+# the crate's `conpty` feature, so `default-features = false` keeps
+# `portable-pty` out of this closure: measured on Windows, **74 → 58** names
+# (the bound is 58) and **234 → 223** for the shipped build. The **tests** that
+# drive the program under a pty take the feature on their **dev** edge below.
+emuterra-ptyx = { path = "../emuterra-ptyx", default-features = false }
+# `clap`'s **`env`** feature: every global option has an environment variant
+# (`EMUTERRA_PROFILE`, `EMUTERRA_QUIET`, …), and the feature is what reads
+# them.
+#
+# **No package enters `Cargo.lock`**: the feature is a switch inside `clap`
+# (and `clap_builder`), not a dependency — the two crates are already in the
+# closure, and `cargo tree -e features` shows the feature and no new name.
+# The measured closure numbers are in `crates/emuterra-cli/tests/budget.rs`.
+clap = { version = "4.6", features = ["derive", "env"] }
+serde_json = "1"
+toml = "0.9"
+
+# ## The `trust` feature
+#
+# `emt known-hosts` and `emt password` need `emuterra-core`: the
+# `known_hosts` parser (and the SSH stack behind `known-hosts add`) and the
+# secret store (and the keyring behind it). Measured with
+# `cargo tree -p emuterra-cli --edges normal`:
+#
+# | build | packages |
+# |---|---|
+# | default | **50** |
+# | `--features trust` | **238** |
+#
+# The counts are **distinct package names** (`cargo tree -p emuterra-cli --edges normal --prefix
+# none | awk '{print $1}' | sort -u | wc -l`), which is what `crates/emuterra-cli/tests/budget.rs`
+# compares the bound against. The default build's number was measured, and the shipped build's.
+#
+# The keyring alone is 96 packages (the whole secret-service D-Bus stack on Linux), and `russh` is
+# 165 more.
+#
+# So the two commands are behind a **feature**, and the feature is **on in the
+# shipped build** (every `dist` build passes
+# `--features emuterra-cli/trust`). The default build keeps the small closure —
+# that is the one `crates/emuterra-cli/tests/budget.rs` measures, and the one
+# the fast commands live in.
+#
+# The bound for the feature build is in the same test file, so **both**
+# closures are bounded by an executable test.
+emuterra-core = { path = "../emuterra-core", optional = true }
+# The credential store itself. `emuterra-core` already pulls it in, so this
+# edge adds **no** package to the closure — it only lets this crate name the
+# type of the store it is handed.
+emuterra-secrets = { path = "../emuterra-secrets", optional = true }
+# The **parallel exec's model**: `emt run` selects the hosts, fills the
+# tokens, schedules the tasks and renders the three views and the two exports
+# through this crate — the window's dialog calls the **same** functions, so
+# there is one answer to "what does this run look like".
+#
+# **No package enters `Cargo.lock`**: the crate is a workspace member whose
+# only dependency is `emuterra-session`, and both are already in every closure.
+# It arrives with the `trust` feature because `run` opens connections and reads
+# the credential store — the **default** build's closure, and the bound in
+# `crates/emuterra-cli/tests/budget.rs`, do not move.
+emuterra-parallel = { path = "../emuterra-parallel", optional = true }
+# The **transfer engine** and the **SFTP protocol**: the commands `put`, `get`
+# and `transfer` drive the engine, and the engine's journal is what `transfer
+# ls` reads.
+#
+# Both crates are **workspace members**, so **no package enters `Cargo.lock`**
+# through them: `emuterra-transfer` needs `emuterra-session` and
+# `emuterra-sshfs` needs `emuterra-session`, `emuterra-transfer` and `tokio`,
+# and every one of them is already in the shipped closure through
+# `emuterra-core`.
+emuterra-transfer = { path = "../emuterra-transfer", optional = true }
+emuterra-sshfs = { path = "../emuterra-sshfs", optional = true }
+# The **AI layer**: the command `emt ai key set|ls|rm` and the AI's own
+# namespace in the credential store.
+#
+# The crate is a **workspace member**, so **no package enters `Cargo.lock`**
+# through it: `emuterra-ai` needs `emuterra-session`, `emuterra-secrets`,
+# `emuterra-ipc` and the HTTP client, and every one of them is already in the
+# shipped closure. The crate is optional and only the `ai` feature turns it
+# on, so the **default** build does not see it at all — which is the point of
+# the feature: the fast CLI stays fast.
+emuterra-ai = { path = "../emuterra-ai", optional = true }
+# The **updater**: `emt update check|install|rollback` and the rules
+# they run.
+#
+# Two crates, and both are **workspace members**, so **no package enters
+# `Cargo.lock`** through them: `emuterra-update` holds the rules (the
+# manifest, the signature, the decision, the staging, the rollback) and
+# `emuterra-update-http` is the transport the bytes come through.
+#
+# The edge is **optional** and behind the `trust` feature, and the reason is
+# the fast build's size: `emuterra-update` carries the signature format
+# (`minisign-verify`) and the hashing (`sha2`) — eleven package names — and
+# the shipped bound for the default closure is **58** against a measured
+# **53**. The **shipped** build has the feature and the updater; the fast
+# scripting build does not, and says so instead of pretending the command
+# does not exist.
+emuterra-update = { path = "../emuterra-update", optional = true }
+# The transport — `std::net::TcpStream` and the standard library, and
+# **nothing else**: it adds **no package** to any closure and no megabyte to
+# the shipped binary.
+emuterra-update-http = { path = "../emuterra-update-http", optional = true }
+
+[features]
+default = []
+# The `known-hosts` and `password` commands. Named after what they are: the
+# trust store (the host keys) and the credential store.
+trust = [
+    "dep:emuterra-core",
+    "dep:emuterra-secrets",
+    "dep:emuterra-transfer",
+    "dep:emuterra-sshfs",
+    "dep:emuterra-parallel",
+    "dep:emuterra-update",
+    "dep:emuterra-update-http",
+    "dep:emuterra-tunnels",
+    "dep:tokio",
+]
+# The `ai` commands — `emt ai key set|ls|rm`.
+#
+# It **implies `trust`**, and the reason is the store: the AI's key lives in
+# the **credential store** — the OS keyring, or the vault file where the
+# machine has none — and the store's module and the reader that asks for the
+# key are behind `trust`. The two halves are one thing: a key in a different
+# store than the passwords would be a key nobody finds.
+ai = ["dep:emuterra-ai", "trust"]
+
+[dev-dependencies]
+# The **Windows pseudoconsole** for the tests that drive the program under a
+# terminal (`tests/askpass.rs`, `tests/ssh.rs`, `tests/serial.rs`): they start
+# the command line under a pty and read what it wrote.
+#
+# The **dev** edge is what carries the `conpty` feature: the product's own
+# build takes the terminal half only, and the tests take the pseudoconsole as
+# well. The budget is measured on the product's closure
+# (`cargo tree --edges normal`), and a dev-dependency is not in it.
+emuterra-ptyx = { path = "../emuterra-ptyx", features = ["conpty"] }
+# The **real window** and the **renderer** are **out** of this list. The two IPC test modules
+# that needed them — the commands and the round trip — were the only reason `emuterra-ui`
+# (and with it `wgpu`) sat in the **dev** graph of the command line, and both modules test
+# the **window's** IPC side: they live in the window's own package now
+# (`crates/emuterra-ui/tests/ipc_commands.rs`, `crates/emuterra-ui/tests/ipc_round_trip.rs`),
+# so `cargo test -p emuterra-cli --test integration` builds no renderer.
+#
+# What did **not** move: the GUI ↔ CLI parity test (`tests/cli.rs`) stays here and still
+# starts the **real binaries**. The **fixture's key**: a real ed25519 private key on disk,
+# because the fingerprint `emt show` prints is a SHA-256 over the key's own bytes.
+#
+# **Dev-only**, so the product's closure does not move: `cargo tree --edges
+# normal` does not see a dev-dependency, and the budget
+# (`crates/emuterra-cli/tests/budget.rs`) is measured on that closure.
+#
+# The **same** edge the fixture server below uses — a package may dev-depend
+# on it with the feature on, and a dev-dependency is not in a product's
+# closure.
+tempfile = "3"
+
+# The fixture SSH server for `tests/known_hosts.rs`: a real `russh::server`, a
+# real key exchange and a counter of the authentication requests it received —
+# which is how "the key was fetched **before** any credential was sent" is
+# measured rather than argued. The same `test-support` trick `emuterra-core`
+# uses: a package may dev-depend on **itself** with the feature on, and a
+# dev-dependency is not in a product's closure (`--edges normal`).
+emuterra-sshcore = { path = "../emuterra-sshcore", features = ["test-support"] }
+# The in-memory secret store, for `tests/password.rs`: the real keyring is a
+# side effect on the user's machine, and a test that touched it would be a test
+# that changes the world.
+emuterra-secrets = { path = "../emuterra-secrets" }
+# The **in-process SFTP server**, behind its own `test-support` feature: the
+# fixture SSH server of `emuterra-sshcore` serves it over the channel's
+# stream, so the test of `emt put` and `emt get` proves the whole
+# way — a real SSH connection, a real channel and a real protocol — without a
+# host and without a network.
+#
+# Dev-only: a dev-dependency is not in a product's closure
+# (`cargo tree --edges normal` does not see it).
+emuterra-sshfs = { path = "../emuterra-sshfs", features = ["test-support"] }
+# `tokio` with `macros` and `net`, for the fixture's listener — dev-only, for
+# the same reason `emuterra-core` keeps its own `tokio` features out of
+# `[dependencies]`.
+tokio = { version = "1.53.3", features = ["macros", "net", "rt-multi-thread", "time"] }
+
+# The **log** the password must not reach: the test reads a real `tracing`
+# subscriber's buffer and proves the marker is not in it.
+#
+# **Dev-only, and no package enters any closure**: `tracing` is already in
+# `Cargo.lock` through `emuterra-core` and `emuterra-sshcore`, and
+# `cargo tree --edges normal` does not see a dev-dependency.
+tracing = "0.1"
+# The **updater's** tests sign their own manifests, so that the check can be
+# proved against a signature the test made: `ed25519-dalek` signs, `blake2` is
+# the hash minisign's pre-hashed mode signs over, and `base64` is minisign's
+# own encoding.
+#
+# All three are already in `Cargo.lock` — the tests add **no package** — and
+# they are **dev**-dependencies, so the product's closure does not move.
+base64 = "0.22"
+blake2 = "0.11"
+ed25519-dalek = "3"
+# The **hash of the file that came down**, for `tests/real_host.rs`: the tests
+# that put the real binary against a real `sshd` compare what arrived with the
+# hash the **server itself** computes (`sha256sum` on the host), and the two
+# sides must not share a line of code — so the local half needs a SHA-256 of
+# its own.
+#
+# `sha2` is already in `Cargo.lock` through `emuterra-update`, so the tests add
+# **no package**, and a dev-dependency is not in a product's closure
+# (`cargo tree --edges normal` does not see it) — the budget in
+# `tests/budget.rs` does not move.
+sha2 = "0.11"
+# The updater's own types, for the tests that come through its seam: the
+# transport trait and the public key. Both crates are **workspace members**,
+# so this adds **no package** to `Cargo.lock`, and a dev-dependency is not in
+# a product's closure (`--edges normal` does not see it).
+emuterra-update = { path = "../emuterra-update" }
+emuterra-update-http = { path = "../emuterra-update-http" }
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+# The **icon in the executable**: the test reads the built binary's PE
+# resource directory and says whether the icon group is there.
+[[test]]
+name = "exe_icon"
+path = "tests/exe_icon.rs"
+
+# Own process: it asserts the process-global keepalive, which every other
+# settings load in the integration binary rewrites concurrently.
+[[test]]
+name = "keepalive_settings"
+path = "tests/keepalive_settings.rs"
+
+[[test]]
+name = "known_hosts"
+path = "tests/known_hosts.rs"
+
+[[test]]
+name = "ai"
+path = "tests/ai.rs"
+
+[[test]]
+name = "shell_integration"
+path = "tests/shell_integration.rs"
+
+[[test]]
+name = "key_install"
+path = "tests/key_install.rs"
+
+[[test]]
+name = "open_close_loop"
+path = "tests/open_close_loop.rs"
+
+# The `cli_show_warm` gate keeps a **process of its own**: it measures the
+# **CPU time** of the command's work, and the CPU time of a process is the CPU
+# time of **every** test in it. A sibling test running in the same process
+# would put its own CPU into the number the bound reads.
+[[test]]
+name = "show_perf"
+path = "tests/show_perf.rs"

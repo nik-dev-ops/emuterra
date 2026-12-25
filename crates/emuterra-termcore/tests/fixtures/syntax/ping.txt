@@ -1,0 +1,13 @@
+PING web-1 (192.0.2.10) 56(84) bytes of data.
+64 bytes from 192.0.2.10: icmp_seq=1 ttl=64 time=0.412 ms
+64 bytes from 192.0.2.10: icmp_seq=2 ttl=64 time=0.508 ms
+64 bytes from 192.0.2.10: icmp_seq=3 ttl=64 time=0.455 ms
+
+--- web-1 ping statistics ---
+3 packets transmitted, 3 received, 0% packet loss, time 2002ms
+rtt min/avg/max/mdev = 0.412/0.458/0.508/0.044 ms
+PING db-1 (198.51.100.7) 56(84) bytes of data.
+64 bytes from 198.51.100.7: icmp_seq=1 ttl=63 time=1.204 ms
+
+--- db-1 ping statistics ---
+1 packets transmitted, 1 received, 0% packet loss, time 0ms

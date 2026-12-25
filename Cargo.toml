@@ -1,0 +1,183 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/emuterra-ai",
+    "crates/emuterra-parallel",
+    "crates/emuterra-core",
+    "crates/emuterra-cli",
+    "crates/emuterra-fsutil",
+    "crates/emuterra-ipc",
+    "crates/emuterra-secrets",
+    "crates/emuterra-session",
+    "crates/emuterra-macro",
+    "crates/emuterra-serial",
+    "crates/emuterra-sshconf",
+    "crates/emuterra-termcore",
+    "crates/emuterra-termgpu",
+    "crates/emuterra-ui",
+    "crates/emuterra-viewmodel",
+    "crates/emuterra-ptyx",
+    "crates/emuterra-sshcore",
+    "crates/emuterra-transfer",
+    "crates/emuterra-update",
+    "crates/emuterra-update-http",
+    "crates/emuterra-sshfs",
+    "crates/emuterra-tunnels",
+]
+
+# The reason is measurable, not stylistic: `cargo check --workspace --tests
+# --target x86_64-pc-windows-msvc` is one of our Windows verifications, and
+# pulling wgpu into the workspace would not make it impossible — only slow, and
+# unproven until somebody checks. Written down here so that it is not read as an
+# oversight.
+#
+# So wgpu was never the obstacle. `aws-lc-sys` is: it is C code reached through
+# `emuterra-sshcore`, plain `cc` is the Linux gcc, and a Windows build needs
+# `cargo-xwin` + `clang` + `llvm`. See `docs/contributing/building.md`.
+
+# The product name. `ci/rebrand.py` reads it and renames everything.
+[workspace.metadata.brand]
+name = "emuterra"
+display = "Emuterra"
+command = "emt"
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.99"
+license = "LicenseRef-Emuterra-EULA"
+publish = false
+
+# ## Three profiles for three different jobs
+#
+# That number is the price of every task's GUI proof, paid a dozen times a day.
+#
+# So the three jobs get three profiles, and the rule is one sentence:
+#
+# | profile | who builds it | what it is for |
+# |---|---|---|
+# | `dev` | every `cargo test`, `cargo check`, `cargo clippy` | fast, debuggable, overflow checks on |
+# | `release` | the tests' demos, `ci/gui-demo.sh`, `ci/win-gui-demo.sh`, `ci/measure.py` | optimised and **quick to rebuild** |
+# | `dist` | `.github/workflows/release.yml`, the budgets' binary-size rows | **the shipped artefact** |
+#
+# A budget measured on a different build than the one that ships is not a
+# measurement of the product, so every product number comes from `dist` and every
+# script that produces one names the profile it used.
+
+# ### `dev` — the loop
+#
+# `debug = "line-tables-only"` gives up DWARF's type and variable records and keeps
+# every `file:line`, which is what a backtrace is read for. It is the same setting
+# `ci.yml` had been passing in the environment since a **GitHub runner ran out of
+# disk** (`.github/workflows/ci.yml`, `CARGO_PROFILE_DEV_DEBUG`), so it is now in
+# the manifest where it belongs and the env var that duplicated it is gone.
+# Measured on the same tree: a single `emuterra-termgpu` test binary is
+# **140 275 440 B** with full debug info.
+#
+# `debug = false` was considered and rejected: a `#[should_panic]` with no
+# message and no line number is a debugging session instead of a one-line read,
+# and nothing in the loop pays for the megabytes that `line-tables-only` keeps
+# anyway.
+[profile.dev]
+debug = "line-tables-only"
+
+# **Dependencies are compiled optimised; the workspace's own crates are not.**
+#
+# `"*"` matches every package that is **not** a workspace member, so all eleven of
+# ours keep `opt-level = 0` and their overflow checks. What it buys: the tests that
+# spend their time *inside* wgpu, fontdue, resvg and image run those crates as
+# they ship rather than as they are debugged, and a `cargo build` after touching
+# one of our files no longer re-checks anything we do not own.
+#
+# The level is **2**, and the honest shape of the result is that almost all of
+# the win is *having* an optimised dependency rather than *which* level:
+# `bash ci/test.sh --no-fail-fast` on an idle machine, median of three,
+#
+#   opt-level 0 (nothing here)   109.3 s      <- what the workspace did before
+#   opt-level 1                   55.4 s      (-49 %)
+#   opt-level 2                   51.7 s      (-53 %, and -7 % on level 1)
+#
+# The cold build pays for it: 53.2 s -> 86.0 s from nothing, once per target
+# directory. Level 2 over level 1 is 7 % of the loop for a few seconds of a cold
+# build nobody waits for twice.
+[profile.dev.package."*"]
+opt-level = 2
+# **No debug information for dependencies**. Their line tables are never read in this
+# project's own tests, and they were most of every test executable: the `look` test is 79 MB
+# instead of 189 MB, so the hundred such executables of `cargo test -p emuterra-ui`, linked
+# in parallel, write and read less (the disk saturated at 100 % under them; the traffic
+# itself was not measured), and `target/` had grown to 204 GB. The workspace's own crates
+# keep `debug = "line-tables-only"` above, so a panic in our code still names its line. A
+# cold build of the whole `emuterra-ui` test tree took 59 s with this, so the cache is cheap
+# to rebuild.
+debug = false
+
+# ### `release` — optimised, and quick to rebuild
+#
+# `lto = "thin"` and `codegen-units = 16` instead of the fat LTO on one unit that
+# `dist` uses. Thin LTO still crosses every codegen unit, so the window's runtime
+# code is close to the shipped one, and it does not serialise the whole graph
+# behind one job. `strip`/`debug` are the dev-friendly ends: a demo that has to be
+# `gdb`-ed is worth the bytes.
+#
+# One line touched in `chrome.rs`, median of three runs on an idle machine:
+#
+# | | before (the `dist` settings) | `release` as it is now |
+# |---|---|---|
+# | `cargo build --release -p emuterra-ui --bin emuterra-gui` | 78.1 s | **16.9 s** |
+# | `cargo xwin build --release --target x86_64-pc-windows-msvc …` | 67.1 s | **15.4 s** |
+#
+# And the reason the shipped artefact cannot come from this profile: on the same
+# tree `release` is **93 256 016 B** where `dist` is **16 430 160 B** — the
+# profile is for running the program, not for handing it to somebody.
+#
+# `panic = "unwind"` is **not** `abort`, and deliberately so. `app.rs` wraps a
+# session open in `std::panic::catch_unwind`, and `crates/emuterra-ptyx/src/unix.rs`
+# says a `spawn` from a thread that blocks signals leaves the inherited mask in
+# the child, so the pty side is written on the assumption that the worker unwinds.
+# `abort` would turn one recoverable worker failure into the loss of every open
+# session and would let the compiler delete that `catch_unwind`.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+debug = "line-tables-only"
+strip = "none"
+panic = "unwind"
+
+# ### `dist` — the shipped artefact
+#
+# * `lto = "fat"` + `codegen-units = 1` — the window is nine crates of generic
+#   code inlined across the whole graph; sixteen units cannot see each other's
+#   inlining decisions at all, which is why this is one unit and not sixteen.
+# * `strip = "symbols"` + `debug = false` — the symbols are for the person reading
+#   a backtrace, and this artefact is not it. `release-debug` below gets them back.
+#
+#   cargo build --profile dist --workspace --target x86_64-unknown-linux-gnu
+#   cargo build --profile dist -p emuterra-cli            # -> target/dist/emt
+#   cargo build --profile dist -p emuterra-ui --bin emuterra-gui
+#
+# `panic` is inherited from `release` and is `unwind` for the reason above.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+debug = false
+
+# ### `release-debug` — the shipped artefact **with the symbols**
+#
+# It inherits **`dist`**, not `release`, so a profile built here is the shipping
+# program and not a near neighbour of it. Profiling a `release`-profile binary
+# measures thin LTO and sixteen codegen units, which is not what anybody ships.
+#
+#   cargo build --profile release-debug -p emuterra-ui --bin emuterra-gui
+#   gdb target/release-debug/emuterra-gui   # a backtrace names functions and lines
+#
+# `strip = "none"` is the point of the profile — `strip = "symbols"` in `dist` is
+# exactly what it removes — and `debug = 1` is line tables rather than the full `2`,
+# because full debug info on this graph is measured in gigabytes and a line number
+# is what a backtrace is read for.
+[profile.release-debug]
+inherits = "dist"
+debug = 1
+strip = "none"

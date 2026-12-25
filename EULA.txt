@@ -1,0 +1,21 @@
+DRAFT — NOT LEGAL ADVICE
+========================
+
+Emuterra — End User Licence Agreement (interim text)
+
+This is the interim licence text adopted on 2026-10-22 so that the project
+carries one licence everywhere. It is a DRAFT, it is NOT LEGAL ADVICE, and it
+is to be replaced by a reviewed agreement before the program is sold.
+
+1. Grant. The owner of Emuterra grants you a non-exclusive, non-transferable
+   right to install and use the program for your own work.
+2. Restrictions. You may not sell, sublicense or redistribute the program or
+   change its licence terms, and you may not remove this notice.
+3. Third-party components. The program contains open-source components under
+   their own licences, listed in THIRD-PARTY-NOTICES.txt. Those licences apply
+   to those components, not to the program as a whole.
+4. No warranty. The program is provided "as is", without warranty of any kind.
+5. Liability. To the extent the law allows, the owner is not liable for any
+   damage arising from the use of the program.
+
+The program is not published as a package (`publish = false` in every crate).

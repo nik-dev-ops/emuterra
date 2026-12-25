@@ -1,0 +1,94 @@
+[package]
+name = "emuterra-fuzz"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.99"
+license = "LicenseRef-Emuterra-EULA"
+# Explicit, not `license.workspace = true`: the `[workspace]` line below makes
+# this package **its own** workspace root (that is what keeps a nightly fuzz
+# build out of `cargo build --workspace`), so `workspace = true` inherits from a
+# root with no `[workspace.package]` and cargo refuses the manifest:
+#
+#     error inheriting `license` from workspace root manifest's
+#     `workspace.package.license` / `workspace.package.license` was not defined
+#
+# The value is the root's own licence (`Cargo.toml`, `[workspace.package]`).
+publish = false
+
+# Deliberately **outside** the workspace: a fuzz build needs a nightly toolchain
+# and sanitizers, and it must not enter `cargo build --workspace` nor
+# `cargo check --workspace --target x86_64-pc-windows-msvc`, which is what
+# verifies Windows.
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+# The SCP `ls` parser and the shell quoting.
+emuterra-core = { path = "../crates/emuterra-core" }
+emuterra-sshconf = { path = "../crates/emuterra-sshconf" }
+emuterra-fsutil = { path = "../crates/emuterra-fsutil" }
+# The SFTP codec. The crate takes a **byte stream** and depends on nothing
+# but the settings schema, so the fuzz build stays small.
+emuterra-sshfs = { path = "../crates/emuterra-sshfs" }
+# The SOCKS5 codec. The crate is sans-IO — the model, the state machine and
+# the codec — so the fuzz build stays small and the codec can be thrown
+# bytes with no runtime at all.
+emuterra-tunnels = { path = "../crates/emuterra-tunnels" }
+# The kitty/iTerm2 image parser. The parser is in the sans-IO terminal core, so
+# the fuzz build gets the parser and its three small dependencies (`vte`,
+# `unicode-width`, `unicode-segmentation`) and no GPU, no `image` crate and no
+# window.
+emuterra-termcore = { path = "../crates/emuterra-termcore" }
+tempfile = "3"
+
+[[bin]]
+name = "fuzz_sshconf"
+path = "fuzz_targets/fuzz_sshconf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_sftp"
+path = "fuzz_targets/fuzz_sftp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_socks"
+path = "fuzz_targets/fuzz_socks.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_kitty_graphics"
+path = "fuzz_targets/fuzz_kitty_graphics.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_scp_ls"
+path = "fuzz_targets/fuzz_scp_ls.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_scp_proto"
+path = "fuzz_targets/fuzz_scp_proto.rs"
+test = false
+doc = false
+
+# The **terminal parser and the grid**. The bytes are the ones a remote host
+# sends, and the parser is the first thing that sees them — the crate is
+# sans-IO, so the target needs no window and no GPU.
+[[bin]]
+name = "fuzz_grid"
+path = "fuzz_targets/fuzz_grid.rs"
+test = false
+doc = false

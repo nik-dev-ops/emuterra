@@ -1,0 +1,13 @@
+# The v2 file after unsupported controls are retired from the base settings
+# and every profile; unrelated keys survive each migration.
+schema = 3
+
+[transfer]
+max_files = 8
+my_unknown = 1
+
+[profiles.wan.transfer]
+max_files = 12
+
+[links]
+host = "192.0.2.10"

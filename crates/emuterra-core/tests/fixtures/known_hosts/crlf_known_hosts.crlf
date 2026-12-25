@@ -1,0 +1,6 @@
+# CRLF fixture: every line of this file ends CRLF, which is the thing under test.
+# Marked binary in .gitattributes, because `* text=auto eol=lf` strips every CR
+# on the way into the index and the committed bytes stop being the fixture.
+
+crlf.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFdAQWWMqKSDWQzdvJgnmNMsMntDyYLXKHT2uiV2PYxS windows-editor
+   

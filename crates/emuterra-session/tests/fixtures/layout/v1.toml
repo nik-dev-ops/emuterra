@@ -1,0 +1,31 @@
+schema = 1
+
+[[windows]]
+
+[[windows.tabs]]
+focused = 1
+
+[windows.tabs.tree.split]
+axis = "vertical"
+ratio = 0.5
+
+[windows.tabs.tree.split.a.leaf]
+title = "shell"
+
+[windows.tabs.tree.split.a.leaf.origin.local]
+program = "bash"
+
+[windows.tabs.tree.split.b.leaf]
+title = "web-1"
+
+[windows.tabs.tree.split.b.leaf.origin.host]
+name = "web-1"
+
+[[windows.tabs]]
+focused = 0
+
+[windows.tabs.tree.leaf]
+title = "db-1"
+
+[windows.tabs.tree.leaf.origin.host]
+name = "db-1"

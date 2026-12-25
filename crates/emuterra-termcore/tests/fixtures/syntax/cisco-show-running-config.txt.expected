@@ -1,0 +1,34 @@
+0 0 22 Cyan Building configuration
+2 0 21 Cyan Current configuration
+3 0 1 Blue !
+5 0 7 Magenta service
+5 19 24 Cyan debug
+6 0 1 Blue !
+8 0 1 Blue !
+9 0 9 Magenta interface
+9 10 28 Yellow GigabitEthernet0/0
+11 1 11 Cyan ip address
+11 12 23 Yellow 203.0.113.1
+13 0 1 Blue !
+14 0 9 Magenta interface
+14 10 28 Yellow GigabitEthernet0/1
+16 4 14 Cyan ip address
+17 1 9 Red shutdown
+18 0 1 Blue !
+19 0 9 Magenta interface
+19 10 28 Yellow GigabitEthernet0/2
+20 1 12 Green no shutdown
+21 0 1 Blue !
+22 0 9 Magenta interface
+22 10 16 Yellow Vlan10
+23 1 11 Cyan ip address
+23 12 24 Yellow 198.51.100.1
+24 0 1 Blue !
+26 9 18 Yellow 192.0.2.0
+27 0 1 Blue !
+28 0 2 Cyan ip
+28 3 8 Cyan route
+28 25 36 Yellow 203.0.113.2
+29 0 1 Blue !
+31 1 8 Magenta logging
+35 0 1 Blue !

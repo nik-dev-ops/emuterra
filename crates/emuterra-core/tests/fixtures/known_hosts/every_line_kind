@@ -1,0 +1,15 @@
+# emuterra known_hosts fixture: one line of every kind the parser keeps.
+# Generated for crates/emuterra-core/tests/known_hosts.rs - see README.md
+# for the ssh-keygen commands that made the keys and the hashed file.
+
+host.example.com,alias.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFdAQWWMqKSDWQzdvJgnmNMsMntDyYLXKHT2uiV2PYxS user@workstation
+changed.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFdAQWWMqKSDWQzdvJgnmNMsMntDyYLXKHT2uiV2PYxS replaced-2026-09-01
+[alt.example.com]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFdAQWWMqKSDWQzdvJgnmNMsMntDyYLXKHT2uiV2PYxS
+!denied.example.com,allowed.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILnY7NvhOb/5Hwhng2FyYiAgAynPvCLJjzxLJ9woIBz7
+*.wild.example.com,!secret.wild.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILnY7NvhOb/5Hwhng2FyYiAgAynPvCLJjzxLJ9woIBz7
+q?.question.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILnY7NvhOb/5Hwhng2FyYiAgAynPvCLJjzxLJ9woIBz7
+@revoked revoked.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILneNPr4tuFwt5yaXEZe7S/2gGBbsxU3QNA2IDDabVLP revoked-2026-10-19
+@cert-authority ca.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKkN0dFil5kw9/B0IN1P/eJ+U065UUM5D68W56F15rfH
+@unheard-of mystery.example.com not-a-public-key
+this line is not an entry at all
+   

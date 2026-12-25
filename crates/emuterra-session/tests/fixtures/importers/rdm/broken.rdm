@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by hand for the importer tests: a file that is
+     **not** well-formed XML, so the reader has to name the file and the line
+     instead of panicking. -->
+<ArrayOfConnection>
+  <Connection>
+    <Name>web-1</Name>
+    <Host>192.0.2.10</Host>
+  </Connection>
+</ArrayOfConnection

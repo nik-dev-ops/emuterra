@@ -1,0 +1,22 @@
+0 0 9 Green #!/bin/sh
+1 0 47 Green # Deploy the front end on web-1 and restart it.
+8 0 2 Magenta if
+8 11 19 Yellow $APP_DIR
+8 24 28 Magenta then
+9 4 8 Cyan echo
+9 17 25 Yellow $APP_DIR
+11 0 2 Magenta fi
+13 0 3 Magenta for
+14 4 6 Magenta if
+14 18 23 Yellow $host
+14 26 35 Blue /dev/null
+14 42 46 Magenta then
+15 8 12 Cyan echo
+15 18 23 Yellow $host
+16 4 8 Magenta else
+17 8 12 Cyan echo
+17 23 28 Yellow $host
+18 4 6 Magenta fi
+19 0 4 Magenta done
+21 28 36 Yellow $APP_DIR
+23 0 6 Cyan printf

@@ -1,0 +1,9 @@
+schema = 1
+
+[[windows]]
+
+[[windows.tabs]]
+focused = 0
+
+[windows.tabs.tree.leaf]
+title = "a pane whose origin is not there

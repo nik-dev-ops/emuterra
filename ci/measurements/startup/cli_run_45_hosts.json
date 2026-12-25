@@ -1,0 +1,10 @@
+{
+  "id": "cli_run_45_hosts",
+  "unit": "s",
+  "candidate": 0.065,
+  "baseline": 0.074,
+  "date": "2026-11-12",
+  "hosts": 45,
+  "runs": 5,
+  "parallel": 8
+}

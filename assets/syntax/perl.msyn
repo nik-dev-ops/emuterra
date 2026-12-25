@@ -1,0 +1,33 @@
+# The `perl` preset: colours for Perl.
+#
+# One `Key=Value` per line. Words match whole: letters, `_` and `-` are word
+# characters and digits are not.
+
+Name=perl
+UseRegex=0
+CaseSensitive=0
+
+# Underline: URLs, through the `Url` matcher.
+Underline=
+
+# Red: failures and the builtins that touch files.
+Red=binmode,carp,close,closedir,cluck,confess,croak,die,each,eof,exception,exists,exit,fatal,fileno,getc,keys,panic,printf,readdir,readline,readpipe,select,stack trace,stat,tell,telldir,tie,tied,unlink,untie,values,write
+
+# Green: completion words. `#` comments are a matcher.
+Green=completed,finished,passed
+
+# Yellow: operators and ordinary builtins.
+Yellow=and,bless,chdir,chomp,chop,chr,cmp,crypt,defined,delete,eq,err,find,ge,grep,gt,index,isn't numeric,join,lc,lcfirst,le,length,local,lt,map,missing,mkdir,my,ne,not,not numeric,open,or,ord,our,pack,pop,print,push,ref,rename,reverse,rindex,rmdir,shift,sort,splice,split,sprintf,substr,switch,uc,ucfirst,undef,undefined,uninitialized,unshift,use of uninitialized value,xor
+
+# Blue: special variables and compile-time names.
+Blue=STDERR,STDIN,__DATA__,__END__,__FILE__,__LINE__,__PACKAGE__,alarm,base,byte,fields,import,sigtrap,subs,vars,warnings
+
+# Magenta: keywords.
+Magenta=BEGIN,END,begin,check,continue,do,else,elsif,end,for,foreach,given,goto,if,init,last,next,package,redo,require,return,sub,unless,until,wantarray,while
+
+# Cyan: further builtins. Shell-style variables are a matcher.
+Cyan=abs,caller,hex,int,oct,say,scalar,sleep,sqrt
+Blinking=
+
+# EmuterraMatchers: URLs, variables, `#` comments and `use` before a module name.
+EmuterraMatchers=Url,ShellVar:Cyan,CommentLine,ModuleUse

@@ -1,0 +1,106 @@
+[package]
+name = "emuterra-sshfs"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The SFTP v3 protocol: the codec over a byte stream, the client and the file manager's model"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# **The crate takes a byte stream, not an SSH session**.
+#
+# A codec that depended on `russh` could not be tested without it, and every
+# byte of the protocol is something this project wants to own. So there is
+# no `emuterra-sshcore` here, and no `russh`.
+#
+# `tokio` is already in `Cargo.lock` (through `russh` and `emuterra-core`),
+# so this edge adds **no package** to any closure.
+#
+# The only other dependency is `emuterra-session`, the settings schema: the
+# packet bound, the pipeline depth and the request size are `transfer.*`
+# keys, and the schema is where every number lives. It is a **workspace
+# member**, so **no package enters `Cargo.lock`** through it.
+#
+# `crates/emuterra-sshfs/tests/codec.rs` reads this manifest and says so
+# (`the_crate_does_not_depend_on_the_ssh_stack`), so the rule is a check and
+# not a comment.
+[dependencies]
+emuterra-session = { path = "../emuterra-session" }
+# The local destination checks for downloads (no link or Windows reparse
+# point below the chosen root, and a final open that follows no link). A
+# workspace member with no dependencies, so no package enters any closure.
+emuterra-fsutil = { path = "../emuterra-fsutil" }
+# **The backend** is the implementation of the transfer engine's `Backend`
+# trait, so the edge to `emuterra-transfer` is here — and it is a **workspace
+# member**, so **no package enters `Cargo.lock`** through it.
+#
+# The edge is one way: `emuterra-transfer` is sans-IO and knows nothing about
+# SFTP, and this crate knows nothing about the engine's queue. The engine
+# decides *what* happens and this crate does it.
+emuterra-transfer = { path = "../emuterra-transfer" }
+tokio = { version = "1.53.3", features = ["io-util", "macros", "rt", "sync", "time"] }
+
+# `src/test_server.rs` — the in-process SFTP v3 server — is behind this
+# feature so that a test may raise it without a product ever carrying it. It
+# is never in a product's closure: only `[dev-dependencies]` ask for it.
+[features]
+test-support = []
+
+# A package may dev-depend on **itself**, and that is what lets
+# `tests/client.rs` reach the server that lives in the library: the edge
+# turns the feature on for the copy of this crate that the integration test
+# links against. It adds no package to any closure — the path is the same
+# package.
+[dev-dependencies]
+emuterra-sshfs = { path = ".", features = ["test-support"] }
+# The server serves a temporary directory, and the test needs one of its
+# own. `tempfile` is already in `Cargo.lock`.
+tempfile = "3"
+# **The loopback fixture of the two benchmarks**: the `russh` server of
+# `emuterra-sshcore` with the **SFTP subsystem** over it, and the client
+# that opens the channel. It is a **`[dev-dependencies]`** edge, so it is in
+# no product's closure — the crate itself still knows nothing about SSH,
+# which is why the edge is here and not in `[dependencies]`.
+#
+# The `test-support` feature turns on the fixture server of that crate; it
+# adds **no package**: `russh` and `tokio` are already in `Cargo.lock`
+# through this crate's own neighbours.
+emuterra-sshcore = { path = "../emuterra-sshcore", features = ["test-support"] }
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+# The fixture needs a **listener** (`net`) and a **multi-threaded** runtime
+# (`rt-multi-thread`), and the benchmark drives it from the main thread.
+# Both features are already on in `emuterra-sshcore`, so this adds no
+# package either.
+tokio = { version = "1.53.3", features = [
+    "io-util",
+    "macros",
+    "net",
+    "rt",
+    "rt-multi-thread",
+    "sync",
+    "time",
+] }
+
+# `harness = false` is **required**: with cargo's default `harness = true` a
+# file in `benches/` is run by libtest, which finds no `#[test]` function and
+# reports "running 0 tests … ok" — a **passing** run that never called the
+# `main` that `criterion_main!` generates. The tell is the word "tests" in
+# a benchmark's output.
+#
+# One file per benchmark, named after its row id in `docs/budgets.md`:
+# `ci/quality-gate.py` reads `criterion/<name>/new/estimates.json` and takes
+# the directory above `new/` as the id, so the two cannot drift apart.
+[[bench]]
+name = "sftp_list_10k_files"
+harness = false
+
+[[bench]]
+name = "sftp_copy_100mb_loopback"
+harness = false
+
+[[bench]]
+name = "sftp_backend_copy_16mb"
+harness = false

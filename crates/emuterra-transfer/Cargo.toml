@@ -1,0 +1,73 @@
+[package]
+name = "emuterra-transfer"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+description = "The sans-IO transfer engine: chunks, the memory account, retries and the journal"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# **Sans-IO**: a state machine fed events and the time. It never opens a
+# socket, never spawns a thread, never sleeps and never reads the clock — the
+# time is an argument. That is why there is no `tokio` here and no `russh`: an
+# async scheduler would put the scheduler's decisions behind `await` points a
+# test can only reach with real timing, which is exactly what the "escalation
+# and stabilisation" measurement cannot afford.
+#
+# The only dependency is `emuterra-session` — the settings schema, because
+# every number this crate uses comes from `settings.toml` and nowhere else.
+# `emuterra-fsutil` (the atomic write the journal uses) is allowed by the same
+# rule and arrived with the journal.
+#
+# `serde` and `serde_json` are the journal's **format**: both are in
+# `Cargo.lock` already (`emuterra-session` and `emuterra-cli` have them), so
+# **no package enters the lock** for the journal.
+#
+# `crates/emuterra-transfer/tests/chunks.rs` reads this manifest and says so
+# (`the_engine_crate_has_no_io_dependency`), so the rule is a check and not a
+# comment.
+[dependencies]
+emuterra-session = { path = "../emuterra-session" }
+emuterra-fsutil = { path = "../emuterra-fsutil" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# The two hash algorithms of the verification levels. **`blake3` is the one
+# package this crate is allowed to bring in**.
+#
+# `default-features = false`: the default feature is `std`, and the features
+# that would add **packages** — `rayon`, `mmap`, `neon` — are **not** default
+# and are not wanted. What is left is the portable implementation, which is
+# the one `no_std` targets get.
+#
+# `crc32fast` is **already in `Cargo.lock`** (it came with `flate2`), so the
+# second algorithm costs nothing. `xxh3` is **not** added: it would be a third
+# package for an algorithm that adds nothing `crc32` does not for corruption
+# detection, and it is removed from the schema's allowed values in the same
+# change.
+blake3 = { version = "1", default-features = false }
+crc32fast = "1"
+
+# `src/fake.rs` — the fake backend and the fake clock — is behind this
+# feature, so that it is in **no** product's closure: only a test asks for it.
+# The pattern is the one `emuterra-sshcore` uses: a package may dev-depend on
+# **itself**, and the edge turns the feature on for the copy of this crate
+# that `tests/engine.rs` links against. It adds no package to any closure —
+# the path is the same package.
+[features]
+test-support = []
+
+[dev-dependencies]
+# The journal's tests write into a temporary directory — every one of them,
+# so that no test of the developer's own machine touches a file of theirs.
+# `tempfile` is in `Cargo.lock` already.
+tempfile = "3"
+emuterra-transfer = { path = ".", features = ["test-support"] }
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"

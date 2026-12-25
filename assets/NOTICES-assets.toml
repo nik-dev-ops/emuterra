@@ -1,0 +1,127 @@
+# The vendored assets — the files under `assets/` that are **not** crates.
+#
+# `cargo-about` cannot see these: they are files, not packages, and they travel
+# inside the binary with `include_bytes!`. This file is the hand-kept list of
+# them, and `ci/gen-notices.py` appends it to `THIRD-PARTY-NOTICES.txt`.
+#
+# ## The `scope` field, and why it is not decoration
+#
+# A licence file that covers nothing the customer receives is a licence shipped for nothing. The
+# honest form of that is a **stated scope**, checked by `ci/check-notices.py`:
+#
+# | `scope` | what it means | in the notices file? |
+# |---|---|---|
+# | `shipped` | the bytes are inside the binary (`include_bytes!`) | **yes** — the licence text is required |
+# | `repo` | the file is in the source distribution and is selectable, but it is **not** inside the binary | yes, marked as `repo` |
+# | `test` | the file is a test fixture; no customer receives it | **no** — and the check says so |
+#
+# The licences of the `repo` and `test` assets are still **stated** here, because
+# the source distribution carries the files and the licence travels with them.
+# What the check forbids is a licence that is shipped **silently** — every file
+# under `assets/` that is a licence must be declared here, and every declared
+# licence must cover at least one file that exists.
+#
+# ## The `files` entries may be a glob
+#
+# `assets/icons/*.svg` covers the whole icon set, which grows; the glob is
+# expanded when the notices file is written and when the check runs, and an
+# entry whose glob matches **nothing** is a finding — the same failure as a
+# licence file that covers no file at all.
+
+# ## The terminal's default face and the chrome's face
+#
+# Both are embedded in the binary with `include_bytes!` in
+# `crates/emuterra-ui/src/fonts.rs`, so a window drawn on a machine that has
+# never seen a font package still draws the intended typeface.
+
+[[asset]]
+name = "DejaVu Sans Mono"
+licence = "Bitstream Vera and DejaVu free licence (the text is the file's own)"
+licence_file = "assets/fonts/DejaVuSansMono-LICENSE.txt"
+scope = "shipped"
+files = [
+    "assets/fonts/DejaVuSansMono.ttf",
+    "assets/fonts/DejaVuSansMono-Bold.ttf",
+]
+
+[[asset]]
+name = "Inter"
+licence = "SIL Open Font License 1.1"
+licence_file = "assets/fonts/Inter-LICENSE.txt"
+scope = "shipped"
+files = [
+    "assets/fonts/Inter-Regular.ttf",
+    "assets/fonts/Inter-SemiBold.ttf",
+]
+
+# ## The terminal's default face
+#
+# **JetBrains Mono**, the 2.304 release, under the SIL Open Font License 1.1.
+# It is the face the window draws the terminal with by default, and it is
+# embedded in the binary with `include_bytes!` in
+# `crates/emuterra-ui/src/fonts.rs` — so a window drawn on a machine that has
+# never seen a font package still draws the intended typeface. The
+# provenance, the byte count and the SHA-256 are in `assets/fonts/README.md`.
+
+[[asset]]
+name = "JetBrains Mono"
+licence = "SIL Open Font License 1.1"
+licence_file = "assets/fonts/JetBrainsMono-LICENSE.txt"
+scope = "shipped"
+files = [
+    "assets/fonts/JetBrainsMono-Regular.ttf",
+    "assets/fonts/JetBrainsMono-Bold.ttf",
+]
+
+# ## The face that is bundled but not embedded
+#
+# Cascadia Mono was the default face; it is still bundled and still selectable
+# through `fontdb`, but it is **not** inside the binary — the files are in the
+# source distribution and in nothing that is installed. The scope says so, and
+# the notices file says so.
+
+[[asset]]
+name = "Cascadia Mono"
+licence = "SIL Open Font License 1.1"
+licence_file = "assets/fonts/CascadiaCode-LICENSE.txt"
+scope = "repo"
+files = [
+    "assets/fonts/CascadiaMono-Regular.ttf",
+    "assets/fonts/CascadiaMono-Bold.ttf",
+]
+
+# ## The test fixture — and the finding it settles
+#
+# `mono-test.ttf` is Liberation Mono, and it is the glyph-atlas tests' fixture:
+# the tests assert on **its** glyph ids and its coverage, so a face change
+# would move every one of them. `main.rs` does not read it (it used to, at run
+# time, from the build tree — that is why it was embedded instead).
+#
+# It is not shipped, so its licence is **not** in the notices file's shipped
+# part. It is declared here with `scope = "test"` so that the check can say
+# *why* the licence file is not shipped, instead of the file looking like a
+# stray (F7).
+
+[[asset]]
+name = "Liberation Mono (the glyph-atlas test fixture)"
+licence = "SIL Open Font License 1.1"
+licence_file = "assets/fonts/LiberationMono-LICENSE.txt"
+scope = "test"
+files = [
+    "assets/fonts/mono-test.ttf",
+]
+
+# ## The icon set
+#
+# Original Emuterra SVG icon family, under the MIT licence. The SVGs are
+# embedded in the native binary with `include_bytes!` in
+# `crates/emuterra-ui/src/icons.rs`.
+
+[[asset]]
+name = "Emuterra icon family"
+licence = "MIT (© 2026 Emuterra contributors)"
+licence_file = "assets/icons/LICENSE"
+scope = "shipped"
+files = [
+    "assets/icons/*.svg",
+]

@@ -1,0 +1,23 @@
+GigabitEthernet0/0 is up, line protocol is up
+  Hardware is ISR4331, address is 00:00:5e:00:53:0a (bia 00:00:5e:00:53:0a)
+  Description: uplink to web-1
+  Internet address is 203.0.113.1/30
+  MTU 1500 bytes, BW 1000000 Kbit/sec, DLY 10 usec,
+     reliability 255/255, txload 3/255, rxload 1/255
+  Encapsulation ARPA, loopback not set
+  Full Duplex, 1000Mbps, link type is auto, media type is RJ45
+  ARP type: ARPA, ARP Timeout 04:00:00
+GigabitEthernet0/1 is administratively down, line protocol is down
+  Hardware is ISR4331, address is 00:00:5e:00:53:0b (bia 00:00:5e:00:53:0b)
+  Description: reserved
+  Internet address is 192.0.2.1/30
+  MTU 1500 bytes, BW 1000000 Kbit/sec, DLY 10 usec,
+     reliability 255/255, txload 1/255, rxload 1/255
+Vlan10 is up, line protocol is up
+  Hardware is Ethernet, address is 00:00:5e:00:53:0c (bia 00:00:5e:00:53:0c)
+  Internet address is 198.51.100.1/24
+  MTU 1500 bytes, BW 1000000 Kbit/sec, DLY 10 usec,
+     reliability 255/255, txload 1/255, rxload 1/255
+Loopback0 is up, line protocol is up
+  Hardware is Loopback
+  Internet address is 192.0.2.9/32
