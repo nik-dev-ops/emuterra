@@ -1,6 +1,6 @@
 [package]
 name = "emuterra-viewmodel"
-version = "0.1.0-rc2"
+version = "0.1.0-rc3"
 description = "The window-independent view models: the file pane, the queue rows, the session tree, the counted sentences"
 edition = "2021"
 rust-version = "1.99"

@@ -6,6 +6,8 @@ All notable changes to Emuterra are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0-rc3] - 2026-12-25
+
 ### Added
 
 - **Close all** on the toolbar, in the **Terminal** menu and in a tab's menu
@@ -56,5 +58,6 @@ The first public pre-release, for Windows and Linux.
   show a warning when you start the installer.
 - The licence is an interim text.
 
-[Unreleased]: https://github.com/nik-dev-ops/emuterra/compare/v0.1.0-rc2...HEAD
+[Unreleased]: https://github.com/nik-dev-ops/emuterra/compare/v0.1.0-rc3...HEAD
+[0.1.0-rc3]: https://github.com/nik-dev-ops/emuterra/compare/v0.1.0-rc2...v0.1.0-rc3
 [0.1.0-rc2]: https://github.com/nik-dev-ops/emuterra/releases/tag/v0.1.0-rc2

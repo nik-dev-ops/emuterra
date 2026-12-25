@@ -2,7 +2,7 @@
 
 <!-- GENERATED FILE — do not edit it by hand.  -->
 
-All 488 settings keys, grouped by section, for `emt 0.1.0-rc2 (schema 3)`. Read a key with `emt config get <key>` and write it with `emt config set <key> <value>`.
+All 488 settings keys, grouped by section, for `emt 0.1.0-rc3 (schema 3)`. Read a key with `emt config get <key>` and write it with `emt config set <key> <value>`.
 
 ## The columns
 

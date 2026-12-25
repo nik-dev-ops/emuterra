@@ -7747,7 +7747,7 @@ not shipped: dispatch2 0.3.1 | an optional dependency that no feature selection 
 not shipped: displaydoc 0.2.7 | an optional dependency that no feature selection of this project enables: the lock carries it, and no build of this workspace links it
 not shipped: dtor 0.8.1 | an optional dependency that no feature selection of this project enables: the lock carries it, and no build of this workspace links it
 not shipped: emuterra-ai 0.1.0 | the project's own crate (a workspace member of this repository)
-not shipped: emuterra-cli 0.1.0-rc2 | the project's own crate (a workspace member of this repository)
+not shipped: emuterra-cli 0.1.0-rc3 | the project's own crate (a workspace member of this repository)
 not shipped: emuterra-core 0.1.0 | the project's own crate (a workspace member of this repository)
 not shipped: emuterra-fsutil 0.1.0 | the project's own crate (a workspace member of this repository)
 not shipped: emuterra-ipc 0.1.0 | the project's own crate (a workspace member of this repository)
@@ -7764,10 +7764,10 @@ not shipped: emuterra-termcore 0.1.0 | the project's own crate (a workspace memb
 not shipped: emuterra-termgpu 0.1.0 | the project's own crate (a workspace member of this repository)
 not shipped: emuterra-transfer 0.1.0 | the project's own crate (a workspace member of this repository)
 not shipped: emuterra-tunnels 0.1.0 | the project's own crate (a workspace member of this repository)
-not shipped: emuterra-ui 0.1.0-rc2 | the project's own crate (a workspace member of this repository)
+not shipped: emuterra-ui 0.1.0-rc3 | the project's own crate (a workspace member of this repository)
 not shipped: emuterra-update 0.1.0 | the project's own crate (a workspace member of this repository)
 not shipped: emuterra-update-http 0.1.0 | the project's own crate (a workspace member of this repository)
-not shipped: emuterra-viewmodel 0.1.0-rc2 | the project's own crate (a workspace member of this repository)
+not shipped: emuterra-viewmodel 0.1.0-rc3 | the project's own crate (a workspace member of this repository)
 not shipped: euclid 0.22.14 | an optional dependency that no feature selection of this project enables: the lock carries it, and no build of this workspace links it
 not shipped: form_urlencoded 1.2.2 | an optional dependency that no feature selection of this project enables: the lock carries it, and no build of this workspace links it
 not shipped: getrandom 0.2.17 | an optional dependency that no feature selection of this project enables: the lock carries it, and no build of this workspace links it

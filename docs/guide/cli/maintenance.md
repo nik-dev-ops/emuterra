@@ -6,7 +6,7 @@ Version and diagnostic information, crash reports, updates, licences and history
 
 ```console
 $ emt version
-emt 0.1.0-rc2 (sha <commit>, built unknown, russh 0.64.1, schema 3)
+emt 0.1.0-rc3 (sha <commit>, built unknown, russh 0.64.1, schema 3)
 ```
 
 `emt --version` prints the same facts. Include it in bug reports. `sha` and `built` show `unknown` when the build did not record them. `schema` is the settings file format. `--json` adds `platform` and `arch`.
@@ -29,7 +29,7 @@ Shows the build, settings in force and every file and directory the program uses
 
 ```console
 $ emt doctor
-emt 0.1.0-rc2 (…)
+emt 0.1.0-rc3 (…)
 platform: linux/x86_64
 renderer: auto
 credential store: auto

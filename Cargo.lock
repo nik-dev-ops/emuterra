@@ -1572,7 +1572,7 @@ dependencies = [
 
 [[package]]
 name = "emuterra-cli"
-version = "0.1.0-rc2"
+version = "0.1.0-rc3"
 dependencies = [
  "base64 0.22.1",
  "blake2",
@@ -1811,7 +1811,7 @@ dependencies = [
 
 [[package]]
 name = "emuterra-ui"
-version = "0.1.0-rc2"
+version = "0.1.0-rc3"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -1883,7 +1883,7 @@ dependencies = [
 
 [[package]]
 name = "emuterra-viewmodel"
-version = "0.1.0-rc2"
+version = "0.1.0-rc3"
 dependencies = [
  "emuterra-core",
  "emuterra-session",
