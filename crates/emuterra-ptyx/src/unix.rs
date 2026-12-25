@@ -230,7 +230,7 @@ impl Pty for UnixPty {
 
     fn foreground_command_line(&self) -> Option<Vec<String>> {
         // The foreground process-group leader is the direct child for the usual
-        // interactive ssh invocation. Only this Linux runtime metadata is read;
+        // interactive ssh invocation. Only the process's own arguments are read;
         // no SSH configuration or profile files are consulted.
         // SAFETY: `tcgetpgrp` reads the foreground group from this live PTY fd; it
         // takes no pointers and does not transfer ownership or mutate memory.
@@ -238,12 +238,7 @@ impl Pty for UnixPty {
         if pid <= 0 {
             return None;
         }
-        let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-        let args: Vec<String> = bytes
-            .split(|byte| *byte == 0)
-            .filter(|part| !part.is_empty())
-            .map(|part| String::from_utf8_lossy(part).into_owned())
-            .collect();
+        let args = command_line_of(pid)?;
         (!args.is_empty()).then_some(args)
     }
 
@@ -254,6 +249,78 @@ impl Pty for UnixPty {
             None
         }
     }
+}
+
+/// The arguments the process `pid` was started with.
+#[cfg(not(target_os = "macos"))]
+fn command_line_of(pid: libc::pid_t) -> Option<Vec<String>> {
+    let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    Some(
+        bytes
+            .split(|byte| *byte == 0)
+            .filter(|part| !part.is_empty())
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect(),
+    )
+}
+
+/// The arguments the process `pid` was started with. macOS has no `/proc`; the
+/// kernel answers `KERN_PROCARGS2` instead.
+#[cfg(target_os = "macos")]
+fn command_line_of(pid: libc::pid_t) -> Option<Vec<String>> {
+    let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mut size: libc::size_t = 0;
+    // SAFETY: `name` holds the three integers this request takes, a null
+    // buffer asks only for the size, and `size` is a live out-parameter.
+    let asked = unsafe {
+        libc::sysctl(
+            name.as_mut_ptr(),
+            3,
+            std::ptr::null_mut(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if asked != 0 || size == 0 {
+        return None;
+    }
+    let mut bytes = vec![0u8; size];
+    // SAFETY: as above, and `bytes` is writable for the `size` bytes the call
+    // is told about; the kernel writes back how many it filled.
+    let read = unsafe {
+        libc::sysctl(
+            name.as_mut_ptr(),
+            3,
+            bytes.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if read != 0 {
+        return None;
+    }
+    bytes.truncate(size);
+    parse_procargs(&bytes)
+}
+
+/// Reads a `KERN_PROCARGS2` answer: the argument count, the program's path,
+/// padding, the arguments and then the **environment**, which is never read.
+#[cfg(any(target_os = "macos", test))]
+fn parse_procargs(bytes: &[u8]) -> Option<Vec<String>> {
+    let (count, rest) = bytes.split_first_chunk::<4>()?;
+    let count = usize::try_from(i32::from_ne_bytes(*count)).ok()?;
+    let path_end = rest.iter().position(|byte| *byte == 0)?;
+    let after = &rest[path_end..];
+    let start = after.iter().position(|byte| *byte != 0)?;
+    Some(
+        after[start..]
+            .split(|byte| *byte == 0)
+            .take(count)
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect(),
+    )
 }
 
 /// Child side — the process under the pty.
@@ -1296,5 +1363,30 @@ pub(crate) mod terminal {
             }
             WATCH_ACTIVE.store(false, Ordering::SeqCst);
         }
+    }
+}
+
+#[cfg(test)]
+mod procargs_tests {
+    use super::parse_procargs;
+
+    #[test]
+    fn the_arguments_are_read_and_the_environment_is_not() {
+        let mut answer = 3i32.to_ne_bytes().to_vec();
+        answer.extend_from_slice(b"/usr/bin/ssh\0\0\0\0ssh\0-p2222\0deploy@web-1\0TOKEN=x\0");
+        assert_eq!(
+            parse_procargs(&answer),
+            Some(vec![
+                "ssh".to_string(),
+                "-p2222".to_string(),
+                "deploy@web-1".to_string()
+            ])
+        );
+    }
+
+    #[test]
+    fn a_short_answer_is_no_answer() {
+        assert_eq!(parse_procargs(&[1, 0]), None);
+        assert_eq!(parse_procargs(&1i32.to_ne_bytes()), None);
     }
 }
