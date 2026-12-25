@@ -198,7 +198,7 @@ emt sftp [OPTIONS] <HOST> [CMD]...
 
 | Argument | Description |
 |---|---|
-| `<HOST>` | The host — an alias from the ssh config |
+| `<HOST>` | The host — a saved host, an SSH config alias or `user@host` |
 | `[CMD]...` | The command to run, and its arguments |
 
 | Option | Description |
