@@ -20,6 +20,7 @@ All notable changes to Emuterra are listed here. The format follows
 - **Password sign-in with an empty SSH agent**: an agent that holds no keys, or cannot be opened, no longer ends the sign-in. The next method, such as the password, is tried.
 - **macOS**: the terminal's scrollbar can be dragged. The window's resize edge covered it.
 - **Touchpad**: a slow scroll moves the terminal. Its small steps were each rounded to nothing.
+- **Transfers**: a transfer that ends with its connection is shown as cancelled. Its row could stay *running*.
 
 ## [0.1.0-rc3] - 2026-12-25
 

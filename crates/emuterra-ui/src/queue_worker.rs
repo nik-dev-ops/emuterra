@@ -319,6 +319,8 @@ struct LatestRows {
     /// Progress cadence independent of lifecycle snapshots, which can arrive
     /// more often than the coalescing interval while a transfer is active.
     last_progress: Arc<Mutex<Option<std::time::Instant>>>,
+    /// Whether the worker was stopped. Read and set under `last`'s lock.
+    stopped: Arc<std::sync::atomic::AtomicBool>,
 }
 
 type LastRows = (Vec<QueueRow>, std::time::Instant);
@@ -331,14 +333,22 @@ impl LatestRows {
             generation: Arc::new(AtomicU64::new(0)),
             last: Arc::new(Mutex::new(None)),
             last_progress: Arc::new(Mutex::new(None)),
+            stopped: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 
     /// Publishes a snapshot — **replacing** the one before it — and answers
     /// the **generation** it is.
+    ///
+    /// After [`Self::cancel_unfinished`] a row that has not finished is published as
+    /// cancelled, whatever the caller saw. `last` stays locked until the snapshot is in
+    /// the slot, so an older one cannot land on top of a newer one.
     fn publish(&self, mut rows: Vec<QueueRow>) -> u64 {
         let now = std::time::Instant::now();
         let mut last = self.last.lock().unwrap_or_else(|error| error.into_inner());
+        if self.stopped.load(AtomicOrdering::SeqCst) {
+            cancel_rows(&mut rows);
+        }
         if let Some((previous, _published_at)) = last.as_ref() {
             preserve_live_progress(previous, &mut rows);
             if previous == &rows
@@ -358,7 +368,6 @@ impl LatestRows {
             }
         }
         *last = Some((rows.clone(), now));
-        drop(last);
         let generation = self.generation.fetch_add(1, AtomicOrdering::SeqCst) + 1;
         let mut slot = self.inner.lock().unwrap_or_else(|error| error.into_inner());
         *slot = Some((generation, rows));
@@ -402,31 +411,17 @@ impl LatestRows {
     /// task the engine still holds, and this is that answer in the row model:
     /// done and already-cancelled rows stay as they are, everything else ends
     /// cancelled.
+    ///
+    /// It holds for every later snapshot too: the thread is still running, and what it
+    /// saw before the stop can arrive after it.
     fn cancel_unfinished(&self) {
         let rows = {
             let last = self.last.lock().unwrap_or_else(|error| error.into_inner());
+            self.stopped.store(true, AtomicOrdering::SeqCst);
             let Some((rows, _)) = last.as_ref() else {
                 return;
             };
-            let mut rows = rows.clone();
-            let mut changed = false;
-            for row in &mut rows {
-                if !matches!(
-                    row.state,
-                    crate::transfer_queue::QueueState::Done
-                        | crate::transfer_queue::QueueState::Cancelled
-                ) {
-                    row.state = crate::transfer_queue::QueueState::Cancelled;
-                    if let Some(details) = row.details.as_mut() {
-                        details.eta_seconds = None;
-                    }
-                    changed = true;
-                }
-            }
-            if !changed {
-                return;
-            }
-            rows
+            rows.clone()
         };
         self.publish(rows);
     }
@@ -452,6 +447,21 @@ impl LatestRows {
                 Some(rows)
             }
             None => None,
+        }
+    }
+}
+
+/// Ends every row that is not done as **cancelled**.
+fn cancel_rows(rows: &mut [QueueRow]) {
+    for row in rows {
+        if !matches!(
+            row.state,
+            crate::transfer_queue::QueueState::Done | crate::transfer_queue::QueueState::Cancelled
+        ) {
+            row.state = crate::transfer_queue::QueueState::Cancelled;
+            if let Some(details) = row.details.as_mut() {
+                details.eta_seconds = None;
+            }
         }
     }
 }
@@ -1846,4 +1856,48 @@ fn drive_scp(
     }
     send_rows(&rows);
     from_worker.send(QueueEvent::Idle);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transfer_queue::QueueState;
+
+    fn a_row(state: QueueState, done: u64) -> QueueRow {
+        QueueRow {
+            id: 1,
+            name: "keep.bin".to_string(),
+            done,
+            total: 100,
+            state,
+            ascii: false,
+            note: None,
+            host: None,
+            details: None,
+        }
+    }
+
+    /// The thread of a stopped worker is not joined, so it can publish what it saw
+    /// **before** the stop after it. The window reads the rows once more and never
+    /// again: a row that said *running* there said so for good.
+    #[test]
+    fn a_late_snapshot_does_not_revive_a_stopped_transfer() {
+        let rows = LatestRows::new();
+        rows.publish(vec![a_row(QueueState::Running, 10)]);
+        rows.cancel_unfinished();
+        rows.publish(vec![a_row(QueueState::Running, 20)]);
+        let last = rows.take(&mut 0).expect("a snapshot");
+        assert_eq!(last[0].state, QueueState::Cancelled);
+    }
+
+    /// A transfer that did finish says so, even when the stop came first.
+    #[test]
+    fn a_late_snapshot_of_a_finished_transfer_is_kept() {
+        let rows = LatestRows::new();
+        rows.publish(vec![a_row(QueueState::Running, 10)]);
+        rows.cancel_unfinished();
+        rows.publish(vec![a_row(QueueState::Done, 100)]);
+        let last = rows.take(&mut 0).expect("a snapshot");
+        assert_eq!(last[0].state, QueueState::Done);
+    }
 }
