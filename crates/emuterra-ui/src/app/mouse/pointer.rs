@@ -3535,6 +3535,10 @@ impl TerminalApp {
         }
         let terminal_row = self.metrics.cell_height.max(1.0);
         let notches = crate::mouse::wheel_lines(delta, terminal_row);
+        let notches = match delta {
+            crate::mouse::WheelDelta::Lines(_) => notches,
+            crate::mouse::WheelDelta::Pixels(_) => self.whole_touchpad_lines(notches),
+        };
         if self.macro_recorder.is_some() && notches != 0.0 {
             if let Some((x, y)) = self.cursor {
                 let size = self.size_now();
@@ -3571,6 +3575,26 @@ impl TerminalApp {
         let tree_row = self.chrome.tree_row_pitch.max(1.0);
         let lines = crate::mouse::wheel_lines(delta, tree_row);
         lines != 0.0 && self.scroll_tree(lines)
+    }
+
+    /// The notches of a touchpad step that make **whole lines**; the rest waits for
+    /// the next step.
+    ///
+    /// macOS sends about a hundred small steps a second, most of them worth less than
+    /// half a line. Rounded one by one they were all nothing, and a slow finger did not
+    /// move the terminal. A finger that turns back starts from nothing.
+    fn whole_touchpad_lines(&mut self, notches: f32) -> f32 {
+        let per_notch = self.mouse.lines_per_notch();
+        if per_notch <= 0.0 {
+            return notches;
+        }
+        if notches * self.touchpad_rest < 0.0 {
+            self.touchpad_rest = 0.0;
+        }
+        let lines = self.touchpad_rest + notches * per_notch;
+        let whole = lines.trunc();
+        self.touchpad_rest = lines - whole;
+        whole / per_notch
     }
 }
 impl TerminalApp {

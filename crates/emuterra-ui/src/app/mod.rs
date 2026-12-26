@@ -2746,6 +2746,9 @@ pub struct TerminalApp {
     /// How far below the top of the session tree's thumb the button went down, so the
     /// thumb stays under the pointer where it was grabbed.
     tree_thumb_grab: f32,
+    /// The part of a line a touchpad has moved and the view has not, yet
+    /// ([`Self::whole_touchpad_lines`]).
+    touchpad_rest: f32,
 
     /// Which pane's cut a drag is moving, or `None` for the sidebar's edge.
     ///

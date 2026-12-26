@@ -306,6 +306,7 @@ impl TerminalApp {
             drag_from: None,
             drag_start_width: 0.0,
             tree_thumb_grab: 0.0,
+            touchpad_rest: 0.0,
             drag_split: None,
             drag_start_ratio: None,
             // `keyboard.broadcast_enter_only` is the schema's own default, read the way

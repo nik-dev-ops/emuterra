@@ -1297,6 +1297,45 @@ fn a_touchpad_goes_the_same_way_as_a_wheel() {
     assert_eq!(app.viewport_top(), 0, "the touchpad did not come back");
 }
 
+/// A **slow** touchpad scrolls as far as a fast one. macOS reports a finger's way in
+/// many small steps, each worth a fraction of a line: rounding every step on its own
+/// threw all of them away, and the terminal did not move at all.
+#[test]
+fn small_touchpad_steps_add_up_to_whole_lines() {
+    let mut app = an_app(a_clipboard());
+    give_the_app_a_frame(&mut app, SIZE);
+    let l = emuterra_ui::chrome::layout(SIZE, &app.chrome);
+    app.cursor = Some((l.terminal.x + 10.0, l.terminal.y + 10.0));
+
+    write_input(&mut app, b"seq 1 200\r\n");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while scrollback_len(&app) < 100 && std::time::Instant::now() < deadline {
+        app.tick();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(scrollback_len(&app) >= 100, "no scrollback to scroll");
+
+    // Ten rows of finger movement, a tenth of a row at a time.
+    let row = app.metrics.cell_height;
+    let lines = (10.0 * app.mouse.lines_per_notch()).round() as i64;
+    for _ in 0..100 {
+        app.on_wheel_delta(WheelDelta::Pixels(0.1 * row));
+    }
+    let up = app.viewport_top() as i64;
+    assert!(
+        (up - lines).abs() <= 1,
+        "a slow finger moved the view by {up} lines, and its way is worth {lines}"
+    );
+    for _ in 0..100 {
+        app.on_wheel_delta(WheelDelta::Pixels(-0.1 * row));
+    }
+    assert!(
+        app.viewport_top() <= 1,
+        "the same way back left the view at {}",
+        app.viewport_top()
+    );
+}
+
 /// A wheel over a terminal with **nothing to scroll back to** moves nothing — and
 /// above all not the session tree beside it. The terminal declines the notch because
 /// its history is empty, and that decline used to fall through to the tree, so the
