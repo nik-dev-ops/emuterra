@@ -802,3 +802,35 @@ fn a_cancelled_or_failed_task_is_not_resumable() {
     assert!(!JournalState::Failed.is_resumable());
     assert!(!JournalState::Done.is_resumable());
 }
+
+/// A write to one journal does not hold up a write to **another**. A forced write
+/// waits a tenth of a second and is then dropped, so one lock over every file lost the
+/// record of a journal nobody else was writing.
+#[test]
+fn a_busy_journal_does_not_hold_up_another_one() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let busy = dir.path().join("busy.json");
+    let free = dir.path().join("free.json");
+    let (entered, is_inside) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        JournalSink::new(busy, Duration::ZERO).transact(Instant::now(), true, |_| {
+            entered.send(()).expect("the test waits for this");
+            let _ = released.recv();
+            None
+        })
+    });
+    is_inside
+        .recv()
+        .expect("the first journal is being written");
+    let written = JournalSink::new(free, Duration::ZERO).try_transact(Instant::now(), true, Some);
+    release.send(()).expect("the holder is still there");
+    holder
+        .join()
+        .expect("the holder ends")
+        .expect("the holder had nothing to write");
+    assert!(
+        written.expect("the other journal can be written"),
+        "the write was dropped because another journal was busy"
+    );
+}

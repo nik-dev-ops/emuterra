@@ -70,6 +70,7 @@
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use emuterra_fsutil::{FileLock, LockOptions};
@@ -693,19 +694,29 @@ impl JournalSettings {
     }
 }
 
-/// The process's **one** lock over journal transactions.
-///
-/// Two threads of one program — two hosts' workers — are one writer to the
-/// file, and the `create_new` file lock below excludes **processes**; a
-/// process can hold it twice only through two threads that entered before
-/// the other saw the lock file, so the mutex is taken first and cheaply.
-/// It is one lock for every journal path on purpose: there is one journal
-/// per profile, the holds are microseconds, and two locks would be two
-/// chances to order them wrongly.
-static JOURNAL_PROCESS_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+/// The process locks over journal transactions, **one for each file**.
+type JournalLocks = std::collections::HashMap<PathBuf, Arc<Mutex<()>>>;
 
-fn journal_process_lock() -> &'static std::sync::Mutex<()> {
-    JOURNAL_PROCESS_LOCK.get_or_init(|| std::sync::Mutex::new(()))
+static JOURNAL_PROCESS_LOCKS: OnceLock<Mutex<JournalLocks>> = OnceLock::new();
+
+/// The process's lock over the journal at `path`.
+///
+/// Two threads of one program, such as two hosts' workers, take turns here first and
+/// cheaply; the file lock below it excludes other **processes**, and also covers one
+/// file reached by two spellings of its path.
+///
+/// Each file has its own lock because a hold lasts as long as the disk needs, and a
+/// forced write gives up after a tenth of a second: one lock over every file dropped
+/// records of a journal nobody else was writing. A transaction takes one of these
+/// locks and never two, so there is no order to get wrong.
+fn process_lock_of(path: &Path) -> Arc<Mutex<()>> {
+    let mut locks = JOURNAL_PROCESS_LOCKS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // A lock only the table holds is nobody's.
+    locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+    Arc::clone(locks.entry(path.to_path_buf()).or_default())
 }
 
 /// Merge one writer's snapshot into the journal found on disk.
@@ -853,7 +864,8 @@ impl JournalSink {
         if !force && !self.due(now) {
             return Ok(false);
         }
-        let _process = journal_process_lock()
+        let process = process_lock_of(&self.path);
+        let _process = process
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _file = FileLock::acquire_with(&self.path, LockOptions::from_schema_defaults())
@@ -889,8 +901,9 @@ impl JournalSink {
         // A forced lifecycle write (enqueue, pause/cancel, or final flush)
         // must beat the progress throttle.
         let wait_until = force.then(|| std::time::Instant::now() + Duration::from_millis(100));
+        let process = process_lock_of(&self.path);
         let _process = loop {
-            match journal_process_lock().try_lock() {
+            match process.try_lock() {
                 Ok(lock) => break lock,
                 Err(std::sync::TryLockError::Poisoned(error)) => break error.into_inner(),
                 Err(std::sync::TryLockError::WouldBlock)
@@ -992,7 +1005,8 @@ impl JournalSink {
         if self.foreign {
             return Ok(false);
         }
-        let _process = journal_process_lock()
+        let process = process_lock_of(&self.path);
+        let _process = process
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _file = FileLock::acquire_with(&self.path, LockOptions::from_schema_defaults())
@@ -1245,10 +1259,9 @@ mod tests {
         ));
         let _ = fs::remove_file(&path);
         let (held, release) = std::sync::mpsc::channel::<()>();
+        let lock = process_lock_of(&path);
         let holder = std::thread::spawn(move || {
-            let _guard = journal_process_lock()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             held.send(()).expect("the test waits for the holder");
             std::thread::sleep(Duration::from_millis(400));
         });
@@ -1290,16 +1303,10 @@ mod tests {
         let path = dir.join("transfers.json");
         fs::write(&path, b"{ not json").unwrap();
         let mut sink = JournalSink::new(&path, Duration::from_secs(0));
-        // Other tests share the process lock; retry until this write lands.
-        for _ in 0..200 {
-            if sink
-                .try_transact(Instant::now(), true, |_| Some(Journal::new()))
-                .expect("the write goes through")
-            {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        let written = sink
+            .try_transact(Instant::now(), true, |_| Some(Journal::new()))
+            .expect("the write goes through");
+        assert!(written, "nobody else writes this journal");
         let aside: Vec<_> = fs::read_dir(&dir)
             .unwrap()
             .flatten()
