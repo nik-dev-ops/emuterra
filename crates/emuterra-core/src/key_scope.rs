@@ -32,10 +32,14 @@
 //! is a fact on disk, so the checklist can be rebuilt from the files and the
 //! bookmarks at any time — closing and reopening a panel loses nothing.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use emuterra_session::bookmarks::{normalise_folder, Bookmark, BookmarkStore, FolderKey};
-use emuterra_sshconf::ResolvedHost;
+use emuterra_sshconf::diagnostics::Diagnostic;
+use emuterra_sshconf::{
+    glob_matches, Directive, IncludeLoader, Item, ResolveOpts, ResolvedHost, TokenCtx,
+};
 use emuterra_sshcore::keygen::KeyType;
 
 use crate::connect::{existing_identity_files, expand_identity};
@@ -263,6 +267,209 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
+    }
+}
+
+/// The file names OpenSSH offers for a host that names no `IdentityFile`.
+const DEFAULT_KEY_NAMES: [&str; 6] = [
+    "id_rsa",
+    "id_ecdsa",
+    "id_ecdsa_sk",
+    "id_ed25519",
+    "id_ed25519_sk",
+    "id_dsa",
+];
+
+/// Why a replaced private key file keeps its name although no saved host
+/// points at it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyHold {
+    /// The ssh config names it, at these places.
+    ConfigNames(Vec<String>),
+    /// These folders chose it as the key of their hosts.
+    FolderKey(Vec<String>),
+    /// It has a default name, so every host without an `IdentityFile` uses it.
+    DefaultName,
+    /// Who else uses it could not be read.
+    Unreadable(String),
+}
+
+impl KeyHold {
+    /// The word the command line's JSON carries.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            KeyHold::ConfigNames(_) => "ssh-config",
+            KeyHold::FolderKey(_) => "folder-key",
+            KeyHold::DefaultName => "default-name",
+            KeyHold::Unreadable(_) => "unreadable",
+        }
+    }
+
+    /// The reason in English, for the command line.
+    pub fn describe(&self) -> String {
+        match self {
+            KeyHold::ConfigNames(places) => {
+                format!("the ssh config names it ({})", places.join(", "))
+            }
+            KeyHold::FolderKey(folders) => {
+                format!("it is the chosen key of the folder {}", folders.join(", "))
+            }
+            KeyHold::DefaultName => {
+                "it has a default name, which every host without an IdentityFile uses".to_string()
+            }
+            KeyHold::Unreadable(problem) => {
+                format!("who else uses it cannot be checked: {problem}")
+            }
+        }
+    }
+}
+
+/// Whether `path` has one of the default names.
+pub fn has_default_name(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| {
+            DEFAULT_KEY_NAMES
+                .iter()
+                .any(|d| d.eq_ignore_ascii_case(name))
+        })
+}
+
+/// Whether any `IdentityFile` of the ssh config names `identity`: every block,
+/// included files too. A config that cannot be read holds the key.
+pub fn config_hold(ssh_config: &Path, identity: &Path) -> Option<KeyHold> {
+    match ssh_config.try_exists() {
+        Ok(false) => return None,
+        Ok(true) => {}
+        Err(e) => {
+            return Some(KeyHold::Unreadable(format!(
+                "{}: {e}",
+                ssh_config.display()
+            )))
+        }
+    }
+    let (config, _) = IncludeLoader::parse(ssh_config);
+    let mut walk = ConfigWalk {
+        ssh_dir: key_dir_of(ssh_config),
+        identity,
+        tokens: TokenCtx::from_env(),
+        seen: HashSet::new(),
+        places: Vec::new(),
+        problem: unreadable(&config.diagnostics),
+    };
+    walk.items(&config.stream, 0);
+    match walk.problem {
+        _ if !walk.places.is_empty() => Some(KeyHold::ConfigNames(walk.places)),
+        Some(problem) => Some(KeyHold::Unreadable(problem)),
+        None => None,
+    }
+}
+
+/// The first diagnostic that means a part of the config was not read.
+fn unreadable(diagnostics: &[Diagnostic]) -> Option<String> {
+    diagnostics.iter().find_map(|d| match d {
+        Diagnostic::UnreadableFile { path, error } => Some(format!("{}: {error}", path.display())),
+        Diagnostic::IncludeDepth { path, .. } => {
+            Some(format!("{}: included too deeply", path.display()))
+        }
+        _ => None,
+    })
+}
+
+struct ConfigWalk<'a> {
+    ssh_dir: PathBuf,
+    identity: &'a Path,
+    tokens: TokenCtx,
+    seen: HashSet<PathBuf>,
+    places: Vec<String>,
+    problem: Option<String>,
+}
+
+impl ConfigWalk<'_> {
+    fn items(&mut self, items: &[Item], depth: usize) {
+        let mut block = String::new();
+        for item in items {
+            match item {
+                Item::HostBegin { patterns, .. } => block = format!("Host {}", patterns.join(" ")),
+                Item::MatchBegin { .. } => block = "Match".to_string(),
+                Item::MatchEnd { .. } => block.clear(),
+                Item::Dir(d) if d.key.eq_ignore_ascii_case("IdentityFile") => {
+                    if self.names_identity(&d.value) {
+                        let at = format!("{}:{}", d.file.display(), d.line);
+                        self.places.push(if block.is_empty() {
+                            at
+                        } else {
+                            format!("{block}, {at}")
+                        });
+                    }
+                }
+                Item::Dir(d) if d.key.eq_ignore_ascii_case("Include") => self.include(d, depth),
+                _ => {}
+            }
+        }
+    }
+
+    fn include(&mut self, directive: &Directive, depth: usize) {
+        // A path that depends on the host cannot be followed for all of them.
+        let fixed = directive.value.replace("%d", "").replace("%u", "");
+        if fixed.contains('%') || fixed.contains("${") {
+            self.problem
+                .get_or_insert_with(|| format!("Include {} depends on the host", directive.value));
+            return;
+        }
+        let loader = IncludeLoader::new();
+        if depth >= loader.max_depth {
+            self.problem
+                .get_or_insert_with(|| format!("Include {}: too deep", directive.value));
+            return;
+        }
+        let (items, diagnostics) = loader.expand(
+            directive,
+            &self.tokens,
+            &ResolveOpts::new(self.ssh_dir.clone()),
+            &mut self.seen,
+            depth + 1,
+        );
+        if let Some(problem) = unreadable(&diagnostics) {
+            self.problem.get_or_insert(problem);
+        }
+        self.items(&items, depth + 1);
+    }
+
+    /// Whether one `IdentityFile` value can mean the key. A token that depends
+    /// on the host matches anything.
+    fn names_identity(&self, value: &str) -> bool {
+        let home = self.tokens.home.display().to_string();
+        let mut out = String::new();
+        let mut chars = value.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '%' => match chars.next() {
+                    Some('d') => out.push_str(&home),
+                    Some('u') => out.push_str(&self.tokens.local_user),
+                    Some('%') => out.push('%'),
+                    _ => out.push('*'),
+                },
+                '$' if chars.peek() == Some(&'{') => {
+                    chars.by_ref().find(|c| *c == '}');
+                    out.push('*');
+                }
+                c => out.push(c),
+            }
+        }
+        if let Some(rest) = out.strip_prefix('~') {
+            if rest.is_empty() || rest.starts_with(['/', '\\']) {
+                out = format!("{home}{rest}");
+            }
+        }
+        let out = out.strip_suffix(".pub").unwrap_or(&out);
+        let written = self.ssh_dir.join(out);
+        if out.contains('*') {
+            let flat = |p: &Path| p.to_string_lossy().replace('\\', "/");
+            glob_matches(&flat(&written), &flat(self.identity))
+        } else {
+            same_path(&written, self.identity)
+        }
     }
 }
 
@@ -494,6 +701,45 @@ mod tests {
             effective_key(Some(&KeyChoice::Group), None, None, KeyScope::Group),
             KeyTarget::Own,
             "a host in no folder has nobody to share a key with"
+        );
+    }
+
+    #[test]
+    fn the_config_is_read_through_includes_tokens_and_home() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let config = dir.path().join("config");
+        // Nothing is written under the home: the paths only have to be equal.
+        let home = emuterra_sshconf::home_dir().expect("a home");
+        let key = home.join(".ssh").join("no_such_key_for_this_test");
+        for line in [
+            "IdentityFile ~/.ssh/no_such_key_for_this_test",
+            "IdentityFile %d/.ssh/no_such_key_for_this_test",
+            "IdentityFile ~/.ssh/no_such_%h_for_this_test",
+        ] {
+            std::fs::write(&config, "Include extra.conf\n").expect("the config");
+            std::fs::write(dir.path().join("extra.conf"), format!("Host a\n {line}\n"))
+                .expect("the included file");
+            assert!(
+                matches!(config_hold(&config, &key), Some(KeyHold::ConfigNames(_))),
+                "{line}"
+            );
+        }
+        assert_eq!(config_hold(&config, &home.join("other_key")), None);
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_read_holds_the_key() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let config = dir.path().join("config");
+        std::fs::create_dir(&config).expect("a directory where the file should be");
+        assert!(matches!(
+            config_hold(&config, &dir.path().join("work_key")),
+            Some(KeyHold::Unreadable(_))
+        ));
+        assert_eq!(
+            config_hold(&dir.path().join("none"), &dir.path().join("work_key")),
+            None,
+            "no config names nothing"
         );
     }
 

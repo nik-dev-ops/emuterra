@@ -6,7 +6,7 @@
 //! ```text
 //! emt export --format emuterra|json|csv|xlsx|mxtsessions|mremoteng|putty <path>
 //!                 [--folder F] [--host NAME]… [--with-passwords [--plaintext]]
-//!                 [--passphrase-stdin] [--mremoteng-password-stdin] [--json]
+//!                 [--passphrase-stdin] [--mremoteng-password-stdin] [--force] [--json]
 //! ```
 //!
 //! The **same** command the window's *Sessions → Export sessions…* runs: the
@@ -69,6 +69,8 @@ pub struct ExportArgs<'a> {
     ///
     /// Without it the file uses mRemoteNG's default master password, which does not protect the contents.
     pub mremoteng_password_stdin: bool,
+    /// Replace a file that is already there
+    pub force: bool,
 }
 
 /// Runs the command and prints what it produced.
@@ -176,6 +178,17 @@ mod trust {
                     "✗ the {} format has no password field — export without passwords, \
                      or use --format emuterra\n",
                     format.label()
+                ),
+                EXIT_USAGE,
+            );
+        }
+
+        // An existing file is not replaced unless the person says so.
+        if !args.force && args.path.exists() {
+            return Output::fault(
+                format!(
+                    "✗ {} is already there — use --force to replace it\n",
+                    emuterra_session::display_path(args.path)
                 ),
                 EXIT_USAGE,
             );

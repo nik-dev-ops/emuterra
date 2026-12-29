@@ -184,6 +184,8 @@ mod sudo_dialog;
 mod sudo_switch;
 #[path = "../transfer_confirm.rs"]
 mod transfer_confirm;
+#[path = "../support/two_hosts.rs"]
+mod two_hosts;
 // The IPC's **bounded work**: the reads and the searches that run on the
 // window's tick.
 #[path = "../host_tree.rs"]

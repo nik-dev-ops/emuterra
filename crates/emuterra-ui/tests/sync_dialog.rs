@@ -473,3 +473,43 @@ fn the_panels_fields_are_the_panels_own() {
     assert_eq!(panel.source(), "/tmp/source");
     assert_eq!(panel.destination(), "/tmp/destination");
 }
+
+/// *Run* wears the danger look exactly when the shown plan removes files, and
+/// *Compare* stays the answer of `Enter`.
+#[test]
+fn run_is_marked_as_dangerous_when_the_plan_removes_files() {
+    use emuterra_ui::modal::{ButtonRole, ModalRow};
+    use emuterra_ui::sync_dialog::RUN;
+
+    let run = |panel: &SyncPanel| -> (ButtonRole, String) {
+        panel
+            .modal()
+            .rows
+            .iter()
+            .find_map(|row| match row {
+                ModalRow::Buttons { buttons, selected } => Some((
+                    buttons.iter().find(|button| button.key == RUN)?.role,
+                    buttons[*selected].key.clone(),
+                )),
+                _ => None,
+            })
+            .expect("the panel's buttons")
+    };
+    let fixture = Fixture::new();
+    let source = fixture.folder("source");
+    let destination = fixture.folder("destination");
+    fixture.write(&source, "new.txt", b"new");
+    fixture.write(&destination, "old.txt", b"old");
+    let mut panel = SyncPanel::new(
+        source.to_string_lossy().into_owned(),
+        destination.to_string_lossy().into_owned(),
+        algo(),
+        false,
+    );
+    panel.compare().expect("the comparison");
+    assert_eq!(run(&panel).0, ButtonRole::Primary);
+    panel.set_delete_extras(true).expect("the tick");
+    let (role, default) = run(&panel);
+    assert_eq!(role, ButtonRole::Danger);
+    assert_eq!(default, emuterra_ui::sync_dialog::COMPARE);
+}

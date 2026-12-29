@@ -38,43 +38,22 @@ impl TerminalApp {
             .iter()
             .filter(|q| q.batch_id == question.batch_id)
             .count();
-        let (local_is_source, name) = (
-            question.direction == emuterra_core::transfer::Direction::Upload,
-            question.name.clone(),
-        );
+        let name = question.name.clone();
         let zone = self.page_zone();
-        let side = |pane: &crate::file_pane::FilePane| -> String {
-            let entry = pane
-                .rows()
-                .iter()
-                .find(|row| row.entry.name == name)
-                .map(|row| &row.entry);
+        let side = |file: Option<crate::transfer_queue::FileFacts>| -> String {
             crate::conflict_dialog::describe(
-                entry.map(|e| e.size),
-                entry
-                    .and_then(|e| e.modified)
+                file.map(|file| file.size),
+                file.and_then(|file| file.modified)
                     .map(|seconds| crate::clock::from_unix_with(seconds, zone).date()),
             )
         };
-        let (source, destination) = if local_is_source {
-            (side(&tab.local), side(&tab.remote))
-        } else {
-            (side(&tab.remote), side(&tab.local))
-        };
         // *Resume* needs a file whose destination is shorter than its source.
-        let sizes = |pane: &crate::file_pane::FilePane| -> Option<u64> {
-            pane.rows()
-                .iter()
-                .find(|row| row.entry.name == name)
-                .map(|row| row.entry.size)
-        };
-        let (source_pane, destination_pane) = if local_is_source {
-            (&tab.local, &tab.remote)
-        } else {
-            (&tab.remote, &tab.local)
-        };
         let can_resume = !question.transfer.is_folder
-            && emuterra_viewmodel::queue::can_resume(sizes(source_pane), sizes(destination_pane));
+            && emuterra_viewmodel::queue::can_resume(
+                question.arriving.map(|file| file.size),
+                question.existing.map(|file| file.size),
+            );
+        let (source, destination) = (side(question.arriving), side(question.existing));
         let facts = crate::conflict_dialog::Facts {
             name,
             existing: destination,
@@ -120,7 +99,7 @@ impl TerminalApp {
     }
 
     /// A button in a transfer row, or the dock's *Clear done*.
-    pub(crate) fn files_row_action(&mut self, id: u64, action: crate::chrome::RowAction) {
+    pub fn files_row_action(&mut self, id: u64, action: crate::chrome::RowAction) {
         use crate::chrome::RowAction as A;
         if action == A::ClearDone {
             let cleared = self
@@ -141,6 +120,8 @@ impl TerminalApp {
         };
         if let Some(tab) = self.files.as_mut() {
             tab.chosen = Some(id);
+            // The row's own button: an offer chosen in the bar is not meant.
+            tab.chosen_offer = None;
         }
         match action {
             A::Pause => {
@@ -152,22 +133,7 @@ impl TerminalApp {
             A::Cancel => {
                 self.files_button(crate::file_ops_dialog::CANCEL);
             }
-            A::Retry | A::Restart => {
-                let plan = self
-                    .files
-                    .as_ref()
-                    .and_then(|tab| tab.retry_plan_for(&row.name));
-                if let Some((direction, transfer)) = plan {
-                    if let Some(tab) = self.files.as_mut() {
-                        tab.queue.remove(id);
-                        tab.prune_retry_plans();
-                    }
-                    if row.state.is_finished() {
-                        self.forget_queue_rows(&[id]);
-                    }
-                    self.enqueue_plan(vec![transfer], direction);
-                }
-            }
+            A::Retry | A::Restart => self.files_retry_row(&row),
             A::Remove => {
                 if row.state.is_finished() {
                     if let Some(tab) = self.files.as_mut() {
@@ -189,6 +155,108 @@ impl TerminalApp {
             A::ClearDone => {}
         }
         self.refresh_files_panel();
+    }
+
+    /// Repeats the transfer of `row`: the same source and destination, on a
+    /// session of the same host. Without one the row says so and nothing is
+    /// sent.
+    fn files_retry_row(&mut self, row: &crate::transfer_queue::QueueRow) {
+        let Some(plan) = self.retry_plan_of(row) else {
+            self.note = tr!("transfer-queue.retry-unavailable", "name" => &row.name);
+            return;
+        };
+        let Some(pane) = self.pane_for_host(plan.owner, &plan.host) else {
+            let sentence = tr!("transfer-queue.retry-session-gone", "host" => &plan.host);
+            if let Some(tab) = self.files.as_mut() {
+                for kept in tab.queue.rows_mut() {
+                    if kept.id == row.id {
+                        kept.note = Some(sentence.clone());
+                    }
+                }
+            }
+            self.note = sentence;
+            return;
+        };
+        let owner = self.panes.get(pane).map(|pane| pane.id);
+        let mut into = plan.destination;
+        if let Some(tab) = self.files.as_ref() {
+            // What the folder holds now, when it is the one on the screen.
+            let listed = match plan.direction {
+                emuterra_core::transfer::Direction::Upload => (self.sftp_owner == owner
+                    && tab.remote_path == into.folder)
+                    .then(|| tab.remote.entry_names()),
+                emuterra_core::transfer::Direction::Download => (tab.local_path
+                    == std::path::Path::new(&into.folder))
+                .then(|| tab.local.entry_names()),
+            };
+            into.names.extend(listed.unwrap_or_default());
+        }
+        if let Some(tab) = self.files.as_mut() {
+            tab.queue.remove(row.id);
+            tab.prune_retry_plans();
+        }
+        if row.state.is_finished() {
+            self.forget_queue_rows(&[row.id]);
+        }
+        self.enqueue_plan_into(Some(pane), vec![plan.transfer], plan.direction, Some(into));
+    }
+
+    /// What a retry of `row` has to repeat. A row of the engine names its own
+    /// files and host; a planned one has its plan kept.
+    fn retry_plan_of(
+        &self,
+        row: &crate::transfer_queue::QueueRow,
+    ) -> Option<crate::transfer_queue::RetryPlan> {
+        let tab = self.files.as_ref()?;
+        let (Some(details), Some(host)) = (row.details.as_ref(), row.host.as_ref()) else {
+            return tab.retry_plan_for(row.id);
+        };
+        let upload = details.upload?;
+        let folder = if upload {
+            match details.destination.rsplit_once('/') {
+                Some(("", _)) => "/".to_string(),
+                Some((folder, _)) => folder.to_string(),
+                None => String::new(),
+            }
+        } else {
+            std::path::Path::new(&details.destination)
+                .parent()
+                .map(|folder| folder.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        Some(crate::transfer_queue::RetryPlan {
+            id: row.id,
+            direction: if upload {
+                emuterra_core::transfer::Direction::Upload
+            } else {
+                emuterra_core::transfer::Direction::Download
+            },
+            transfer: crate::transfer_queue::PlannedTransfer {
+                source: details.source.clone(),
+                destination: details.destination.clone(),
+                is_folder: false,
+                files: None,
+            },
+            owner: None,
+            host: host.clone(),
+            destination: crate::transfer_queue::Destination::new(folder),
+        })
+    }
+
+    /// The pane a retry may use: a connected session of `host`, the one the
+    /// row was queued for when it is still that.
+    fn pane_for_host(&self, owner: Option<crate::pane_tree::PaneId>, host: &str) -> Option<usize> {
+        let usable = |index: &usize| {
+            self.panes.get(*index).is_some_and(|pane| {
+                pane.tab.connected
+                    && (pane.session.sync_channels().is_some()
+                        || self.queue_stream_opener.is_some())
+            }) && self.queue_identity(*index).0 == host
+        };
+        owner
+            .and_then(|owner| self.pane_index_of(owner))
+            .filter(usable)
+            .or_else(|| (0..self.panes.len()).find(usable))
     }
 
     /// Tells every queue worker to drop these **finished** rows: out of its

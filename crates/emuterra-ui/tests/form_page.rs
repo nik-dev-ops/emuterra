@@ -21,6 +21,7 @@
 //! a **pop-up** now, and this file proves both halves — the container's own
 //! rules, and the pop-ups.
 
+use emuterra_ui::file_dialog::{on_worker, FilePicker, Pick, PickHandle, PickRequest};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -966,12 +967,25 @@ fn the_pages_rows_are_targets_and_they_are_where_they_are_drawn() {
     );
 }
 
+/// A file picker the person closes without choosing.
+struct Cancels;
+
+impl FilePicker for Cancels {
+    fn pick_save(&self, _request: PickRequest) -> PickHandle {
+        on_worker(|| Ok(Pick::Cancelled))
+    }
+    fn pick_open(&self, _request: PickRequest) -> PickHandle {
+        on_worker(|| Ok(Pick::Cancelled))
+    }
+}
+
 /// The page's **buttons** are the panel's own buttons, and they answer the
 /// same way.
 #[test]
 fn the_pages_buttons_are_the_panels_own_buttons() {
     let dir = tempfile::tempdir().expect("a temporary directory");
-    let mut app = the_connect_page(&dir);
+    // The first button is *Browse…*: a test never opens the system's dialog.
+    let mut app = the_connect_page(&dir).with_file_picker(std::sync::Arc::new(Cancels));
 
     app.refresh_hits(SIZE);
     let map = app.hit_map();

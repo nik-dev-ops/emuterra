@@ -20,7 +20,7 @@ use emuterra_session::tr;
 
 use crate::chrome::{ChromeAction, TOOLBAR_ACTIONS};
 use crate::field::Field;
-use crate::menu_bar::MENUS;
+use crate::menu_bar::{Chord, MENUS};
 use crate::modal::{ListItem, Modal, ModalRow};
 
 /// The panel's title.
@@ -65,15 +65,43 @@ fn plain(text: &str) -> String {
     emuterra_session::i18n::split_marker(text).text
 }
 
+/// The actions no menu lists.
+const UNLISTED: [(&str, ChromeAction, Chord); 3] = [
+    (
+        "command-palette.find-in-scrollback",
+        ChromeAction::FindInScrollback,
+        Chord::Find,
+    ),
+    (
+        "context.reopen-closed-tab",
+        ChromeAction::ReopenClosedTab,
+        // The new-tab key reopens while there is a closed tab.
+        Chord::NewTab,
+    ),
+    (
+        "command-palette.broadcast",
+        ChromeAction::ToggleBroadcast,
+        Chord::Broadcast,
+    ),
+];
+
 /// Every built action, from the tables, de-duplicated by action.
 pub fn action_entries(bindings: &crate::app::Bindings) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::new();
     let mut push = |entry: Entry| {
         if matches!(
             entry.target,
-            Target::Action(ChromeAction::NotBuilt(_) | ChromeAction::OpenMenu)
-        ) || out.iter().any(|e| e.target == entry.target)
-        {
+            Target::Action(
+                ChromeAction::NotBuilt(_)
+                    | ChromeAction::OpenMenu
+                    | ChromeAction::ShowCommandPalette
+            )
+        ) {
+            return;
+        }
+        // A second name of an action already listed is searched, not repeated.
+        if let Some(listed) = out.iter_mut().find(|e| e.target == entry.target) {
+            listed.english = format!("{}\n{}\n{}", listed.english, entry.english, entry.label);
             return;
         }
         out.push(entry);
@@ -91,6 +119,18 @@ pub fn action_entries(bindings: &crate::app::Bindings) -> Vec<Entry> {
                 target: Target::Action(row.action),
             });
         }
+    }
+    for (key, action, chord) in UNLISTED {
+        push(Entry {
+            label: plain(&tr!(key)),
+            english: emuterra_session::i18n::english_text(key)
+                .map(|t| plain(&t))
+                .unwrap_or_default(),
+            chord: Some(chord.text(bindings)),
+            kind_label: tr!("command-palette.kind-action"),
+            detail: String::new(),
+            target: Target::Action(action),
+        });
     }
     for (key, action, _) in TOOLBAR_ACTIONS.iter() {
         push(Entry {

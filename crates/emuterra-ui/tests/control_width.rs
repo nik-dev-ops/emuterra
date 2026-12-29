@@ -266,11 +266,8 @@ fn a_numeric_field_is_narrower_than_a_text_field() {
 /// * the column is the widest label of the panel plus the layout's own gap —
 ///   the shape of a `minmax(96px, 150px)` column (clamped to 168..240), which is the
 ///   widest label too — and the field stands at its edge;
-/// * **every** field of a popup is the panel's **one** field width — the whole
-///   column — so the controls of a form stand on one straight edge. The *Port*
-///   field used to be a **number's** field (96 px) beside three text fields of
-///   twenty-four, and the select beside them was as wide as its longest
-///   option: three controls of three widths in one column.
+/// * a **number's** field is the short one (96 px), starting on the same edge
+///   as every other control of the column.
 #[test]
 fn popup_label_column_and_field_width_follow_the_form_rules() {
     let cfg = chrome_config();
@@ -302,8 +299,8 @@ fn popup_label_column_and_field_width_follow_the_form_rules() {
         None,
     );
     assert!(
-        (layout.field.w - (band.w - label_column)).abs() < 0.01,
-        "the number field is not the panel's one field width: {:?}",
+        (layout.field.w - 96.0 * cfg.scale).abs() < 0.01,
+        "the number field is not the short one: {:?}",
         layout.field
     );
     assert!(

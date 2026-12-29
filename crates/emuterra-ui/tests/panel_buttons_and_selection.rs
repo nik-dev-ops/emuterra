@@ -808,6 +808,7 @@ fn the_install_key_form_has_no_group_frame() {
         operation: emuterra_ui::rotate_dialog::Operation::Install,
         identity: None,
         default_target: emuterra_core::key_scope::KeyTarget::Own,
+        key_type: Default::default(),
         folder: None,
     };
     let modal = emuterra_ui::rotate_dialog::setup_modal(&facts);

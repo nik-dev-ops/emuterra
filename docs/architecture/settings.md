@@ -52,7 +52,7 @@ Which files hold secrets and how they are protected is described in the [securit
 
 ## Writing without losing changes
 
-Settings, bookmarks and presets are changed by read, modify and write under a lock file held for the whole cycle. The rule is: read under the lock or do not write. Public writers take the lock themselves; a batch of changes is one locked write.
+Settings, bookmarks and presets are changed by read, modify and write under a lock file held for the whole cycle. The rule is: read under the lock or do not write. Public writers take the lock themselves; a batch of changes is one locked write. A change that depends on what the file holds, such as adding one entry to a list, loads and saves under one lock.
 
 Writes are atomic. Bookmarks and presets keep numbered backups, `bookmarks.backup_count` of them. `emt bookmark restore` recovers from the newest backup that parses.
 

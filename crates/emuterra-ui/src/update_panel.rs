@@ -343,6 +343,7 @@ pub struct CheckOutcome {
 /// nothing.
 pub fn spawn_check(
     facts: &UpdateFacts,
+    record: Option<std::path::PathBuf>,
 ) -> Option<Receiver<Result<CheckOutcome, UpdateCheckError>>> {
     let server = facts.server.clone()?;
     if server.trim().is_empty() {
@@ -350,8 +351,15 @@ pub fn spawn_check(
     }
     let channel = facts.channel.clone();
     let (tx, rx) = std::sync::mpsc::channel();
+    // A check is remembered in the person's files; without them nobody is asked.
+    let Some(record) = record else {
+        let _ = tx.send(Err(UpdateCheckError::Refused {
+            reason: tr!("update-panel.no-record"),
+        }));
+        return Some(rx);
+    };
     std::thread::spawn(move || {
-        let _ = tx.send(check_now(&server, &channel));
+        let _ = tx.send(check_now(&server, &channel, record));
     });
     Some(rx)
 }
@@ -394,7 +402,11 @@ impl From<UpdateCheckError> for String {
 }
 
 /// The check itself — the fetch, the verification and the decision.
-fn check_now(server: &str, channel: &str) -> Result<CheckOutcome, UpdateCheckError> {
+fn check_now(
+    server: &str,
+    channel: &str,
+    record: std::path::PathBuf,
+) -> Result<CheckOutcome, UpdateCheckError> {
     let channel =
         emuterra_update::Channel::parse(channel).unwrap_or(emuterra_update::Channel::Stable);
     let settings = emuterra_update::UpdateSettings::new(server, channel, true, 24);
@@ -405,20 +417,19 @@ fn check_now(server: &str, channel: &str) -> Result<CheckOutcome, UpdateCheckErr
     })?;
     let target = emuterra_update::current_target();
     let transport = emuterra_update_http::HttpTransport::with_default_timeout();
-    let found =
-        emuterra_update::CheckLog::new(emuterra_session::Paths::resolve().update_check_file())
-            .check(
-                &transport,
-                &settings,
-                &current,
-                &target,
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs()),
-            )
-            .map_err(|e| UpdateCheckError::Refused {
-                reason: e.to_string(),
-            })?;
+    let found = emuterra_update::CheckLog::new(record)
+        .check(
+            &transport,
+            &settings,
+            &current,
+            &target,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+        )
+        .map_err(|e| UpdateCheckError::Refused {
+            reason: e.to_string(),
+        })?;
     let version = match &found.decision {
         emuterra_update::Decision::Update { version, .. } => Some(version.to_string()),
         _ => None,

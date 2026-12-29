@@ -24,8 +24,20 @@ use emuterra_ui::menu_bar;
 use emuterra_ui::tabs::TabKind;
 
 /// An application with the real settings and the real font.
+/// A folder of the test's own for the local pane to start in: a window has no
+/// home folder unless the program hands it one.
+fn local_start() -> String {
+    static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| tempfile::tempdir().expect("a temporary folder"))
+        .path()
+        .to_string_lossy()
+        .into_owned()
+}
+
 fn an_app() -> TerminalApp {
     let mut s = emuterra_session::Settings::default();
+    s.set("sftp.local_start_dir", &local_start())
+        .expect("a schema key");
     // These tests are about the queue: the confirmation form has its own tests.
     s.set("sftp.confirm_transfer", "false")
         .expect("a schema key");
@@ -2253,5 +2265,73 @@ fn f4_opens_the_local_file_for_editing() {
     assert_eq!(
         *opened.0.lock().expect("the list"),
         vec![dir.path().join("note.txt")]
+    );
+}
+
+/// The question describes the two files it was raised about, wherever the
+/// panes are browsed to afterwards.
+#[test]
+fn a_conflict_question_keeps_the_facts_of_its_own_files() {
+    use emuterra_ui::file_pane::Entry;
+
+    let mut app = an_app();
+    app.open_files_tab();
+    {
+        let tab = app.files_tab_mut().expect("the tab");
+        tab.remote_available = true;
+        tab.remote_path = "/srv".to_string();
+        tab.remote
+            .set_entries(vec![Entry::file("a.txt").with_size(10)]);
+        tab.local_path = std::path::PathBuf::from("/home/you");
+        tab.local
+            .set_entries(vec![Entry::file("a.txt").with_size(2048)]);
+        tab.local.move_cursor(0);
+    }
+    app.files_copy();
+    {
+        // Another folder, with other files of the same name.
+        let tab = app.files_tab_mut().expect("the tab");
+        tab.remote_path = "/elsewhere".to_string();
+        tab.remote
+            .set_entries(vec![Entry::file("a.txt").with_size(5000)]);
+        tab.local_path = std::path::PathBuf::from("/tmp/other");
+        tab.local
+            .set_entries(vec![Entry::file("a.txt").with_size(1)]);
+    }
+    app.tick();
+    let lines = app.modal_lines().join("\n");
+    for size in [10, 2048] {
+        let said = emuterra_ui::conflict_dialog::describe(Some(size), None);
+        assert!(lines.contains(&said), "{said:?} is not in {lines:?}");
+    }
+}
+
+/// A frame of the page formats the rows it shows, not the whole folders.
+#[test]
+fn a_frame_formats_only_the_rows_on_the_screen() {
+    use emuterra_ui::file_pane::Entry;
+
+    let mut app = an_app();
+    app.open_files_tab();
+    {
+        let tab = app.files_tab_mut().expect("the tab");
+        tab.remote_available = true;
+        tab.remote_path = "/srv".to_string();
+        let entries: Vec<Entry> = (0..50_000)
+            .map(|index| Entry::file(format!("file-{index}")).with_size(index))
+            .collect();
+        tab.remote.set_entries(entries.clone());
+        tab.local.set_entries(entries);
+    }
+    let count = |app: &mut emuterra_ui::app::TerminalApp| {
+        app.files_tab().expect("the tab").formatted_rows.get()
+    };
+    let before = count(&mut app);
+    let _ = app.frame_parts_for((1200, 800), false, "00:00:00");
+    let formatted = count(&mut app) - before;
+    assert!(formatted > 0, "the rows on the screen are formatted");
+    assert!(
+        formatted < 500,
+        "{formatted} rows were formatted for one frame"
     );
 }

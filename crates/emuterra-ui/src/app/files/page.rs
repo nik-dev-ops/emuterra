@@ -387,12 +387,16 @@ impl TerminalApp {
             .str_or_default("sftp.local_start_dir")
             .trim()
             .to_string();
-        let home = emuterra_sshconf::home_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+        // Without the person's directories there is no home folder to list.
+        let home = self
+            .state_paths
+            .as_ref()
+            .map(|_| emuterra_sshconf::home_dir().unwrap_or_else(|| std::path::PathBuf::from(".")));
         if start.is_empty() || start == "~" {
-            return home;
+            return home.unwrap_or_default();
         }
         if let Some(rest) = start.strip_prefix("~/") {
-            return home.join(rest);
+            return home.map(|home| home.join(rest)).unwrap_or_default();
         }
         std::path::PathBuf::from(start)
     }
@@ -403,7 +407,7 @@ impl TerminalApp {
     /// the window was killed is in it, and the person decides what happens to
     /// it. The window **offers** and does not decide.
     pub(crate) fn files_read_offer(&mut self) {
-        let path = emuterra_session::Paths::resolve().transfers_journal(&self.settings);
+        let path = self.journal_path();
         let journal = match emuterra_transfer::journal::load(&path, std::time::SystemTime::now()) {
             Ok(journal) => journal,
             // A journal that cannot be read is **no offer**: the page shows
@@ -425,11 +429,21 @@ impl TerminalApp {
     /// screen is not drawn, and the painter must not be able to show one the
     /// window does not believe in.
     pub fn files_page_model(&self) -> Option<crate::transfer_queue::FilesPage> {
+        let mut page = self.files_page_chrome()?;
+        let zone = self.page_zone();
+        self.files
+            .as_ref()?
+            .fill_page_rows(&mut page, zone, 0..usize::MAX, 0..usize::MAX);
+        Some(page)
+    }
+
+    /// The page's model without the folders' rows.
+    pub(crate) fn files_page_chrome(&self) -> Option<crate::transfer_queue::FilesPage> {
         if !self.files_page_is_shown() {
             return None;
         }
         let tab = self.files.as_ref()?;
-        let mut page = tab.page(self.files_elapsed(), self.page_zone());
+        let mut page = tab.page_without_rows(self.files_elapsed());
         page.speed_kib = self.queue_speed_kib();
         page.when_done = self
             .settings
@@ -506,15 +520,36 @@ impl TerminalApp {
     /// click map read it, so a row cannot be drawn at one place and clicked at
     /// another.
     pub fn files_page_layout(&self) -> Option<chrome::FilesPageLayout> {
-        let page = self.files_page_model()?;
-        let m = chrome::Measurer::new(&self.faces.ui, self.chrome.font_px);
+        let page = self.files_page_chrome()?;
         let l = chrome::layout(self.last_size, &self.chrome);
-        Some(chrome::files_page_layout(
-            l.terminal,
-            &self.chrome,
-            &m,
-            &page,
-        ))
+        Some(self.files_layout_of(&page, l.terminal))
+    }
+
+    fn files_layout_of(
+        &self,
+        page: &crate::transfer_queue::FilesPage,
+        band: chrome::Band,
+    ) -> chrome::FilesPageLayout {
+        let m = chrome::Measurer::new(&self.faces.ui, self.chrome.font_px);
+        chrome::files_page_layout(band, &self.chrome, &m, page)
+    }
+
+    /// The model and the layout of one frame over `band`: only the listing
+    /// rows the layout shows are formatted.
+    pub(crate) fn files_page_frame(
+        &self,
+        band: chrome::Band,
+    ) -> Option<(crate::transfer_queue::FilesPage, chrome::FilesPageLayout)> {
+        let mut page = self.files_page_chrome()?;
+        let layout = self.files_layout_of(&page, band);
+        let zone = self.page_zone();
+        self.files.as_ref()?.fill_page_rows(
+            &mut page,
+            zone,
+            layout.local_first..layout.local_first + layout.local_shown,
+            layout.remote_first..layout.remote_first + layout.remote_shown,
+        );
+        Some((page, layout))
     }
 
     /// The **zone** the page's dates are in.
@@ -2085,8 +2120,9 @@ impl TerminalApp {
             }
         } else {
             let old_path = crate::file_ops_dialog::join_remote(directory, current);
+            let owner = self.file_ops_owner.clone();
             self.close_file_ops();
-            self.ask_worker(|worker| worker.rename(&old_path, &target));
+            self.ask_worker(owner.as_ref(), |worker| worker.rename(&old_path, &target));
         }
     }
 
@@ -2117,6 +2153,28 @@ impl TerminalApp {
                         Err(why) => {
                             self.note = tr!("status.move-failed", "why" => &why);
                         }
+                    }
+                }
+                crate::local_files::LocalEvent::Removed { failures } => {
+                    changed = true;
+                    let why = failures
+                        .iter()
+                        .map(|(path, why)| format!("{}: {why}", path.display()))
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    if !failures.is_empty() {
+                        self.note = tr!("file-ops.local-delete-failed", "why" => &why);
+                    }
+                    // Read again whatever happened: part of a folder may be gone.
+                    if let Some(path) = self.files.as_ref().map(|tab| tab.local_path.clone()) {
+                        self.files_read_local(path);
+                    }
+                }
+                crate::local_files::LocalEvent::OriginalsRemoved { left } => {
+                    changed = true;
+                    self.say_originals(&left);
+                    if let Some(path) = self.files.as_ref().map(|tab| tab.local_path.clone()) {
+                        self.files_read_local(path);
                     }
                 }
                 crate::local_files::LocalEvent::Renamed {

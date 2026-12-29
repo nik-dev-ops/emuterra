@@ -403,3 +403,12 @@ fn an_app() -> emuterra_ui::TerminalApp {
         emuterra_ui::chrome::ChromeConfig::from_settings(&s),
     )
 }
+
+#[test]
+fn the_edit_session_window_names_its_session() {
+    let fixture = Fixture::new();
+    let clock = Arc::new(TestClock::new());
+    let mut app = an_app().with_host_source(source(&fixture, clock));
+    assert!(app.open_host_details(ALIAS), "the panel opens");
+    assert_eq!(app.modal_title(), format!("Edit session — {ALIAS}"));
+}

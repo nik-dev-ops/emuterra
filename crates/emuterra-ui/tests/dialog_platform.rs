@@ -405,3 +405,45 @@ fn the_caption_style_clears_minimise_and_maximise_when_fixed() {
     assert_eq!(resizable & WS_MINIMIZEBOX, 0);
     assert_eq!(resizable & WS_MAXIMIZEBOX, WS_MAXIMIZEBOX);
 }
+
+/// A size is kept in proportion to the display it opens on; an entry without a
+/// scale keeps its pixels.
+#[test]
+fn a_remembered_size_follows_the_scale_of_its_display() {
+    use emuterra_ui::dialog_window::{restored_place, write_dialog_place};
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let settings = dir.path().join("settings.toml");
+    let display = |x: i32, primary: bool| emuterra_ui::geometry::Display {
+        x,
+        y: 0,
+        width: 3840,
+        height: 2160,
+        primary,
+    };
+    let displays = [(display(0, true), 1.0), (display(3840, false), 2.0)];
+    let at = |x: i32, w: u32, h: u32| emuterra_ui::dialog_window::Rect { x, y: 100, w, h };
+
+    // Sized on the second display, opened again there and on the first.
+    write_dialog_place(&settings, "a", at(4000, 1600, 1200), 2.0);
+    assert_eq!(
+        restored_place(&settings, "a", &displays),
+        Some(at(4000, 1600, 1200))
+    );
+    assert_eq!(
+        restored_place(&settings, "a", &displays[..1]).map(|r| (r.w, r.h)),
+        Some((800, 600)),
+        "half the scale, half the pixels"
+    );
+    write_dialog_place(&settings, "b", at(100, 800, 600), 1.0);
+    assert_eq!(
+        restored_place(&settings, "b", &[(display(0, true), 1.5)]).map(|r| (r.w, r.h)),
+        Some((1200, 900))
+    );
+
+    // An entry written before the scale was kept.
+    write_dialog_geometry(&settings, "old", at(100, 800, 600));
+    assert_eq!(
+        restored_place(&settings, "old", &displays),
+        Some(at(100, 800, 600))
+    );
+}

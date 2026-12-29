@@ -51,7 +51,9 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use emuterra_session::keybinds::{conflicting_owner, format_sequence, Binding, Capture, Captured};
+use emuterra_session::keybinds::{
+    conflicting_chord_prefix, conflicting_owner, format_sequence, Binding, Capture, Captured,
+};
 use emuterra_session::tr;
 use emuterra_session::tr_counted;
 
@@ -237,7 +239,9 @@ pub fn write(
     action: &str,
     sequence: &str,
 ) -> Result<(), KeybindingsError> {
-    if let Some(owner) = conflicting_owner(bindings, action, sequence) {
+    if let Some(owner) = conflicting_owner(bindings, action, sequence)
+        .or_else(|| conflicting_chord_prefix(bindings, action, sequence))
+    {
         return Err(KeybindingsError::Conflict {
             sequence: sequence.to_string(),
             owner: owner.to_string(),

@@ -550,6 +550,48 @@ impl TerminalApp {
         Some(tip)
     }
 
+    /// The title of the session tab at `strip_tab`, when the tab cut it.
+    fn cut_tab_title(&self, strip_tab: usize) -> Option<String> {
+        let tab = self.tab_titles().into_iter().nth(strip_tab)?;
+        let band = self
+            .hits
+            .as_ref()?
+            .tabs
+            .iter()
+            .find(|spot| spot.hit == chrome::Hit::Tab(strip_tab))?
+            .band;
+        let m = chrome::Measurer::new(&self.faces.ui, self.chrome.font_px);
+        let room = chrome::tab_title_room(&self.chrome, band.w, tab.agent);
+        (!tab.home && m.ellipsize(&tab.title, room) != tab.title).then_some(tab.title)
+    }
+
+    /// The whole text of the pane header or the Commands page cell at `at`,
+    /// when what is drawn there was cut.
+    pub(crate) fn cut_cell_text(&self, at: (f32, f32)) -> Option<String> {
+        let m = chrome::Measurer::new(&self.faces.ui, self.chrome.font_px);
+        let cut =
+            |text: &str, room: f32| (m.ellipsize(text, room) != text).then(|| text.to_string());
+        match self.hit_at(at.0, at.1) {
+            chrome::Hit::CommandsRow(index) => {
+                let model = self.commands_page_model()?;
+                let layout = self.commands_page_layout(&model);
+                let cells = chrome::command_cells(&m, &self.chrome, &layout, &model.rows);
+                let column = cells.iter().position(|(x, w)| at.0 >= *x && at.0 < x + w)?;
+                cut(model.rows.get(index)?.columns.get(column)?, cells[column].1)
+            }
+            // A header is no target of its own: the hit under it is the terminal's.
+            chrome::Hit::Nothing | chrome::Hit::Terminal => {
+                let header = self
+                    .pane_headers(self.last_size)
+                    .into_iter()
+                    .find(|header| header.band.contains(at))?;
+                let pad = self.chrome.spacing_unit.max(0.0);
+                cut(&header.text, (header.band.w - 2.0 * pad).max(0.0))
+            }
+            _ => None,
+        }
+    }
+
     /// The tooltip's sentence and the pointer it is about.
     fn tooltip_text(&self) -> Option<chrome::Tooltip> {
         let at = self.cursor?;
@@ -565,6 +607,13 @@ impl TerminalApp {
             }
         }
         if let chrome::Hit::Tab(strip_tab) = self.hit_at(at.0, at.1) {
+            // A title that was cut is said first, and alone when the tab has
+            // nothing else to say.
+            let cut = self.cut_tab_title(strip_tab);
+            let with_title = |text: String| match &cut {
+                Some(title) => format!("{title} \u{2014} {text}"),
+                None => text,
+            };
             let session_tab =
                 crate::tabs::tab_at(self.home_tab(), self.tabs.len(), self.pages(), strip_tab)
                     .and_then(|kind| kind.session());
@@ -573,7 +622,7 @@ impl TerminalApp {
                 badge_ids.extend(tab.tree.leaves().into_iter().map(|id| id.get()));
                 if let Some(tool) = self.mcp_activity.badge_tool(Instant::now(), &badge_ids) {
                     return Some(chrome::Tooltip {
-                        text: tr!("tab.agent-tooltip", "tool" => tool),
+                        text: with_title(tr!("tab.agent-tooltip", "tool" => tool).to_string()),
                         at,
                         anchor: None,
                     });
@@ -586,7 +635,9 @@ impl TerminalApp {
                     .map(|state| state.reason.as_str())
                 {
                     return Some(chrome::Tooltip {
-                        text: tr!("tab.disconnected-tooltip", "reason" => reason),
+                        text: with_title(
+                            tr!("tab.disconnected-tooltip", "reason" => reason).to_string(),
+                        ),
                         at,
                         anchor: None,
                     });
@@ -626,7 +677,7 @@ impl TerminalApp {
                     .is_some_and(|pane| pane.session.uses_shared_connection())
                 {
                     return Some(chrome::Tooltip {
-                        text: tr!("tab.shared-connection"),
+                        text: with_title(tr!("tab.shared-connection").to_string()),
                         at,
                         anchor: None,
                     });
@@ -645,12 +696,44 @@ impl TerminalApp {
                         let cwd = pane.session.terminal().cwd().map(|c| c.path.as_str());
                         if let Some(path) = crate::tabs::local_tab_path(shell_title, cwd) {
                             return Some(chrome::Tooltip {
-                                text: path,
+                                text: with_title(path),
                                 at,
                                 anchor: None,
                             });
                         }
                     }
+                }
+                if let Some(text) = cut {
+                    return Some(chrome::Tooltip {
+                        text,
+                        at,
+                        anchor: None,
+                    });
+                }
+            }
+        }
+        if let Some(text) = self.cut_cell_text(at) {
+            return Some(chrome::Tooltip {
+                text,
+                at,
+                anchor: None,
+            });
+        }
+        // A category of the Settings side menu whose name is hidden or cut.
+        if let chrome::Hit::PageCategory(index) = self.hit_at(at.0, at.1) {
+            let layout = self.settings_page_layout();
+            let m = chrome::Measurer::new(&self.faces.ui, self.chrome.font_px);
+            let name = emuterra_session::sections::SECTIONS
+                .get(index)
+                .map(|section| crate::settings_page::category_title(section));
+            let item = layout.nav.items.iter().find(|item| item.index == index);
+            if let (Some(name), Some(item)) = (name, item) {
+                if layout.nav.icons_only || m.width(&name) > item.title.w + 0.5 {
+                    return Some(chrome::Tooltip {
+                        text: name,
+                        at,
+                        anchor: None,
+                    });
                 }
             }
         }
@@ -847,20 +930,24 @@ impl TerminalApp {
         // middle when the pane is narrow, and the tooltip is where the whole
         // name is said.
         if let chrome::Hit::FilesRow(side, index) = self.hit_at(at.0, at.1) {
-            if let Some(page) = self.files_page_model() {
-                let rows = match side {
-                    crate::transfer_queue::PaneSide::Local => &page.local,
-                    crate::transfer_queue::PaneSide::Remote => &page.remote,
+            if let Some(tab) = self.files.as_ref() {
+                let (pane, folder) = match side {
+                    crate::transfer_queue::PaneSide::Local => {
+                        (&tab.local, tab.local_path.to_string_lossy().into_owned())
+                    }
+                    crate::transfer_queue::PaneSide::Remote => (
+                        &tab.remote,
+                        crate::sftp_pane::remote_folder(
+                            &tab.remote_path,
+                            tab.remote_cwd.as_deref(),
+                        ),
+                    ),
                 };
-                if let Some(row) = rows.get(index) {
+                if let Some(row) = pane.rows().get(index) {
                     // The name and the **full path**: the cell is cut in the
                     // middle when the pane is narrow.
-                    let folder = match side {
-                        crate::transfer_queue::PaneSide::Local => &page.local_path,
-                        crate::transfer_queue::PaneSide::Remote => &page.remote_path,
-                    };
                     return Some(chrome::Tooltip {
-                        text: crate::breadcrumb::join(folder, &row.name),
+                        text: crate::breadcrumb::join(&folder, &row.entry.name),
                         at,
                         anchor: None,
                     });
@@ -1542,7 +1629,7 @@ impl TerminalApp {
         // it — the same rule the Settings page's own layout keeps, and the
         // reason a page's row cannot be drawn at one place and clicked at
         // another.
-        let files_page = self.files_page_model();
+        let files_frame = self.files_page_frame(l.terminal);
         // The **Help page**, when its tab is what is showing. The layout is
         // measured **here**, once, and both the painter and the hit map
         // read it — the same rule the Settings page and the Files page
@@ -1556,21 +1643,16 @@ impl TerminalApp {
             (Some(page), Some(layout)) => Some(chrome::HelpPageView { page, layout }),
             _ => None,
         };
-        let files_layout = files_page.as_ref().map(|page| {
-            let m = chrome::Measurer::new(&self.faces.ui, self.chrome.font_px);
-            chrome::files_page_layout(l.terminal, &self.chrome, &m, page)
-        });
-        let files_view = match (files_page.as_ref(), files_layout.as_ref()) {
-            (Some(page), Some(layout)) => Some(chrome::FilesPageView {
+        let files_view = files_frame
+            .as_ref()
+            .map(|(page, layout)| chrome::FilesPageView {
                 page,
                 layout,
                 float: self
                     .sftp_float
                     .as_ref()
                     .filter(|float| float.owner.is_page()),
-            }),
-            _ => None,
-        };
+            });
         // The **form page**, when its tab is what is showing. The layout is
         // measured **here**, once, and both the painter and the hit map read
         // it — the same rule the other pages keep.
@@ -1751,7 +1833,7 @@ impl TerminalApp {
             pressed: self.pressed,
             shell_choice_selected: self.local_shell_choice_selected,
             shell_choice_open: self.local_shell_choice_open,
-            selected_row: self.selected_row,
+            selected_row: self.search_choice().or(self.selected_row),
             tree_has_keyboard: self.focus == Focus::Tree,
             focused_tab: self.tab_cursor,
             focused_side_tab: (self.focus == Focus::SideTabs).then_some(self.side_tab_cursor),

@@ -830,45 +830,12 @@ pub fn legacy_algorithms_for(
     per_host_allowed: bool,
     bookmarks: Option<&std::path::Path>,
 ) -> bool {
-    // The two settings that do not need the file are answered first: with
-    // `off` there is nothing to read, and with `always` there is nothing to
-    // decide.
-    let per_host_flag = match setting {
-        emuterra_core::connect::LegacySetting::Off => false,
-        emuterra_core::connect::LegacySetting::Always => true,
-        emuterra_core::connect::LegacySetting::Auto => {
-            if !per_host_allowed {
-                false
-            } else {
-                host_asks_for_legacy(name, bookmarks)
-            }
-        }
-    };
-    // The **rule** is the core's, so the window and the CLI cannot disagree
-    // about what `auto` means.
-    emuterra_core::connect::legacy_allowed(setting, per_host_allowed, per_host_flag)
-}
-
-/// Whether the host's own bookmark asks for the weak algorithms.
-///
-/// A file that cannot be read is **not** an error: the answer is "no host may
-/// ask", which is the safe direction, and the connect carries on.
-fn host_asks_for_legacy(name: &str, bookmarks: Option<&std::path::Path>) -> bool {
-    let Some(path) = bookmarks else {
-        return false;
-    };
-    let store = emuterra_session::bookmarks::BookmarkStore::new(path.to_path_buf());
-    let Ok(all) = store.load() else {
-        tracing::warn!(
-            path = %path.display(),
-            "the bookmarks could not be read, so no host may ask for the legacy algorithms"
-        );
-        return false;
-    };
-    all.iter()
-        .find(|bookmark| bookmark.name == name)
-        .map(|bookmark| bookmark.legacy_algorithms)
-        .unwrap_or(false)
+    emuterra_core::connect::LegacyRule {
+        setting,
+        per_host_allowed,
+        bookmarks: bookmarks.map(std::path::Path::to_path_buf),
+    }
+    .allows(name)
 }
 
 /// A [`KbdIntAsker`] that asks through the window's prompt bridge.

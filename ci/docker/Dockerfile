@@ -14,7 +14,8 @@
 # the shipped Linux binaries need no newer glibc than before.
 FROM docker.io/library/rust:1.99.1-slim-bookworm@sha256:f2c004e3d2d8b547e8cf7ffbc29205385f4e71d23e53e4e383065db5e9f822cd
 
-# Build: pkg-config, clang + mold (the linker), cmake + nasm (aws-lc-sys), the
+# Build: pkg-config, clang + lld (the linker; bookworm's
+# mold 1.10.1 binds some libc functions to a wrong address), cmake + nasm (aws-lc-sys), the
 # X11 / xkbcommon / Wayland / Vulkan headers the window crates link or dlopen.
 # Packaging: dpkg-dev (dpkg-deb), binutils
 # (objdump for the glibc floor), python3 (zip writer, checks), file, xz.
@@ -22,7 +23,7 @@ FROM docker.io/library/rust:1.99.1-slim-bookworm@sha256:f2c004e3d2d8b547e8cf7ffb
 # git: only so the build scripts can read the commit the source is from.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates git pkg-config clang mold cmake nasm make perl \
+      ca-certificates git pkg-config clang lld cmake nasm make perl \
       libx11-dev libx11-xcb-dev libxcursor-dev libxext-dev libxfixes-dev \
       libxi-dev libxrandr-dev libxrender-dev libxkbcommon-dev libxkbcommon-x11-dev \
       libwayland-dev libvulkan-dev libegl-dev libgl-dev \

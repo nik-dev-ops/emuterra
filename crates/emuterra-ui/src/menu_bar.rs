@@ -64,6 +64,22 @@ pub enum Chord {
     Tunnels,
     /// `terminal.new_window_key` — the new window's chord.
     NewWindow,
+    /// `terminal.new_tab_key`.
+    NewTab,
+    /// `terminal.quit_key`.
+    Quit,
+    /// `terminal.split_vertical_key`.
+    SplitVertical,
+    /// `terminal.split_horizontal_key`.
+    SplitHorizontal,
+    /// `terminal.clear_scrollback_key`.
+    ClearScrollback,
+    /// `ui.command_palette_key`.
+    CommandPalette,
+    /// `ui.search_key` — the scrollback search.
+    Find,
+    /// `terminal.broadcast_key`.
+    Broadcast,
 }
 
 impl Chord {
@@ -82,6 +98,14 @@ impl Chord {
             Chord::Parallel => bindings.parallel,
             Chord::Tunnels => bindings.tunnels,
             Chord::NewWindow => bindings.new_window,
+            Chord::NewTab => bindings.new_tab,
+            Chord::Quit => bindings.quit,
+            Chord::SplitVertical => bindings.split_vertical,
+            Chord::SplitHorizontal => bindings.split_horizontal,
+            Chord::ClearScrollback => bindings.clear_scrollback,
+            Chord::CommandPalette => bindings.command_palette,
+            Chord::Find => bindings.find,
+            Chord::Broadcast => bindings.broadcast,
         };
         Binding::display(&binding)
     }
@@ -229,8 +253,9 @@ pub struct MenuBarState {
 /// of the change that *Install* or *Uninstall* would make. Its half in the
 /// command line is `emt shell-integration`, and the parity table says so.
 const TERMINAL: &[MenuBarEntry] = &[
-    MenuBarEntry::plain(
+    MenuBarEntry::keyed(
         "menu-terminal.new-local-terminal",
+        Chord::NewTab,
         ChromeAction::NewLocalSession,
     )
     .with_mnemonic('N'),
@@ -259,7 +284,7 @@ const TERMINAL: &[MenuBarEntry] = &[
     .with_mnemonic('l'),
     MenuBarEntry::plain("menu-terminal.close-all-tabs", ChromeAction::CloseAllTabs)
         .with_mnemonic('o'),
-    MenuBarEntry::plain("menu-terminal.exit", ChromeAction::Quit)
+    MenuBarEntry::keyed("menu-terminal.exit", Chord::Quit, ChromeAction::Quit)
         .after_rule()
         .with_mnemonic('x'),
 ];
@@ -326,8 +351,9 @@ const VIEW: &[MenuBarEntry] = &[
         ChromeAction::ToggleSidebar,
     )
     .with_mnemonic('S'),
-    MenuBarEntry::plain(
+    MenuBarEntry::keyed(
         "menu-view.clear-scrollback-and-screen",
+        Chord::ClearScrollback,
         ChromeAction::ClearScrollback,
     )
     .with_mnemonic('C'),
@@ -336,13 +362,15 @@ const VIEW: &[MenuBarEntry] = &[
     // here (the *Split* button's own menu is the other door). The same
     // `SplitPane` action the context menu and the two split keys use
     // (`terminal.split_vertical_key`, `terminal.split_horizontal_key`).
-    MenuBarEntry::plain(
+    MenuBarEntry::keyed(
         "menu-view.split-vertically",
+        Chord::SplitVertical,
         ChromeAction::SplitPane(crate::split::SplitAxis::Vertical),
     )
     .with_mnemonic('p'),
-    MenuBarEntry::plain(
+    MenuBarEntry::keyed(
         "menu-view.split-horizontally",
+        Chord::SplitHorizontal,
         ChromeAction::SplitPane(crate::split::SplitAxis::Horizontal),
     )
     .with_mnemonic('l'),
@@ -430,6 +458,12 @@ const TOOLS: &[MenuBarEntry] = &[
         ChromeAction::OpenParallel,
     )
     .with_mnemonic('R'),
+    MenuBarEntry::keyed(
+        "menu-tools.command-palette",
+        Chord::CommandPalette,
+        ChromeAction::ShowCommandPalette,
+    )
+    .with_mnemonic('C'),
 ];
 
 /// The `Settings` menu.

@@ -636,34 +636,6 @@ fn the_shared_provider_answers_from_the_store_and_asks_nobody() {
     assert_eq!(credential.expose(), "a-saved-password");
 }
 
-/// **The weak algorithms of a run are the run's decision.**
-#[test]
-fn the_weak_algorithms_of_a_run_are_the_runs_decision() {
-    let mut settings = emuterra_session::Settings::default();
-
-    // The schema's own default is `auto`, and a run's `auto` is **off**.
-    assert!(
-        !emuterra_core::parallel::run_legacy_allowed(&settings),
-        "a run's `auto` is off — no host of a run asks for the weak algorithms"
-    );
-
-    settings
-        .set("ssh.legacy_algorithms", "always")
-        .expect("the setting is set");
-    assert!(
-        emuterra_core::parallel::run_legacy_allowed(&settings),
-        "`always` turns the weak algorithms on for every host of the run"
-    );
-
-    settings
-        .set("ssh.legacy_algorithms", "off")
-        .expect("the setting is set");
-    assert!(
-        !emuterra_core::parallel::run_legacy_allowed(&settings),
-        "`off` turns them off, whatever else the settings say"
-    );
-}
-
 // ---------------------------------------------------------------------------
 // 7. A host behind a jump host
 // ---------------------------------------------------------------------------

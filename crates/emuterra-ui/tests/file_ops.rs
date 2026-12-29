@@ -645,3 +645,60 @@ fn the_permission_boxes_are_a_three_by_three_grid() {
         "the columns line up"
     );
 }
+
+/// A file-operation dialog runs on the host it was opened for, whichever host
+/// is showing when it is answered.
+#[test]
+fn a_delete_answered_on_another_tab_reaches_its_own_host() {
+    use crate::two_hosts::{a_window, files_row, wait_until, Host};
+    use emuterra_ui::file_ops_dialog::DELETE;
+
+    let temp = tempfile::tempdir().expect("temp");
+    let alpha = Host::serve("alpha", &["a.conf"]);
+    let beta = Host::serve("beta", &["a.conf"]);
+    let mut app = a_window(Settings::default(), &temp.path().join("cache"));
+
+    alpha.connect(&mut app);
+    files_row(&mut app, "alpha", "a.conf");
+    app.sftp_select_all();
+    app.sftp_delete();
+    assert!(
+        app.modal_lines().iter().any(|line| line.contains("alpha")),
+        "the dialog names the host: {:?}",
+        app.modal_lines()
+    );
+
+    beta.connect(&mut app);
+    files_row(&mut app, "beta", "a.conf");
+    assert!(app.file_ops_is_open(), "the dialog is still up");
+    app.file_ops_button(DELETE, &[]);
+    wait_until(&mut app, "nothing was deleted", |_| {
+        !alpha.file("a.conf").exists() || !beta.file("a.conf").exists()
+    });
+    assert!(beta.file("a.conf").exists(), "beta's file was deleted");
+}
+
+/// A dialog whose session is gone says so and does nothing.
+#[test]
+fn a_delete_whose_session_is_gone_does_nothing() {
+    use crate::two_hosts::{a_window, files_row, Host};
+    use emuterra_ui::file_ops_dialog::DELETE;
+
+    let temp = tempfile::tempdir().expect("temp");
+    let alpha = Host::serve("alpha", &["a.conf"]);
+    let beta = Host::serve("beta", &["a.conf"]);
+    let mut app = a_window(Settings::default(), &temp.path().join("cache"));
+
+    beta.connect(&mut app);
+    alpha.connect(&mut app);
+    let pane = app.active_pane_index().expect("the session's pane");
+    files_row(&mut app, "alpha", "a.conf");
+    app.sftp_select_all();
+    app.sftp_delete();
+    app.close_pane(pane);
+    app.tick();
+    app.file_ops_button(DELETE, &[]);
+    assert!(app.note().contains("gone"), "{:?}", app.note());
+    assert!(beta.file("a.conf").exists(), "beta's file was deleted");
+    assert!(alpha.file("a.conf").exists());
+}

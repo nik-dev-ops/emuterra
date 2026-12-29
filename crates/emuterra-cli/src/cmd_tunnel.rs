@@ -73,6 +73,7 @@ use std::time::Duration;
 
 use clap::Subcommand;
 use emuterra_core::chain::Hop;
+use emuterra_core::connect::LegacyRule;
 use emuterra_core::host_key::{HostKeyDecider, KnownHostsVerifier};
 use emuterra_core::kbdint::{KbdIntOptions, KbdIntSource};
 use emuterra_core::passphrase::KeyringPassphraseSource;
@@ -937,7 +938,8 @@ async fn hold(
     let store: Arc<dyn SecretStore> =
         crate::store::selected(ctx, Arc::new(crate::store::TtyUnlocker::from_stdin())).store;
     let provider = Arc::new(
-        TunnelProvider::new(&settings, Arc::clone(&store)).with_timeout_override(ctx.timeout),
+        TunnelProvider::new(&settings, Arc::clone(&store), ctx.bookmarks_path.clone())
+            .with_timeout_override(ctx.timeout),
     );
     let connections = match HostConnections::new(
         Arc::new(
@@ -1082,6 +1084,8 @@ pub(crate) struct TunnelProvider {
     kbdint: KbdIntOptions,
     /// `ssh.store_known_hosts` — whether the store may be written at all.
     store_known_hosts: bool,
+    /// Who is offered the legacy algorithms.
+    legacy: LegacyRule,
     /// `ssh.max_auth_attempts`.
     max_auth_attempts: u8,
     /// `ssh.connect_timeout_ms`, or the global `--timeout`.
@@ -1098,7 +1102,7 @@ impl TunnelProvider {
     /// The global `--timeout` (milliseconds) replaces the setting.
     pub(crate) fn with_timeout_override(mut self, timeout_ms: Option<u64>) -> Self {
         if let Some(milliseconds) = timeout_ms {
-            self.connect_timeout = std::time::Duration::from_millis(milliseconds.max(1));
+            self.connect_timeout = emuterra_core::connect::flag_timeout(milliseconds);
         }
         self
     }
@@ -1116,7 +1120,11 @@ impl TunnelProvider {
     }
 
     /// The provider over the store, the settings and the terminal.
-    pub(crate) fn new(settings: &Settings, store: Arc<dyn SecretStore>) -> Self {
+    pub(crate) fn new(
+        settings: &Settings,
+        store: Arc<dyn SecretStore>,
+        bookmarks: Option<PathBuf>,
+    ) -> Self {
         let input: Arc<Mutex<Box<dyn Read + Send>>> =
             Arc::new(Mutex::new(Box::new(std::io::stdin())));
         let notes: Arc<Mutex<dyn FnMut(String) + Send>> = Arc::new(Mutex::new({
@@ -1144,6 +1152,7 @@ impl TunnelProvider {
                 reuse_saved_password: settings.bool_or_default("ssh.kbdint.reuse_saved_password"),
             },
             store_known_hosts: settings.bool_or_default("ssh.store_known_hosts"),
+            legacy: LegacyRule::from_settings(settings, bookmarks),
             max_auth_attempts: emuterra_core::connect::max_auth_attempts_from_settings(settings),
             connect_timeout: emuterra_core::connect::connect_timeout_from_settings(settings),
             input,
@@ -1173,6 +1182,14 @@ impl Read for SharedReader {
 }
 
 impl TargetProvider for TunnelProvider {
+    fn legacy_algorithms(
+        &self,
+        target: &ConnectTarget,
+        _resolved: &emuterra_sshconf::ResolvedHost,
+    ) -> bool {
+        self.legacy.allows(&target.name)
+    }
+
     fn max_auth_attempts(&self) -> u8 {
         self.max_auth_attempts
     }
@@ -1258,4 +1275,22 @@ fn fault(message: &str, code: u8) -> u8 {
     eprint!("{message}");
     let _ = std::io::stderr().flush();
     code
+}
+
+#[cfg(test)]
+mod legacy_tests {
+    use super::*;
+
+    /// `ssh.legacy_algorithms = always` reaches a connect of the command line.
+    #[test]
+    fn the_provider_offers_the_legacy_algorithms_the_setting_asks_for() {
+        let mut settings = Settings::default();
+        settings
+            .set("ssh.legacy_algorithms", "always")
+            .expect("the schema takes it");
+        let store: Arc<dyn SecretStore> = Arc::new(emuterra_secrets::MemoryStore::new());
+        let provider = TunnelProvider::new(&settings, store, None);
+        let host = emuterra_sshconf::ResolvedHost::literal("192.0.2.10", None, None);
+        assert!(provider.legacy_algorithms(&ConnectTarget::named("192.0.2.10"), &host));
+    }
 }

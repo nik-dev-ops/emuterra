@@ -98,6 +98,7 @@ emt export --format csv sessions.csv
 | `--host web-1` | Only these hosts (repeatable) |
 | `--passphrase-stdin` | Read the export passphrase from a pipe |
 | `--mremoteng-password-stdin` | Read an mRemoteNG master password from a pipe. Without it, the file uses the mRemoteNG default, which does not protect the contents |
+| `--force` | Replace a file that is already there; without it the export is refused (exit `2`) |
 | `--json` | Print the summary as data |
 
 Without `--plaintext`, a plain-text export with passwords is refused and nothing is written. The `emuterra` format asks for a passphrase on the terminal and is the one you can import again:

@@ -30,7 +30,12 @@ impl TerminalApp {
             settings: source
                 .settings_path
                 .clone()
-                .unwrap_or_else(|| emuterra_session::Paths::resolve().settings_file()),
+                .or_else(|| {
+                    self.state_paths
+                        .as_ref()
+                        .map(emuterra_session::Paths::settings_file)
+                })
+                .unwrap_or_default(),
         })
     }
 

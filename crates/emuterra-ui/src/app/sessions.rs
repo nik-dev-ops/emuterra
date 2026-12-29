@@ -191,6 +191,11 @@ impl TerminalApp {
             base_ms,
             max_ms,
         ));
+        // A program that ended by itself (`exit`) was not a lost link: the
+        // pane offers the reconnect and waits.
+        if let Some(state) = pane.reconnect.as_mut() {
+            state.dismissed = pane.session.exit_status().is_some();
+        }
         let headline = tr!("session.stopped", "name" => pane.tab.title.as_str());
         pane.retry_button = Self::write_dead_pane(
             &mut pane.session,

@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use emuterra_core::host_key::{KnownHostsVerifier, NoDecider};
+use emuterra_core::sync::{Folder, Sync, SyncOptions};
 use emuterra_core::transfer::{Direction, TransferFile, TransferRequest, TransferRunner};
 use emuterra_session::Settings;
 use emuterra_sshconf::ResolvedHost;
@@ -27,9 +28,10 @@ use emuterra_sshcore::test_support::{
     TestServerHandle,
 };
 use emuterra_sshcore::NoPassword;
-use emuterra_sshfs::test_server::{Faults, TestServer};
+use emuterra_sshfs::test_server::{Faults, Stats, TestServer};
 use emuterra_sshfs::RemotePath;
 use emuterra_transfer::engine::FileState;
+use emuterra_transfer::verify::ChecksumAlgo;
 use emuterra_transfer::verify::Verify;
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
@@ -45,18 +47,22 @@ const SERVED: &str = "srv";
 /// The fixture knows nothing about SFTP: it hands the stream over and steps
 /// back, which is what keeps `emuterra-sshcore` free of any dependency on
 /// `emuterra-sshfs`.
-fn sftp_handler(root: PathBuf, faults: Faults) -> SubsystemHandler {
+fn sftp_handler(root: PathBuf, faults: Faults, counted: Counted) -> SubsystemHandler {
     Arc::new(move |request: SubsystemRequest| {
         let root = root.clone();
         let faults = faults.clone();
         // The handler is called inside the server's event loop, so the serving
         // has to happen in a task of its own.
+        let server = TestServer::new(root, faults);
+        counted.lock().expect("the counters").push(server.stats());
         tokio::spawn(async move {
-            let server = TestServer::new(root, faults);
             server.serve(request.stream).await;
         });
     })
 }
+
+/// What each SFTP server of a fixture counted.
+type Counted = Arc<std::sync::Mutex<Vec<Arc<Stats>>>>;
 
 /// Everything one test needs: the server, the files and the runtime.
 struct Harness {
@@ -81,6 +87,8 @@ struct Harness {
         )
     )]
     root: PathBuf,
+    /// The counters of the SFTP servers that have been opened.
+    counted: Counted,
     /// The configuration that authenticates with the **key**.
     config: PathBuf,
 }
@@ -120,11 +128,12 @@ fn harness_with_faults(faults: Faults) -> Harness {
     let host = ed25519_key();
     let client = ed25519_key();
     let files = write_fixture(&dir, port, "tester", &host, &client).expect("the fixture's files");
+    let counted = Counted::default();
     let server = runtime.block_on(spawn(
         ServerOptions {
             host_key: host.clone(),
             authorized_keys: vec![client.public_key().clone()],
-            subsystem: Some(sftp_handler(root.clone(), faults)),
+            subsystem: Some(sftp_handler(root.clone(), faults, counted.clone())),
             ..Default::default()
         },
         listener,
@@ -135,6 +144,7 @@ fn harness_with_faults(faults: Faults) -> Harness {
         server,
         dir,
         root,
+        counted,
         config: files.session_config,
     }
 }
@@ -1046,4 +1056,297 @@ fn the_copy_mode_setting_names_the_newer_and_resume_rules_of_a_command_line() {
     assert_eq!(rule("resume"), ConflictRule::Resume);
     assert_eq!(rule("skip"), ConflictRule::Skip);
     assert_eq!(rule("overwrite"), ConflictRule::Overwrite);
+}
+
+/// A link on the server is left out of the copy and named, and `--delete`
+/// leaves what the destination holds at its path.
+#[test]
+fn delete_leaves_what_a_server_holds_as_a_link() {
+    let harness = harness();
+    let settings = settings();
+    let runner =
+        TransferRunner::new(&settings, open_stream(&harness, &settings)).expect("the runner");
+    runner
+        .shared_runtime()
+        .block_on(runner.sftp_client().symlink(
+            &RemotePath::from_text("/elsewhere"),
+            &RemotePath::from_text(&format!("/{SERVED}/data")),
+        ))
+        .expect("the link is made");
+
+    let destination = harness.dir.join("destination");
+    std::fs::create_dir_all(destination.join("data")).expect("the folder");
+    std::fs::write(destination.join("data").join("own.txt"), b"own").expect("the file");
+
+    let mut sync = Sync::new(ChecksumAlgo::Blake3).with_runner(runner);
+    let report = sync
+        .run(
+            &Folder::Remote(RemotePath::from_text(&format!("/{SERVED}"))),
+            &Folder::Local(destination.clone()),
+            &SyncOptions {
+                delete: true,
+                ..SyncOptions::default()
+            },
+        )
+        .expect("the sync runs");
+
+    assert!(
+        destination.join("data").join("own.txt").exists(),
+        "{report:?}"
+    );
+    assert_eq!(report.skipped_links, vec!["data".to_string()]);
+}
+
+/// An SFTP channel to the fixture's server.
+fn open_stream(harness: &Harness, settings: &Settings) -> emuterra_core::transfer::SftpStream {
+    let resolved = resolve(&harness.config);
+    emuterra_core::transfer::open_channel(
+        &resolved,
+        Box::new(NoPassword),
+        Arc::new(KnownHostsVerifier::new(
+            &resolved,
+            true,
+            Arc::new(NoDecider),
+        )),
+        settings,
+    )
+    .expect("the SFTP channel opens")
+}
+
+/// A folder that cannot be listed while the guard lives.
+struct Unlistable {
+    #[cfg(windows)]
+    _held: std::fs::File,
+    #[cfg(unix)]
+    path: PathBuf,
+}
+
+impl Unlistable {
+    fn new(path: &Path) -> Unlistable {
+        std::fs::create_dir_all(path).expect("the folder");
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // Held open and shared with nobody: listing it is refused.
+            let held = std::fs::File::options()
+                .read(true)
+                .share_mode(0)
+                .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS
+                .open(path)
+                .expect("the folder is held");
+            Unlistable { _held: held }
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000))
+                .expect("the mode");
+            Unlistable {
+                path: path.to_path_buf(),
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Unlistable {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// Copies a tree holding `a.txt` over a destination that holds an older
+/// `a.txt` beside a folder that cannot be listed, keeping what is there.
+fn skip_over_an_unlistable_destination(direction: Direction) {
+    let harness = harness();
+    let settings = settings();
+    let remote = harness.root.join(SERVED).join("docs");
+    let local = harness.dir.join("local");
+    let (source, destination) = match direction {
+        Direction::Upload => (&local, &remote),
+        Direction::Download => (&remote, &local),
+    };
+    std::fs::create_dir_all(source).expect("the source");
+    std::fs::create_dir_all(destination).expect("the destination");
+    std::fs::write(source.join("a.txt"), b"the new bytes").expect("the new file");
+    std::fs::write(destination.join("a.txt"), b"the old bytes").expect("the old file");
+    let _locked = Unlistable::new(&destination.join("locked"));
+
+    let mut runner = runner_of(&harness, &settings);
+    let report = runner.run(&TransferRequest {
+        session: ALIAS.to_string(),
+        target: "root@192.0.2.10:22".to_string(),
+        direction,
+        files: Vec::new(),
+        trees: vec![emuterra_core::transfer::TransferTree {
+            remote: RemotePath::from_text(&format!("/{SERVED}/docs")),
+            local: local.clone(),
+            conflict: emuterra_core::transfer::ConflictRule::Skip,
+        }],
+        verify: Verify::Length,
+    });
+
+    assert_eq!(
+        std::fs::read(destination.join("a.txt")).expect("the file that was there"),
+        b"the old bytes".to_vec(),
+        "{:?}",
+        report.notes
+    );
+    assert!(!report.all_done(), "a refused folder is a failed transfer");
+    assert_eq!(
+        report.refused_trees.len(),
+        1,
+        "the run says which folder: {:?}",
+        report.refused_trees
+    );
+    assert!(!report.refused_trees[0].reason.is_empty());
+}
+
+#[test]
+fn a_download_that_skips_is_refused_when_the_destination_cannot_be_walked() {
+    skip_over_an_unlistable_destination(Direction::Download);
+}
+
+#[test]
+fn an_upload_that_skips_is_refused_when_the_destination_cannot_be_walked() {
+    skip_over_an_unlistable_destination(Direction::Upload);
+}
+
+/// Stepping a queue of many files does not build a view of every task on
+/// every step: the journal's record is built when a write is due, and the
+/// progress needs none.
+#[test]
+fn stepping_a_queue_builds_few_task_views() {
+    const FILES: u64 = 200;
+    let harness = harness();
+    let settings = settings();
+    let source = harness.dir.join("source");
+    std::fs::create_dir_all(&source).expect("the source");
+    for index in 0..FILES {
+        std::fs::write(source.join(format!("{index}.bin")), b"bytes").expect("a file");
+    }
+    let mut runner = runner_of(&harness, &settings).with_journal(&harness.dir.join("journal.json"));
+    runner.set_progress(Box::new(|_| {}));
+    let ids = runner.enqueue(&TransferRequest {
+        session: ALIAS.to_string(),
+        target: "root@192.0.2.10:22".to_string(),
+        direction: Direction::Upload,
+        files: Vec::new(),
+        trees: vec![emuterra_core::transfer::TransferTree {
+            remote: RemotePath::from_text(&format!("/{SERVED}/many")),
+            local: source,
+            conflict: emuterra_core::transfer::ConflictRule::Overwrite,
+        }],
+        verify: Verify::Length,
+    });
+    assert_eq!(ids.len() as u64, FILES);
+
+    let before = runner.views_built();
+    let mut steps = 0u64;
+    while runner.step_one(std::time::Instant::now()) {
+        steps += 1;
+    }
+    let built = runner.views_built() - before;
+
+    assert!(
+        built <= steps * FILES / 10,
+        "{built} views built in {steps} steps over {FILES} files"
+    );
+}
+
+/// A folder that has been made or seen is not asked about again: uploading a
+/// tree of folders costs a few requests per folder, however deep its root is.
+#[test]
+fn a_tree_of_folders_is_made_without_asking_about_every_parent_again() {
+    const FOLDERS: usize = 40;
+    let harness = harness();
+    let settings = settings();
+    let source = harness.dir.join("source");
+    for index in 0..FOLDERS {
+        std::fs::create_dir_all(source.join(format!("folder-{index}"))).expect("a folder");
+    }
+    let mut runner = runner_of(&harness, &settings);
+    let requests = || {
+        harness.counted.lock().expect("the counters")[0]
+            .requests
+            .load(std::sync::atomic::Ordering::SeqCst)
+    };
+    let before = requests();
+
+    runner.enqueue(&TransferRequest {
+        session: ALIAS.to_string(),
+        target: "root@192.0.2.10:22".to_string(),
+        direction: Direction::Upload,
+        files: Vec::new(),
+        trees: vec![emuterra_core::transfer::TransferTree {
+            remote: RemotePath::from_text(&format!("/{SERVED}/a/b/c")),
+            local: source,
+            conflict: emuterra_core::transfer::ConflictRule::Overwrite,
+        }],
+        verify: Verify::Length,
+    });
+
+    let asked = requests() - before;
+    assert!(harness.root.join(SERVED).join("a/b/c/folder-7").is_dir());
+    assert!(
+        asked <= 2 * FOLDERS + 16,
+        "{asked} requests to make {FOLDERS} folders"
+    );
+}
+
+/// Copies a tree with a subfolder that cannot be read: the rest arrives, and
+/// the run is a failure that names the subfolder.
+fn an_unreadable_subfolder_fails_the_copy(direction: Direction) {
+    let harness = harness();
+    let settings = settings();
+    let remote = harness.root.join(SERVED).join("docs");
+    let local = harness.dir.join("local");
+    let (source, destination) = match direction {
+        Direction::Upload => (&local, &remote),
+        Direction::Download => (&remote, &local),
+    };
+    std::fs::create_dir_all(source).expect("the source");
+    std::fs::write(source.join("a.txt"), b"readable").expect("a file");
+    let _locked = Unlistable::new(&source.join("locked"));
+
+    let mut runner = runner_of(&harness, &settings);
+    let report = runner.run(&TransferRequest {
+        session: ALIAS.to_string(),
+        target: "root@192.0.2.10:22".to_string(),
+        direction,
+        files: Vec::new(),
+        trees: vec![emuterra_core::transfer::TransferTree {
+            remote: RemotePath::from_text(&format!("/{SERVED}/docs")),
+            local: local.clone(),
+            conflict: emuterra_core::transfer::ConflictRule::Overwrite,
+        }],
+        verify: Verify::Length,
+    });
+
+    assert_eq!(
+        std::fs::read(destination.join("a.txt")).expect("the readable part"),
+        b"readable".to_vec(),
+        "{:?}",
+        report.notes
+    );
+    assert!(!report.all_done(), "an incomplete copy is a failure");
+    assert!(
+        report
+            .refused_trees
+            .iter()
+            .any(|tree| tree.reason.contains("locked")),
+        "{:?}",
+        report.refused_trees
+    );
+}
+
+#[test]
+fn a_download_of_a_tree_with_an_unreadable_subfolder_fails() {
+    an_unreadable_subfolder_fails_the_copy(Direction::Download);
+}
+
+#[test]
+fn an_upload_of_a_tree_with_an_unreadable_subfolder_fails() {
+    an_unreadable_subfolder_fails_the_copy(Direction::Upload);
 }

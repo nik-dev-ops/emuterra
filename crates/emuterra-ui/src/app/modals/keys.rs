@@ -21,6 +21,21 @@ impl TerminalApp {
         self
     }
 
+    /// Starts the panel on the kind of key `ssh.keygen_type` names. A file
+    /// still named after the previous kind is renamed after the new one; a
+    /// file with another name stays.
+    pub(crate) fn follow_keygen_type(&mut self) {
+        let kind = emuterra_session::hosts::keygen_type(&self.settings).to_string();
+        let defaults = &mut self.keygen_defaults;
+        let path = std::path::Path::new(&defaults.path);
+        let usual = format!("id_{}", defaults.key_type);
+        if path.file_name().is_some_and(|name| name == usual.as_str()) {
+            let renamed = path.with_file_name(format!("id_{kind}"));
+            defaults.path = renamed.to_string_lossy().into_owned();
+        }
+        defaults.key_type = kind;
+    }
+
     pub(crate) fn keygen_dialog_is_open(&self) -> bool {
         self.modal
             .as_ref()
@@ -136,6 +151,16 @@ impl TerminalApp {
             self.note = tr!("status.rotation-unavailable");
             return false;
         };
+        // A run that was closed while it went on is shown again. A finished one
+        // is shown once more for its own host.
+        if let Some(state) = self.kept_rotation.take() {
+            if !state.finished() || state.alias() == alias {
+                let modal = state.modal();
+                self.open_modal(modal, crate::icons::dialog_icon("dialog.key-run"));
+                self.rotation = Some(state);
+                return true;
+            }
+        }
         // **The form first**: what will happen — an install or a rotation,
         // decided by whether the host has a private key — and the key the host
         // gets by default, with a *Key* row that overrides it.
@@ -196,9 +221,9 @@ impl TerminalApp {
     /// The install form's path and Browse controls exist only while the
     /// existing-key option is selected.
     pub(crate) fn sync_install_key_fields(&mut self) {
-        let Some((host, folder)) = self.key_setup.as_ref().and_then(|facts| {
+        let Some((host, folder, key_type)) = self.key_setup.as_ref().and_then(|facts| {
             (facts.operation == crate::rotate_dialog::Operation::Install)
-                .then(|| (facts.name.clone(), facts.folder.clone()))
+                .then(|| (facts.name.clone(), facts.folder.clone(), facts.key_type))
         }) else {
             return;
         };
@@ -254,7 +279,7 @@ impl TerminalApp {
             modal.focus = modal.focus.min(modal.rows.len().saturating_sub(1));
         }
         let file = match selected.as_deref() {
-            Some("host") => format!("{host}_ed25519_<date> in ~/.ssh"),
+            Some("host") => crate::rotate_dialog::new_key_file(&host, key_type),
             Some("group") => folder.map_or_else(
                 || emuterra_session::tr!("rotate-dialog.install-existing-file"),
                 |folder| emuterra_session::tr!("rotate-dialog.install-folder-key", "folder" => &folder),
@@ -302,8 +327,13 @@ impl TerminalApp {
             return false;
         };
         let explicit = crate::rotate_dialog::key_choice(values);
-        let worker =
-            crate::rotate_dialog::start(&facts.name, facts.operation, explicit, source, bridge);
+        let worker = crate::rotate_dialog::start(
+            &facts.name,
+            facts.operation,
+            explicit,
+            source,
+            bridge.for_panel(crate::prompt::PanelOrigin::KeyRun),
+        );
         let state =
             crate::rotate_dialog::RotationState::for_operation(&facts.name, facts.operation);
         let modal = state.modal();
@@ -335,7 +365,7 @@ impl TerminalApp {
             step: Step::Append,
             kind: RotationErrorKind::Connect,
             detail: "the server could not be reached: Connection failed: No such host is known. (os error 11001) while resolving the address of the host intra-docker-dev"
-                .to_string(),
+                .into(),
             server_state: ServerState::Unknown,
             files_state: FilesState::Untouched,
         }))));
@@ -534,11 +564,44 @@ impl TerminalApp {
         self.rotation.as_ref()
     }
 
+    /// A run whose panel is closed: its events go to the kept state, and its
+    /// end is said in a notice, the whole error in the status details.
+    fn tick_kept_rotation(&mut self) -> bool {
+        use emuterra_core::key_scope::Operation;
+        let (Some(state), Some(worker)) =
+            (self.kept_rotation.as_mut(), self.rotation_worker.as_mut())
+        else {
+            return false;
+        };
+        if state.finished() || !worker.drain(state) {
+            return false;
+        }
+        if !state.finished() {
+            return true;
+        }
+        let host = state.alias().to_string();
+        let failure = state.failure_text();
+        let summary = match (state.operation(), failure.is_some()) {
+            (Operation::Install, false) => tr!("notice.key-installed", "host" => &host),
+            (Operation::Install, true) => tr!("notice.key-install-failed", "host" => &host),
+            (Operation::Rotate, false) => tr!("notice.key-rotated", "host" => &host),
+            (Operation::Rotate, true) => tr!("notice.key-rotate-failed", "host" => &host),
+        };
+        if let Some(why) = failure {
+            self.remember_event(format!("{summary}\n{why}"));
+        }
+        self.raise_notice(crate::notice::NoticeKind::Fact, summary);
+        true
+    }
+
     /// Takes what the worker has said and puts it on the screen.
     ///
     /// Called every frame: the worker's events arrive on a channel, and the
     /// window is the only thing that reads it.
     pub(crate) fn tick_rotation(&mut self) -> bool {
+        if self.tick_kept_rotation() {
+            return true;
+        }
         let Some(state) = self.rotation.as_mut() else {
             return false;
         };

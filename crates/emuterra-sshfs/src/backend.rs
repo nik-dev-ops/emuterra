@@ -73,6 +73,7 @@ use std::fmt;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -490,6 +491,14 @@ struct TaskState {
     /// Whether the remote open/create of the part file succeeded: a part
     /// file that was never created is not there to remove.
     part_created: bool,
+    /// Where an append stream has to be cut before it goes on: a chunk was
+    /// stopped in the middle and its first bytes are at the end of the file.
+    append_cut: Option<u64>,
+}
+
+/// Whether the person stopped the work the flag belongs to.
+fn stopped(stop: Option<&AtomicBool>) -> bool {
+    stop.is_some_and(|flag| flag.load(Ordering::SeqCst))
 }
 
 /// The SFTP backend.
@@ -504,6 +513,7 @@ struct UploadWriteOptions<'a> {
     max_write: usize,
     truncate: bool,
     progress: Option<&'a ChunkProgressCallback>,
+    stop: Option<&'a AtomicBool>,
 }
 
 struct RemoteWriteOptions<'a> {
@@ -511,6 +521,7 @@ struct RemoteWriteOptions<'a> {
     pipeline_depth: usize,
     progress: Option<&'a ChunkProgressCallback>,
     progress_base: u64,
+    stop: Option<&'a AtomicBool>,
 }
 
 pub struct SftpBackend<S> {
@@ -537,6 +548,9 @@ pub struct SftpBackend<S> {
     setstat_calls: usize,
     /// A coalesced per-chunk byte-progress callback, when a runner needs live rows.
     progress: Option<ProgressCallback>,
+    /// Set when the chunk being moved is no longer wanted: no further request
+    /// of it is sent.
+    stop: Option<Arc<AtomicBool>>,
     /// The seam that flushes a file to the disk.
     ///
     /// It is a trait and not a call to `sync_all` because the rule it serves
@@ -576,6 +590,7 @@ where
             notes: Vec::new(),
             setstat_calls: 0,
             progress: None,
+            stop: None,
             flusher: Arc::new(SyncToDisk),
             renamer: Arc::new(OsRenamer),
         })
@@ -584,6 +599,13 @@ where
     /// Reports bytes acknowledged while one SFTP chunk is still being written.
     pub fn set_progress_callback(&mut self, callback: Option<ProgressCallback>) {
         self.progress = callback;
+    }
+
+    /// The flag of the next actions. Once it is set, a `Read` or a `Write`
+    /// sends no further request, waits for the answers of those already sent
+    /// and reports nothing: the chunk is neither done nor failed.
+    pub fn set_stop_flag(&mut self, stop: Option<Arc<AtomicBool>>) {
+        self.stop = stop;
     }
 
     /// The runtime the backend's work runs on.
@@ -637,6 +659,7 @@ where
                 atomic_reported: false,
                 keep_part: None,
                 part_created: false,
+                append_cut: None,
             },
         );
     }
@@ -851,6 +874,7 @@ where
                 let max_read = client.config().max_read_bytes.max(1);
                 let pipeline_depth = client.config().pipeline_depth.max(1);
                 let remote = state.spec.remote.clone();
+                let stop = self.stop.clone();
                 let Some(mut state) = self.tasks.remove(&task.0) else {
                     return failed(
                         task,
@@ -866,14 +890,20 @@ where
                         state.handle = Some(handle);
                     }
                     let handle = state.handle.clone().unwrap_or_default();
-                    read_remote(&client, &handle, offset, len, max_read, pipeline_depth).await
+                    let options = ReadOptions {
+                        max_read,
+                        pipeline_depth,
+                        stop: stop.as_deref(),
+                    };
+                    read_remote(&client, &handle, offset, len, options).await
                 });
                 self.tasks.insert(task.0, state);
                 match result {
-                    Ok(bytes) => {
+                    Ok(Some(bytes)) => {
                         self.held.insert((task.0, chunk), bytes);
                         vec![Event::ChunkRead { task, chunk }]
                     }
+                    Ok(None) => Vec::new(),
                     Err(error) => failed(task, Some(chunk), map_error(&error, Side::Remote)),
                 }
             }
@@ -957,6 +987,10 @@ where
                 TransferError::Permanent("the chunk was never read".to_string()),
             );
         };
+        if stopped(self.stop.as_deref()) {
+            return Vec::new();
+        }
+        let stop = self.stop.clone();
         let client = self.client(channel);
         let max_write = client.config().request_bytes;
         let progress = self.progress.as_ref().map(|callback| {
@@ -1007,6 +1041,7 @@ where
                             max_write,
                             truncate,
                             progress: progress.as_deref(),
+                            stop: stop.as_deref(),
                         },
                     )
                     .await
@@ -1022,6 +1057,13 @@ where
                 }
             }
         };
+        if matches!(outcome, Ok(UploadOutcome::Stopped)) {
+            // The bytes that landed stay where they are: the chunk is not
+            // done, and it is written again from its start.
+            state.written = true;
+            self.tasks.insert(task.0, state);
+            return Vec::new();
+        }
         let switched = matches!(outcome, Ok(UploadOutcome::SwitchedToAppend));
         let result = match outcome {
             Ok(_) => {
@@ -1933,6 +1975,8 @@ enum UploadOutcome {
     /// The server refused an offset write and the file is an append stream
     /// now.
     SwitchedToAppend,
+    /// The person stopped the chunk before every byte of it was sent.
+    Stopped,
 }
 
 /// How a rename over the destination went.
@@ -2024,7 +2068,26 @@ where
         max_write,
         truncate,
         progress,
+        stop,
     } = options;
+    if stopped(stop) {
+        return Ok(UploadOutcome::Stopped);
+    }
+    if let Some(at) = state.append_cut {
+        // An append handle may not be shortened, so the cut is made on a
+        // plain one before the stream is opened again.
+        if let Some(handle) = state.handle.take() {
+            let _ = client.close(&handle).await;
+        }
+        let handle = client
+            .open(target, OpenFlags::new(OpenFlags::WRITE), &Attrs::empty())
+            .await?;
+        let mut cut = Attrs::empty();
+        cut.size = Some(at);
+        client.fsetstat(&handle, &cut).await?;
+        client.close(&handle).await?;
+        state.append_cut = None;
+    }
     if state.handle.is_none() {
         let mut flags = OpenFlags::WRITE | OpenFlags::CREAT;
         if truncate {
@@ -2067,11 +2130,18 @@ where
             pipeline_depth: depth,
             progress,
             progress_base: 0,
+            stop,
         },
     )
     .await
     {
-        Ok(()) => {
+        Ok(false) => {
+            if state.mode == WriteMode::Append {
+                state.append_cut = Some(at);
+            }
+            Ok(UploadOutcome::Stopped)
+        }
+        Ok(true) => {
             if state.mode == WriteMode::Append {
                 state.append_at += bytes.len() as u64;
             }
@@ -2113,7 +2183,7 @@ where
                 .await?;
             state.handle = Some(handle.clone());
             state.append_at = offset;
-            write_remote_with_progress(
+            let whole = write_remote_with_progress(
                 client,
                 &handle,
                 offset,
@@ -2123,9 +2193,14 @@ where
                     pipeline_depth: 1,
                     progress,
                     progress_base: 0,
+                    stop,
                 },
             )
             .await?;
+            if !whole {
+                state.append_cut = Some(offset);
+                return Ok(UploadOutcome::Stopped);
+            }
             state.append_at += bytes.len() as u64;
             Ok(UploadOutcome::SwitchedToAppend)
         }
@@ -2133,14 +2208,15 @@ where
 }
 
 /// Writes the bytes to an open handle in bounded batches and reports each
-/// acknowledged prefix when asked.
+/// acknowledged prefix when asked. `false` when it was stopped before every
+/// byte was sent.
 async fn write_remote_with_progress<S>(
     client: &SftpClient<S>,
     handle: &crate::Handle,
     offset: u64,
     bytes: &[u8],
     options: RemoteWriteOptions<'_>,
-) -> Result<(), SftpError>
+) -> Result<bool, SftpError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -2149,12 +2225,16 @@ where
         pipeline_depth,
         progress,
         progress_base,
+        stop,
     } = options;
     let request_bytes = max_write.max(1);
     let depth = pipeline_depth.max(1);
     let shared: std::sync::Arc<[u8]> = std::sync::Arc::from(bytes);
     let mut sent = 0usize;
     while sent < shared.len() {
+        if stopped(stop) {
+            return Ok(false);
+        }
         let requests = (shared.len() - sent).div_ceil(request_bytes).min(depth);
         let batch_end = (sent + requests * request_bytes).min(shared.len());
         let mut writes = tokio::task::JoinSet::new();
@@ -2198,27 +2278,41 @@ where
         }
         sent = batch_end;
     }
-    Ok(())
+    Ok(true)
+}
+
+struct ReadOptions<'a> {
+    max_read: usize,
+    pipeline_depth: usize,
+    stop: Option<&'a AtomicBool>,
 }
 
 /// Reads a chunk with bounded SFTP pipelining, preserving servers that return
 /// short data packets by falling back to ordered reads at the first short one.
+/// `None` when it was stopped before the chunk was whole.
 async fn read_remote<S>(
     client: &SftpClient<S>,
     handle: &crate::Handle,
     offset: u64,
     len: u64,
-    max_read: usize,
-    pipeline_depth: usize,
-) -> Result<Vec<u8>, SftpError>
+    options: ReadOptions<'_>,
+) -> Result<Option<Vec<u8>>, SftpError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let ReadOptions {
+        max_read,
+        pipeline_depth,
+        stop,
+    } = options;
     let wanted = usize::try_from(len).unwrap_or(usize::MAX);
     let read_size = max_read.max(1);
     let depth = pipeline_depth.max(1);
     let mut bytes = Vec::with_capacity(wanted);
     while bytes.len() < wanted {
+        if stopped(stop) {
+            return Ok(None);
+        }
         let remaining = wanted - bytes.len();
         let requests = remaining.div_ceil(read_size).min(depth);
         let batch_start = bytes.len();
@@ -2261,7 +2355,7 @@ where
         let mut short_read = false;
         for (_, request_len, piece) in pieces {
             if piece.is_empty() {
-                return Ok(bytes);
+                return Ok(Some(bytes));
             }
             short_read = piece.len() < request_len;
             bytes.extend_from_slice(&piece);
@@ -2271,6 +2365,9 @@ where
         }
         if short_read {
             while bytes.len() < wanted {
+                if stopped(stop) {
+                    return Ok(None);
+                }
                 let request_len = (wanted - bytes.len()).min(read_size);
                 let piece = client
                     .read(handle, offset + bytes.len() as u64, request_len)
@@ -2282,7 +2379,7 @@ where
             }
         }
     }
-    Ok(bytes)
+    Ok(Some(bytes))
 }
 
 /// Puts the part file over the destination.
@@ -2814,6 +2911,7 @@ mod tests {
             atomic_reported: false,
             keep_part: None,
             part_created: false,
+            append_cut: None,
         };
         let outcome = upload_write(
             &client,
@@ -2825,12 +2923,104 @@ mod tests {
                 max_write: 32 * 1024,
                 truncate: false,
                 progress: None,
+                stop: None,
             },
         )
         .await
         .expect("the upload goes on");
         assert!(matches!(outcome, UploadOutcome::SwitchedToAppend));
         assert_eq!(std::fs::read(root.path().join("srv/f")).unwrap(), b"AAbbbb");
+    }
+
+    /// A write that is stopped sends no further request, and an append stream
+    /// that was stopped in a chunk is cut back before the chunk is sent again.
+    #[tokio::test]
+    async fn a_stopped_chunk_is_written_again_whole_and_a_stopped_read_answers_nothing() {
+        use crate::client::{ClientConfig, SftpClient};
+        use crate::test_server::{Faults, TestServer};
+        let root = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir_all(root.path().join("srv")).unwrap();
+        let server = TestServer::new(root.path(), Faults::default());
+        let (client_side, server_side) = tokio::io::duplex(256 * 1024);
+        tokio::spawn(server.serve(server_side));
+        let config = ClientConfig::from_settings(&emuterra_session::Settings::default());
+        let (client, _) = SftpClient::start(client_side, config)
+            .await
+            .expect("handshake");
+        let target = RemotePath::from_text("/srv/f");
+        // Three batches of ten-byte requests, so that there is a next one to hold back.
+        let size = 30 * client.config().pipeline_depth.max(1);
+        let bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+        for mode in [WriteMode::Offset, WriteMode::Append] {
+            let _ = std::fs::remove_file(root.path().join("srv/f"));
+            let mut state = TaskState {
+                spec: TransferSpec::upload("unused", target.clone(), size as u64, 0),
+                mode,
+                handle: None,
+                append_at: 0,
+                written: false,
+                keep: None,
+                atomic_reported: false,
+                keep_part: None,
+                part_created: false,
+                append_cut: None,
+            };
+            let stop = Arc::new(AtomicBool::new(false));
+            let pressed = Arc::clone(&stop);
+            let press = move |_| pressed.store(true, Ordering::SeqCst);
+            let options = |progress, stop| UploadWriteOptions {
+                max_write: 10,
+                truncate: false,
+                progress,
+                stop,
+            };
+            let outcome = upload_write(
+                &client,
+                &mut state,
+                &target,
+                0,
+                &bytes,
+                options(Some(&press), Some(&stop)),
+            )
+            .await
+            .expect("stopped");
+            assert!(matches!(outcome, UploadOutcome::Stopped), "{mode:?}");
+            let landed = std::fs::read(root.path().join("srv/f")).unwrap().len();
+            // One batch: the requests that were already sent.
+            let batch = if mode == WriteMode::Offset {
+                10 * client.config().pipeline_depth.max(1)
+            } else {
+                10
+            };
+            assert_eq!(landed, batch, "{mode:?}");
+
+            let outcome =
+                upload_write(&client, &mut state, &target, 0, &bytes, options(None, None))
+                    .await
+                    .expect("written");
+            assert!(matches!(outcome, UploadOutcome::Written), "{mode:?}");
+            assert_eq!(std::fs::read(root.path().join("srv/f")).unwrap(), bytes);
+        }
+
+        let handle = client
+            .open(&target, OpenFlags::new(OpenFlags::READ), &Attrs::empty())
+            .await
+            .expect("open");
+        let stop = AtomicBool::new(true);
+        let read = read_remote(
+            &client,
+            &handle,
+            0,
+            100,
+            ReadOptions {
+                max_read: 10,
+                pipeline_depth: 1,
+                stop: Some(&stop),
+            },
+        )
+        .await
+        .expect("stopped");
+        assert!(read.is_none());
     }
 
     /// A destination that cannot be moved aside is **kept**, with the part

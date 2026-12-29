@@ -142,6 +142,9 @@ pub struct RowEdit {
     /// caret, and re-reading the file at `Enter` would answer with a value somebody
     /// else may have written in between.
     pub current: String,
+    /// The text the field opened with when that is not the row's value (the
+    /// drawn colour of a colour nobody changed): left alone, it writes nothing.
+    pub shown: Option<String>,
 }
 
 /// The row whose colour **sheet** is open.

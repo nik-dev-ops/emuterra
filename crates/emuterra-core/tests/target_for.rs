@@ -23,8 +23,8 @@
 //! name and no real address is written here — the check that proves it is
 //! `crates/emuterra-secrets/tests/no_real_hosts.rs`, and it runs at the merge.
 
-use emuterra_core::target::{target_for, TargetOrigin};
-use emuterra_core::{resolve_target, ConnectTarget};
+use emuterra_core::target::{target_for, ConfigTargetResolver, TargetOrigin, TargetResolver};
+use emuterra_core::{resolve_host, resolve_target, ConnectTarget};
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
@@ -435,4 +435,59 @@ fn the_resolver_reads_saved_hosts_and_written_addresses() {
         .command_line
         .push(("Port".to_string(), "2022".to_string()));
     assert_eq!(resolve(&target), expected("192.0.2.10", "root", 2022));
+}
+
+/// `user@name[:port]` is that user (and port) on the saved host, for the
+/// resolver, `resolve_host` and `target_for` alike.
+#[test]
+fn a_typed_user_and_port_apply_to_the_saved_host_of_that_name() {
+    let (_dir, config, bookmarks) = a_fixture();
+    for (typed, host, port, user) in [
+        ("admin@lab", "192.0.2.10", 2222, "admin"),
+        ("admin@lab:2022", "192.0.2.10", 2022, "admin"),
+        ("lab:2022", "192.0.2.10", 2022, "deploy"),
+        ("admin@My web", "web-1.example.com", 22, "admin"),
+    ] {
+        let choice = target_for(typed, &config, Some(&bookmarks)).expect(typed);
+        let resolver = ConfigTargetResolver::new(&config).with_saved_hosts(Some(bookmarks.clone()));
+        for (door, resolved) in [
+            ("target_for", resolve_target(&choice.target, &config)),
+            (
+                "resolve_host",
+                resolve_host(typed, &config, Some(&bookmarks)),
+            ),
+            (
+                "resolver",
+                resolver.resolve(&ConnectTarget::named(typed)).host,
+            ),
+        ] {
+            assert_eq!(
+                (
+                    resolved.hostname.as_str(),
+                    resolved.port,
+                    resolved.user.as_str()
+                ),
+                (host, port, user),
+                "{typed} through {door}"
+            );
+        }
+    }
+}
+
+/// A saved host whose own name has an `@` is that host.
+#[test]
+fn a_saved_name_with_an_at_sign_wins_over_the_split() {
+    let (dir, config, _) = a_fixture();
+    let bookmarks = write(
+        dir.path(),
+        "at.toml",
+        "schema = 1\n\n[[bookmark]]\nname = \"ops@lab\"\nhostname = \"192.0.2.30\"\nport = 0\n\
+         user = \"own\"\nauth = { mode = \"\", remember = false }\nlegacy_algorithms = false\n\
+         note = \"\"\ntags = []\ntunnels = []\n",
+    );
+    let resolved = resolve_host("ops@lab", &config, Some(&bookmarks));
+    assert_eq!(
+        (resolved.hostname.as_str(), resolved.user.as_str()),
+        ("192.0.2.30", "own")
+    );
 }

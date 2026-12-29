@@ -53,7 +53,9 @@ use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use emuterra_core::transfer::{queued_request, Direction, QueuedTransfer, TransferRunner};
+use emuterra_core::transfer::{
+    queued_request, Direction, QueuedTransfer, TransferRunner, TransferStops,
+};
 use emuterra_session::Settings;
 use emuterra_transfer::budget::{Budget, FlightBudget};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -203,6 +205,9 @@ const ROUND_REST: Duration = Duration::from_millis(10);
 pub enum QueueRequest {
     /// Queue a plan the person made — `F5`, a paste, a dropped file.
     Enqueue(QueuePlan),
+    /// Queue a plan that moves: each of its transfers is answered with
+    /// [`QueueEvent::Moved`] when all its files have ended.
+    EnqueueMove(QueuePlan),
     /// Stop one transfer and keep its bytes.
     Pause(u64),
     /// Start a paused transfer again.
@@ -256,6 +261,14 @@ pub enum QueueEvent {
     /// The engine **took these planned rows over**: the window drops the
     /// plan's row, because the engine's row is the only one that is true.
     Taken(Vec<u64>),
+    /// How one planned transfer of a move ended: every file that arrived and
+    /// was verified as asked, or why its original has to stay.
+    Moved {
+        /// The planned row the transfer was queued as.
+        planned: u64,
+        /// The files, or the reason.
+        result: Result<Vec<emuterra_core::transfer::CopiedFile>, String>,
+    },
     /// The engine's own rows — its snapshot, filtered to this worker's tasks.
     Rows(Vec<QueueRow>),
     /// Some bytes moved, for the status line.
@@ -469,8 +482,9 @@ fn cancel_rows(rows: &mut [QueueRow]) {
 /// Preserves acknowledged in-flight bytes when the next engine snapshot
 /// arrives before its partial-progress event has been applied to the engine.
 fn preserve_live_progress(previous: &[QueueRow], current: &mut [QueueRow]) {
+    let previous: HashMap<u64, &QueueRow> = previous.iter().map(|row| (row.id, row)).collect();
     for row in current {
-        if let Some(old) = previous.iter().find(|old| old.id == row.id) {
+        if let Some(old) = previous.get(&row.id) {
             let old_is_live = matches!(
                 old.state,
                 crate::transfer_queue::QueueState::Queued
@@ -619,6 +633,9 @@ pub struct QueueWorker {
     /// SCP mode only: how a request reaches the file that is running (the
     /// worker thread is inside it and cannot read the channel).
     scp_cancel: Option<ScpCancel>,
+    /// SFTP mode: stops the chunk a task is moving at the press, before the
+    /// worker's thread reads the request.
+    stops: TransferStops,
     /// The worker's half of the window's queue-id space: the rows it
     /// publishes carry `id_base + engine id`, and the requests that come
     /// back over those numbers are translated here before the engine is
@@ -668,6 +685,8 @@ impl QueueShared {
 /// The thread's own state: the channels it answers on and the facts of the
 /// host it serves. `drive` and `drive_scp` take it as one bundle.
 struct WorkerThread {
+    /// The stop flags the window sets.
+    stops: TransferStops,
     /// The worker's queue-id base; its rows carry `base + engine id`.
     id_base: u64,
     /// The alias the rows name — `None` leaves the row unlabelled.
@@ -870,6 +889,7 @@ impl QueueWorker {
                     settings,
                     shared_ctl,
                     WorkerThread {
+                        stops: TransferStops::default(),
                         id_base,
                         host,
                         to_worker,
@@ -890,6 +910,7 @@ impl QueueWorker {
             thread,
             cancel: None,
             scp_cancel: Some(control),
+            stops: TransferStops::default(),
             id_base,
         }
     }
@@ -917,6 +938,8 @@ impl QueueWorker {
         let worker_progress = progress.clone();
         let cancel: Arc<OnceLock<CancelPending>> = Arc::new(OnceLock::new());
         let worker_cancel = Arc::clone(&cancel);
+        let stops = TransferStops::default();
+        let worker_stops = stops.clone();
         let thread = std::thread::Builder::new()
             .name("emuterra-queue".to_string())
             .spawn(move || {
@@ -934,6 +957,7 @@ impl QueueWorker {
                     target,
                     shared,
                     WorkerThread {
+                        stops: worker_stops,
                         id_base,
                         host: None,
                         to_worker,
@@ -955,6 +979,7 @@ impl QueueWorker {
             thread,
             cancel: Some(cancel),
             scp_cancel: None,
+            stops,
             id_base,
         }
     }
@@ -1009,6 +1034,15 @@ impl QueueWorker {
             }
             other => other,
         };
+        if self.scp_cancel.is_none() {
+            match &request {
+                QueueRequest::Pause(id) | QueueRequest::Cancel(id) => {
+                    self.stops.stop(emuterra_transfer::TaskId(*id));
+                }
+                QueueRequest::Stop => self.stops.stop_all(),
+                _ => {}
+            }
+        }
         self.requests.send(request).is_ok()
     }
 
@@ -1089,6 +1123,7 @@ impl QueueWorker {
         if let Some(scp) = &self.scp_cancel {
             scp.flag.store(true, std::sync::atomic::Ordering::SeqCst);
         }
+        self.stops.stop_all();
         if let Some(cancel) = &self.cancel {
             if let Some(cancel) = cancel.get() {
                 cancel();
@@ -1121,6 +1156,7 @@ fn drive<S>(
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let WorkerThread {
+        stops,
         id_base,
         host,
         to_worker,
@@ -1131,7 +1167,7 @@ fn drive<S>(
     // Without a host label of its own the worker names its rows after the
     // session it rides — the alias the window handed with the channels.
     let host = host.or_else(|| (!session.is_empty()).then(|| session.clone()));
-    let journal = emuterra_session::Paths::resolve().transfers_journal(&settings);
+    let journal = configured_journal(&settings);
     let mut streams = streams.into_iter();
     let Some(first) = streams.next() else {
         from_worker.send(QueueEvent::Failed {
@@ -1155,7 +1191,11 @@ fn drive<S>(
             break;
         }
     }
-    let mut runner = runner.with_journal(&journal);
+    let mut runner = match &journal {
+        Some(journal) => runner.with_journal(journal),
+        None => runner,
+    };
+    runner.set_stops(stops);
     let _ = cancel.set(runner.cancellation_handle());
     // The window's **shared accounts**: the ceiling of files in flight
     // across all hosts, and the ceiling of buffered bytes. The engine
@@ -1221,22 +1261,8 @@ fn drive<S>(
                 }
             }
         }
-        // Publish newly accepted rows before a synchronous backend can spend
-        // time transferring its first chunk; live progress callbacks update
-        // the same latest snapshot while that action is in flight.
-        publish_rows(&runner, &mut tracked, &rows, id_base, &host);
-        let busy = runner.step_one(Instant::now());
-        // The rows are **published**, not queued: the snapshot before this
-        // one is replaced, so a window that is slow to drain does not find a
-        // queue of stale full snapshots waiting for it. The ids carry the
-        // worker's base and the rows name their host — the window's one list
-        // holds several hosts' rows now, and a row must say where its bytes
-        // are moving.
-        //
-        // The snapshot holds the rows of the transfers that are **moving**
-        // and a short tail of the finished ones: the work that is rebuilt on
-        // every step does not grow with the queue that has already moved on.
-        publish_rows(&runner, &mut tracked, &rows, id_base, &host);
+        let busy = step_and_publish(&mut runner, &mut tracked, &rows, id_base, &host);
+        settle_moves(&runner, &mut tracked, &from_worker);
         if was_busy && !busy {
             from_worker.send(QueueEvent::Idle);
         }
@@ -1246,6 +1272,7 @@ fn drive<S>(
                 // The last rows are published before the worker goes: the
                 // window must not be left with the state before the end.
                 publish_rows(&runner, &mut tracked, &rows, id_base, &host);
+                settle_moves(&runner, &mut tracked, &from_worker);
                 from_worker.send(QueueEvent::Idle);
                 break;
             }
@@ -1288,6 +1315,74 @@ struct TrackedTasks {
     /// are done, kept for a window that reads the snapshot late. It is
     /// **bounded**: [`FINISHED_ROWS_TAIL`] rows and no more.
     finished: VecDeque<QueueRow>,
+    /// The row made for each unfinished task and the task's mark at that
+    /// moment: a row is made again only when the mark has moved.
+    made: HashMap<u64, (u64, QueueRow)>,
+    /// The transfers of moves whose files have not all ended.
+    moves: Vec<MoveTrack>,
+    /// The tasks that ended since the moves were last looked at.
+    ended: Vec<QueueRow>,
+}
+
+/// One planned transfer of a move.
+struct MoveTrack {
+    planned: u64,
+    /// The engine's ids (the SCP loop: the row ids) still to end.
+    waiting: HashSet<u64>,
+    files: Vec<emuterra_core::transfer::CopiedFile>,
+    problem: Option<String>,
+}
+
+impl MoveTrack {
+    /// The answer, once nothing is left to wait for.
+    fn answer(&mut self) -> Option<QueueEvent> {
+        self.waiting.is_empty().then(|| QueueEvent::Moved {
+            planned: self.planned,
+            result: match self.problem.take() {
+                Some(problem) => Err(problem),
+                None => Ok(std::mem::take(&mut self.files)),
+            },
+        })
+    }
+}
+
+/// Sends the answer of every move that has nothing left to wait for.
+fn answer_moves(moves: &mut Vec<MoveTrack>, from_worker: &Events) {
+    moves.retain_mut(|track| match track.answer() {
+        Some(event) => {
+            from_worker.send(event);
+            false
+        }
+        None => true,
+    });
+}
+
+/// Takes the tasks that ended into the moves that wait for them.
+fn settle_moves<S>(runner: &TransferRunner<S>, tracked: &mut TrackedTasks, from_worker: &Events)
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    for row in std::mem::take(&mut tracked.ended) {
+        let id = row.id - tracked.id_base;
+        for track in &mut tracked.moves {
+            if !track.waiting.remove(&id) {
+                continue;
+            }
+            let shortfall = runner.verification_shortfall(TaskId(id));
+            match (row.state, shortfall, runner.task_file(TaskId(id))) {
+                (crate::transfer_queue::QueueState::Done, None, Some(file)) => {
+                    track.files.push(file);
+                }
+                (_, shortfall, _) => {
+                    let why = shortfall
+                        .or_else(|| row.note.clone())
+                        .unwrap_or_else(|| row.state.label());
+                    track.problem = Some(format!("{}: {why}", row.name));
+                }
+            }
+        }
+    }
+    answer_moves(&mut tracked.moves, from_worker);
 }
 
 /// Applies one request.
@@ -1303,7 +1398,11 @@ fn apply<S>(
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     match request {
-        QueueRequest::Enqueue(plan) => {
+        request @ (QueueRequest::Enqueue(_) | QueueRequest::EnqueueMove(_)) => {
+            let moving = matches!(request, QueueRequest::EnqueueMove(_));
+            let (QueueRequest::Enqueue(plan) | QueueRequest::EnqueueMove(plan)) = request else {
+                return;
+            };
             let plan_transfers: Vec<QueuedTransfer> = plan
                 .transfers
                 .iter()
@@ -1322,7 +1421,9 @@ fn apply<S>(
                 &plan_transfers,
                 settings,
             );
-            let refused: Vec<usize> = outcome.refusals.iter().map(|(index, _)| *index).collect();
+            let mut refused: Vec<usize> =
+                outcome.refusals.iter().map(|(index, _)| *index).collect();
+            let mut queued: Vec<u64> = Vec::new();
             for (index, reason) in &outcome.refusals {
                 let planned = plan.planned.get(*index).copied().unwrap_or(0);
                 let name = plan
@@ -1345,8 +1446,60 @@ fn apply<S>(
                         id.0
                     })
                     .collect();
+                queued.clone_from(&group);
                 if group.len() > 1 {
                     tracked.groups.push(group);
+                }
+            }
+            // A folder whose destination could not be listed never became
+            // tasks: its row stays, failed, with the reason.
+            for tree in runner.take_refused_trees() {
+                // The destination of a tree is the text the plan gave it.
+                let Some(index) = plan
+                    .transfers
+                    .iter()
+                    .position(|transfer| transfer.destination == tree.destination)
+                else {
+                    continue;
+                };
+                refused.push(index);
+                from_worker.send(QueueEvent::Refused {
+                    planned: plan.planned.get(index).copied().unwrap_or(0),
+                    name: plan.transfers[index].name(),
+                    reason: emuterra_session::tr!(
+                        tree.message_key(),
+                        "destination" => &tree.destination,
+                        "reason" => &tree.reason
+                    ),
+                });
+            }
+            if moving {
+                for (index, transfer) in plan.transfers.iter().enumerate() {
+                    let waiting = queued
+                        .iter()
+                        .copied()
+                        .filter(|id| {
+                            runner
+                                .task_file(TaskId(*id))
+                                .is_some_and(|file| match plan.direction {
+                                    Direction::Upload => file.local.starts_with(&transfer.source),
+                                    Direction::Download => file
+                                        .remote
+                                        .strip_prefix(transfer.source.trim_end_matches('/'))
+                                        .is_some_and(|rest| {
+                                            rest.is_empty() || rest.starts_with('/')
+                                        }),
+                                })
+                        })
+                        .collect();
+                    tracked.moves.push(MoveTrack {
+                        planned: plan.planned.get(index).copied().unwrap_or(0),
+                        waiting,
+                        files: Vec::new(),
+                        problem: refused
+                            .contains(&index)
+                            .then(|| format!("{}: not copied", transfer.source)),
+                    });
                 }
             }
             // The rows the engine **did** take over: the plan's row is the
@@ -1378,7 +1531,7 @@ fn apply<S>(
             let report = runner.resume(&journal);
             tracked
                 .ids
-                .extend(runner.snapshot().into_iter().map(|view| view.id.0));
+                .extend(runner.task_ids().into_iter().map(|id| id.0));
             if !report.files.is_empty() && report.all_done() {
                 from_worker.send(QueueEvent::JournalActionFinished {
                     id: journal.tasks()[0].id.clone(),
@@ -1397,7 +1550,12 @@ fn apply<S>(
                 });
                 return;
             }
-            let journal_path = emuterra_session::Paths::resolve().transfers_journal(settings);
+            let Some(journal_path) = configured_journal(settings) else {
+                from_worker.send(QueueEvent::Failed {
+                    reason: emuterra_session::tr!("transfer-queue.no-journal"),
+                });
+                return;
+            };
             let mut sink =
                 emuterra_transfer::journal::JournalSink::new(journal_path, Duration::ZERO);
             let mut removed = None;
@@ -1463,10 +1621,11 @@ fn apply<S>(
             // the row has to leave it as well — it was the tail that brought
             // removed rows back with the next plan. A task that can still move
             // is refused by the runner and keeps its row.
-            if runner.forget_task(TaskId(id)) || runner.snapshot().iter().all(|v| v.id.0 != id) {
+            if runner.forget_task(TaskId(id)) || !runner.has_task(TaskId(id)) {
                 let queue_id = tracked.id_base + id;
                 tracked.finished.retain(|row| row.id != queue_id);
                 tracked.ids.remove(&id);
+                tracked.made.remove(&id);
             }
         }
         QueueRequest::Stop => {
@@ -1518,6 +1677,31 @@ fn rows_of(views: &[emuterra_transfer::engine::TaskView], tracked: &TrackedTasks
     rows
 }
 
+/// One action of the queue, with its rows published around it.
+fn step_and_publish<S>(
+    runner: &mut TransferRunner<S>,
+    tracked: &mut TrackedTasks,
+    rows: &LatestRows,
+    id_base: u64,
+    host: &Option<String>,
+) -> bool
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    // Publish newly accepted rows before a synchronous backend can spend
+    // time transferring its first chunk; live progress callbacks update
+    // the same latest snapshot while that action is in flight.
+    publish_rows(runner, tracked, rows, id_base, host);
+    let busy = runner.step_one(Instant::now());
+    // The rows are **published**, not queued: the snapshot before this one
+    // is replaced, so a window that is slow to drain does not find a queue
+    // of stale full snapshots waiting for it. The ids carry the worker's
+    // base and the rows name their host — the window's one list holds
+    // several hosts' rows, and a row must say where its bytes are moving.
+    publish_rows(runner, tracked, rows, id_base, host);
+    busy
+}
+
 /// Publishes the engine's rows — and forgets the tasks that are **done**.
 ///
 /// The rows are the **latest** snapshot: the one before is replaced, so a
@@ -1538,45 +1722,53 @@ fn publish_rows<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let views: Vec<emuterra_transfer::engine::TaskView> = runner
-        .snapshot()
-        .into_iter()
-        .filter(|view| tracked.ids.contains(&view.id.0))
+    // The marks cost no allocation; a view is built only for a task whose
+    // row is out of date.
+    let marks: Vec<(u64, u64)> = runner
+        .task_marks()
+        .filter(|(id, _)| tracked.ids.contains(&id.0))
+        .map(|(id, mark)| (id.0, mark))
         .collect();
-    // The finished tasks are **told apart** from the live ones.
-    let mut live: Vec<emuterra_transfer::engine::TaskView> = Vec::new();
-    let mut finished: Vec<emuterra_transfer::engine::TaskView> = Vec::new();
-    for view in views {
-        let terminal = matches!(
-            view.state,
-            emuterra_transfer::engine::FileState::Done { .. }
-                | emuterra_transfer::engine::FileState::Failed { .. }
-                | emuterra_transfer::engine::FileState::Cancelled
-        );
-        if terminal {
-            finished.push(view);
-        } else {
-            live.push(view);
-        }
-    }
-    let mut published = rows_of(&live, tracked)
+    let stale: HashSet<u64> = marks
+        .iter()
+        .filter(|(id, mark)| tracked.made.get(id).is_none_or(|(made, _)| made != mark))
+        .map(|(id, _)| *id)
+        .collect();
+    let views = runner.snapshot_of(|id| stale.contains(&id.0));
+    let mut fresh: HashMap<u64, QueueRow> = rows_of(&views, tracked)
         .into_iter()
         .map(|mut row| {
+            let id = row.id;
             row.id += id_base;
             row.host = host.clone();
-            row
+            (id, row)
         })
-        .collect::<Vec<_>>();
-    // The finished rows join the **tail** — and leave the live set.
-    for view in &finished {
-        let mut row = rows_of(std::slice::from_ref(view), tracked)
-            .into_iter()
-            .next()
-            .expect("a view makes a row");
-        row.id += id_base;
-        row.host = host.clone();
-        tracked.finished.push_back(row);
-        tracked.ids.remove(&view.id.0);
+        .collect();
+    // The finished rows join the **tail** and leave the live set.
+    let mut published = Vec::with_capacity(marks.len() + tracked.finished.len());
+    for (id, mark) in marks {
+        if let Some(row) = fresh.remove(&id) {
+            tracked.made.insert(id, (mark, row));
+        }
+        let Some((_, row)) = tracked.made.get(&id) else {
+            continue;
+        };
+        let terminal = matches!(
+            row.state,
+            crate::transfer_queue::QueueState::Done
+                | crate::transfer_queue::QueueState::Failed
+                | crate::transfer_queue::QueueState::Cancelled
+        );
+        if terminal {
+            if !tracked.moves.is_empty() {
+                tracked.ended.push(row.clone());
+            }
+            tracked.finished.push_back(row.clone());
+            tracked.ids.remove(&id);
+            tracked.made.remove(&id);
+        } else {
+            published.push(row.clone());
+        }
     }
     while tracked.finished.len() > FINISHED_ROWS_TAIL {
         tracked.finished.pop_front();
@@ -1601,6 +1793,7 @@ fn drive_scp(
     worker: WorkerThread,
 ) {
     let WorkerThread {
+        stops: _,
         id_base,
         host,
         to_worker,
@@ -1618,8 +1811,13 @@ fn drive_scp(
         direction: Direction,
     }
 
-    let mut backend =
-        emuterra_core::scp::ScpBackend::new((*channels).clone()).with_cancel(control.flag.clone());
+    use emuterra_core::sftp::RemoteFiles;
+    let mut moves: Vec<MoveTrack> = Vec::new();
+    // The modification time of each moving row's source, by row id.
+    let mut moving_rows: HashMap<u64, u64> = HashMap::new();
+    let mut backend = emuterra_core::scp::ScpBackend::new((*channels).clone())
+        .with_cancel(control.flag.clone())
+        .with_settings(&settings);
     let verify_note = matches!(
         settings.str_or_default("transfer.verify"),
         "remote-hash" | "local" | "full"
@@ -1661,9 +1859,28 @@ fn drive_scp(
             }
             break;
         }
-        for request in incoming {
+        // A move is planned one transfer at a time, so that each job is known
+        // to belong to one of them.
+        let incoming = incoming.into_iter().flat_map(|request| match request {
+            QueueRequest::EnqueueMove(plan) => plan
+                .planned
+                .iter()
+                .zip(&plan.transfers)
+                .map(|(id, transfer)| {
+                    QueueRequest::EnqueueMove(QueuePlan {
+                        planned: vec![*id],
+                        direction: plan.direction,
+                        transfers: vec![transfer.clone()],
+                        conflict: plan.conflict,
+                    })
+                })
+                .collect(),
+            other => vec![other],
+        });
+        for request in incoming.collect::<Vec<_>>() {
+            let moving = matches!(request, QueueRequest::EnqueueMove(_));
             match request {
-                QueueRequest::Enqueue(queued) => {
+                QueueRequest::Enqueue(queued) | QueueRequest::EnqueueMove(queued) => {
                     let transfers: Vec<QueuedTransfer> = queued
                         .transfers
                         .iter()
@@ -1697,6 +1914,17 @@ fn drive_scp(
                         .collect();
                     from_worker.send(QueueEvent::Taken(taken));
                     let file_count = planned.jobs.len();
+                    if moving {
+                        moves.push(MoveTrack {
+                            planned: queued.planned.first().copied().unwrap_or(0),
+                            waiting: (next_id..next_id + file_count as u64).collect(),
+                            files: Vec::new(),
+                            problem: (!refused.is_empty())
+                                .then(|| "not all of it was copied".to_string()),
+                        });
+                        moving_rows
+                            .extend((next_id..next_id + file_count as u64).map(|id| (id, 0)));
+                    }
                     for (index, job) in planned.jobs.into_iter().enumerate() {
                         let row = QueueRow {
                             id: next_id,
@@ -1784,6 +2012,20 @@ fn drive_scp(
             }
         }
         send_rows(&rows);
+        // Rows that will not run any more end the moves that waited for them.
+        for track in &mut moves {
+            track.waiting.retain(|id| {
+                let over = rows
+                    .iter()
+                    .find(|p| p.row.id == *id)
+                    .is_none_or(|p| p.row.state == QueueState::Cancelled);
+                if over {
+                    track.problem = Some(QueueState::Cancelled.label());
+                }
+                !over
+            });
+        }
+        answer_moves(&mut moves, &from_worker);
         // One file.
         let Some(at) = rows.iter().position(|p| p.row.state == QueueState::Queued) else {
             from_worker.send(QueueEvent::Idle);
@@ -1815,9 +2057,22 @@ fn drive_scp(
                 progress_slot.publish(done, total);
             })));
         }
+        let moving_row = rows[at].row.id;
+        let source_mtime = if moving_rows.contains_key(&moving_row) {
+            match rows[at].direction {
+                Direction::Upload => emuterra_core::transfer::mtime_of(&rows[at].job.local),
+                Direction::Download => emuterra_core::scp::ScpFiles::over((*channels).clone())
+                    .stat(&rows[at].job.remote)
+                    .ok()
+                    .and_then(|entry| entry.modified)
+                    .and_then(|time| u64::try_from(time).ok())
+                    .unwrap_or(0),
+            }
+        } else {
+            0
+        };
         let result = run_job(
             &mut backend,
-            &channels,
             rows[at].direction,
             &rows[at].job,
             &transfer_id,
@@ -1850,6 +2105,28 @@ fn drive_scp(
             }
         }
         send_rows(&rows);
+        for track in &mut moves {
+            let done = &rows[at];
+            if done.row.state == QueueState::Paused || !track.waiting.remove(&done.row.id) {
+                continue;
+            }
+            match (done.row.state, &verify_note) {
+                (QueueState::Done, None) => track.files.push(emuterra_core::transfer::CopiedFile {
+                    local: done.job.local.clone(),
+                    remote: done.job.remote.clone(),
+                    size: done.job.size,
+                    mtime: source_mtime,
+                }),
+                (_, note) => {
+                    let why = note
+                        .clone()
+                        .or_else(|| done.row.note.clone())
+                        .unwrap_or_else(|| done.row.state.label());
+                    track.problem = Some(format!("{}: {why}", done.row.name));
+                }
+            }
+        }
+        answer_moves(&mut moves, &from_worker);
         if !rows.iter().any(|p| p.row.state == QueueState::Queued) {
             from_worker.send(QueueEvent::Idle);
         }
@@ -1858,10 +2135,135 @@ fn drive_scp(
     from_worker.send(QueueEvent::Idle);
 }
 
+/// The journal the caller's settings name. A worker resolves no directory of
+/// its own: without a name it keeps no journal.
+pub(crate) fn configured_journal(
+    settings: &emuterra_session::Settings,
+) -> Option<std::path::PathBuf> {
+    let configured = settings.str_or_default("transfer.journal_path").trim();
+    (!configured.is_empty()).then(|| std::path::PathBuf::from(configured))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::transfer_queue::QueueState;
+    use emuterra_core::transfer::{Direction, TransferFile, TransferRequest};
+    use emuterra_sshfs::test_server::{Faults, TestServer};
+    use emuterra_sshfs::RemotePath;
+
+    /// Publishing the rows of a long queue does not build a view of every
+    /// task on every step.
+    #[test]
+    fn stepping_a_queue_publishes_rows_without_rebuilding_them_every_step() {
+        const FILES: u64 = 200;
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        let server_runtime = tokio::runtime::Runtime::new().expect("a runtime");
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let root = dir.path().join("served");
+        std::fs::create_dir_all(&root).expect("the served folder");
+        server_runtime.spawn(TestServer::new(root, Faults::default()).serve(server));
+        let mut runner = TransferRunner::new(&Settings::default(), client).expect("the runner");
+        let files = (0..FILES)
+            .map(|index| {
+                let local = dir.path().join(format!("{index}.bin"));
+                std::fs::write(&local, b"bytes").expect("a file");
+                TransferFile {
+                    local,
+                    remote: RemotePath::from_text(&format!("/{index}.bin")),
+                    size: 5,
+                    mtime: 0,
+                }
+            })
+            .collect();
+        let ids = runner.enqueue(&TransferRequest {
+            session: "web-1".to_string(),
+            target: "root@192.0.2.10:22".to_string(),
+            direction: Direction::Upload,
+            files,
+            trees: Vec::new(),
+            verify: emuterra_transfer::verify::Verify::Length,
+        });
+        let mut tracked = TrackedTasks::default();
+        tracked.ids.extend(ids.iter().map(|id| id.0));
+        let rows = LatestRows::new();
+
+        let before = runner.views_built();
+        let mut steps = 0u64;
+        while step_and_publish(&mut runner, &mut tracked, &rows, 0, &None) {
+            steps += 1;
+        }
+        let built = runner.views_built() - before;
+
+        assert!(
+            built <= steps * FILES / 10,
+            "{built} views built in {steps} steps over {FILES} files"
+        );
+        let last = rows.take(&mut 0).expect("the final rows");
+        assert!(tracked.ids.is_empty(), "every task ended");
+        assert!(last.iter().all(|row| row.state == QueueState::Done));
+    }
+
+    /// A folder refused because its destination cannot be listed is told to
+    /// the window as a refusal, with the reason whole.
+    #[cfg(windows)]
+    #[test]
+    fn a_refused_folder_reaches_the_window_as_a_refusal() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        let root = dir.path().join("served");
+        std::fs::create_dir_all(root.join("docs/locked")).expect("the destination");
+        // Held open and shared with nobody: listing it is refused.
+        let _held = std::fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS
+            .open(root.join("docs/locked"))
+            .expect("the folder is held");
+        let source = dir.path().join("docs");
+        std::fs::create_dir_all(&source).expect("the source");
+        std::fs::write(source.join("a.txt"), b"bytes").expect("a file");
+        let server_runtime = tokio::runtime::Runtime::new().expect("a runtime");
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        server_runtime.spawn(TestServer::new(root, Faults::default()).serve(server));
+        let settings = Settings::default();
+        let mut runner = TransferRunner::new(&settings, client).expect("the runner");
+        let (events, answers) = Events::new();
+
+        apply(
+            QueueRequest::Enqueue(QueuePlan {
+                planned: vec![41],
+                direction: Direction::Upload,
+                transfers: vec![crate::transfer_queue::PlannedTransfer {
+                    source: source.display().to_string(),
+                    destination: "/docs".to_string(),
+                    is_folder: true,
+                    files: None,
+                }],
+                conflict: emuterra_core::transfer::ConflictRule::Skip,
+            }),
+            &mut runner,
+            &mut TrackedTasks::default(),
+            &settings,
+            "web-1",
+            "root@192.0.2.10:22",
+            &events,
+        );
+
+        let answers: Vec<QueueEvent> = answers.try_iter().collect();
+        assert!(
+            answers.iter().any(|answer| matches!(
+                answer,
+                QueueEvent::Refused { planned: 41, reason, .. }
+                    if reason.contains("/docs") && reason.contains("could not")
+            )),
+            "{answers:?}"
+        );
+        assert!(
+            answers.contains(&QueueEvent::Taken(Vec::new())),
+            "the refused row stays: {answers:?}"
+        );
+    }
 
     fn a_row(state: QueueState, done: u64) -> QueueRow {
         QueueRow {

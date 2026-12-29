@@ -325,10 +325,10 @@ impl KeyBatch {
                         tr!(
                             "key-batch-dialog.step",
                             "number" => &failure.step.number().to_string(),
-                            "step" => failure.step.as_str(),
-                            "detail" => &failure.detail,
-                            "server" => failure.server_state.as_str(),
-                            "files" => failure.files_state.as_str()
+                            "step" => &crate::rotate_dialog::step_name(failure.step),
+                            "detail" => &crate::rotate_dialog::note_sentence(&failure.detail),
+                            "server" => &crate::rotate_dialog::server_sentence(failure.server_state),
+                            "files" => &crate::rotate_dialog::files_state(failure.files_state)
                         )
                     ),
                 });

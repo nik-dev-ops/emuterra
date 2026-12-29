@@ -469,7 +469,7 @@ pub(super) fn paint_edge_with(
 }
 
 /// Fills a band with a **rounded, optionally bordered** plate — `cfg.corner_radius`
-/// wide, and the border `cfg.border_px` if the look carries one.
+/// wide, and a one-hairline border if the look carries one.
 ///
 /// The one place a chrome rect asks for a shape, and a function rather than a literal
 /// at each of the eight call sites because the shape is a decision about the whole
@@ -498,7 +498,8 @@ pub(crate) fn plate_with_radius(
     cfg: &ChromeConfig,
     radius: f32,
 ) {
-    plate_with_radius_and_width(c, band, look, cfg, radius, cfg.border_px)
+    let hairline = crate::look::FormTokens::from(cfg).hairline;
+    plate_with_radius_and_width(c, band, look, cfg, radius, hairline)
 }
 
 /// The same plate with **its own** border width.
@@ -547,21 +548,28 @@ pub(crate) fn plate_with_radius_and_width(
     c.rects.push(rect);
 }
 
-/// Draws a band's **border only** — no fill — `cfg.border_px` wide and
-/// `cfg.corner_radius` round.
+/// Draws a band's **border only** — no fill — one hairline wide and
+/// `cfg.corner_radius` round. A frame in the accent says where the keyboard or
+/// the choice is, and takes the focus ring's width.
 ///
 /// [`plate`] is the fill case and returns early when the look carries no fill, which is
 /// exactly [`crate::look::Interaction::Focused`]'s answer: "no fill, an `accent` border".
 /// Without this a focused row would have been drawn with `plate` and lost its only
 /// edge.
 pub(crate) fn outline(c: &mut Chrome, band: &Band, cfg: &ChromeConfig, color: [f32; 4]) {
-    if band.is_empty() || cfg.border_px <= 0.0 {
+    let tokens = crate::look::FormTokens::from(cfg);
+    let width = if color == cfg.accent {
+        tokens.focus_ring_w.max(tokens.hairline)
+    } else {
+        tokens.hairline
+    };
+    if band.is_empty() || width <= 0.0 {
         return;
     }
     c.rects.push(
         Rect::solid(band.x, band.y, band.w, band.h, [0.0; 4])
             .rounded(cfg.corner_radius)
-            .bordered(cfg.border_px, color),
+            .bordered(width, color),
     );
 }
 
@@ -746,5 +754,38 @@ pub(super) fn icon_quad(
             true
         }
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    /// A panel, a button and an outline are framed by one hairline, not by the
+    /// grid's step.
+    #[test]
+    fn a_frame_is_one_hairline_at_every_scale() {
+        for theme in emuterra_session::themes::names() {
+            for scale in [1.0f32, 1.5, 2.0] {
+                let mut s = emuterra_session::Settings::default();
+                s.set("ui.theme", theme).expect("a theme");
+                let cfg = ChromeConfig::from_settings_with_scale(&s, scale);
+                let hairline = crate::look::FormTokens::from(&cfg).hairline;
+                let band = Band::at(0.0, 0.0, 200.0, 40.0);
+                let look = crate::look::Look {
+                    fill: Some(cfg.surface_2),
+                    border: Some(cfg.border),
+                    ..crate::look::surface_for(crate::look::Interaction::Rest, &cfg)
+                };
+                let mut c = Chrome::plain([0.0; 4], 1.0, 1.0, 1, 1);
+                c.rects.clear();
+                plate(&mut c, &band, &look, &cfg);
+                plate_with_radius(&mut c, &band, &look, &cfg, 0.0);
+                outline(&mut c, &band, &cfg, cfg.border);
+                for rect in &c.rects {
+                    assert_eq!(rect.border, hairline, "{theme} at {scale}");
+                }
+            }
+        }
     }
 }

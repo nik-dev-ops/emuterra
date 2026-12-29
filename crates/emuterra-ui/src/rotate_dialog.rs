@@ -35,12 +35,13 @@ use std::thread::JoinHandle;
 
 use emuterra_core::host_key::KnownHostsVerifier;
 pub use emuterra_core::key_scope::Operation;
-use emuterra_core::key_scope::{self, KeyChoice, KeyScope, KeyTarget};
+use emuterra_core::key_scope::{self, KeyChoice, KeyHold, KeyScope, KeyTarget};
 use emuterra_core::password::KeyringPasswordSource;
 use emuterra_core::rotate::{
     install, rotate, BookmarkTarget, HostKeyVerifier, RotationContext, RotationError, RotationPlan,
-    RotationReport, Step, StepResult,
+    RotationReport, ServerState, Step, StepNote, StepResult,
 };
+use emuterra_core::rotate::{FilesState, KeyOrigin};
 use emuterra_sshconf::ResolvedHost;
 
 use crate::connect::{BridgeAsker, BridgePassphrase, PasswordSetup};
@@ -260,11 +261,11 @@ impl RotationState {
                 tr!(
                     "rotate-dialog.the-run-stopped-at-step",
                     "number" => &failure.step.number().to_string(),
-                    "step" => failure.step.as_str(),
-                    "detail" => &failure.detail
+                    "step" => &step_name(failure.step),
+                    "detail" => &note_sentence(&failure.detail)
                 ),
-                tr!("rotate-dialog.the-server", "server" => failure.server_state.as_str()),
-                tr!("rotate-dialog.the-files", "files" => failure.files_state.as_str()),
+                server_sentence(failure.server_state),
+                tr!("rotate-dialog.the-files", "files" => &files_state(failure.files_state)),
             ]
             .join(
                 "
@@ -345,13 +346,10 @@ impl RotationState {
                 text: tr!(
                     "rotate-dialog.the-new-key-is",
                     "identity" => &report.new_identity.display().to_string(),
-                    "origin" => report.key_origin.as_str()
+                    "origin" => &key_origin(report.key_origin)
                 ),
             });
-            rows.push(ModalRow::Text(tr!(
-                "rotate-dialog.the-server-holds",
-                "server" => report.server_state.as_str()
-            )));
+            rows.push(ModalRow::Text(server_sentence(report.server_state)));
             if let Some(retired) = &report.retired_identity {
                 rows.push(ModalRow::Text(tr!(
                     "rotate-dialog.the-old-key-was-retired-to",
@@ -363,6 +361,9 @@ impl RotationState {
                     "rotate-dialog.the-old-key-was-kept",
                     "users" => &report.old_key_still_used_by.join(", ")
                 )));
+            }
+            if let Some(hold) = &report.old_key_kept_for {
+                rows.push(ModalRow::Text(kept_sentence(hold)));
             }
         }
 
@@ -376,17 +377,14 @@ impl RotationState {
                 text: tr!(
                     "rotate-dialog.the-run-stopped-at-step",
                     "number" => &failure.step.number().to_string(),
-                    "step" => failure.step.as_str(),
-                    "detail" => &failure.detail
+                    "step" => &step_name(failure.step),
+                    "detail" => &note_sentence(&failure.detail)
                 ),
             });
-            rows.push(ModalRow::Text(tr!(
-                "rotate-dialog.the-server",
-                "server" => failure.server_state.as_str()
-            )));
+            rows.push(ModalRow::Text(server_sentence(failure.server_state)));
             rows.push(ModalRow::Text(tr!(
                 "rotate-dialog.the-files",
-                "files" => failure.files_state.as_str()
+                "files" => &files_state(failure.files_state)
             )));
         }
 
@@ -413,15 +411,173 @@ impl RotationState {
         });
         let what = match outcome {
             None => tr!("rotate-dialog.waiting"),
-            Some(StepResult::Done { detail }) => detail,
+            Some(StepResult::Done { detail }) => note_sentence(&detail),
             Some(StepResult::Skipped { reason }) => {
-                tr!("rotate-dialog.skipped", "reason" => &reason)
+                tr!("rotate-dialog.skipped", "reason" => &note_sentence(&reason))
             }
             Some(StepResult::Failed { detail }) => {
-                tr!("rotate-dialog.step-failed", "detail" => &detail)
+                tr!("rotate-dialog.step-failed", "detail" => &note_sentence(&detail))
             }
         };
-        format!("  {}. {} — {what}", step.number(), step.as_str())
+        format!("  {}. {} — {what}", step.number(), step_name(step))
+    }
+}
+
+/// The name of a step, in the window's language.
+pub(crate) fn step_name(step: Step) -> String {
+    match step {
+        Step::Generate => tr!("rotate-dialog.step-name-generate"),
+        Step::Append => tr!("rotate-dialog.step-name-append"),
+        Step::Verify => tr!("rotate-dialog.step-name-verify"),
+        Step::RemoveOld => tr!("rotate-dialog.step-name-remove-old"),
+        Step::PointAt => tr!("rotate-dialog.step-name-point-at"),
+    }
+}
+
+/// What the server's `authorized_keys` holds, as a sentence.
+pub(crate) fn server_sentence(state: ServerState) -> String {
+    let holds = match state {
+        ServerState::Unknown => return tr!("rotate-dialog.server-unknown"),
+        ServerState::Neither => return tr!("rotate-dialog.server-neither"),
+        ServerState::OldKeyOnly => tr!("rotate-dialog.server-old-only"),
+        ServerState::BothKeys => tr!("rotate-dialog.server-both"),
+        ServerState::NewKeyOnly => tr!("rotate-dialog.server-new-only"),
+        ServerState::NewKeyBesidePassword => tr!("rotate-dialog.server-new-and-password"),
+    };
+    tr!("rotate-dialog.the-server", "server" => &holds)
+}
+
+/// What the local files hold.
+pub(crate) fn files_state(state: FilesState) -> String {
+    match state {
+        FilesState::Untouched => tr!("rotate-dialog.files-untouched"),
+        FilesState::NewKeyWritten => tr!("rotate-dialog.files-new-written"),
+        FilesState::OldKeyRetired => tr!("rotate-dialog.files-old-retired"),
+    }
+}
+
+/// Where the new key came from.
+fn key_origin(origin: KeyOrigin) -> String {
+    match origin {
+        KeyOrigin::Generated => tr!("rotate-dialog.origin-generated"),
+        KeyOrigin::Reused => tr!("rotate-dialog.origin-reused"),
+        KeyOrigin::Chosen => tr!("rotate-dialog.origin-chosen"),
+    }
+}
+
+/// What a step did, or why it did not run or stopped, in the window's language.
+/// A library's or the system's own words are passed on inside it.
+pub(crate) fn note_sentence(note: &StepNote) -> String {
+    let path_of = |path: &std::path::Path| path.display().to_string();
+    match note {
+        StepNote::KeyReady {
+            origin,
+            whose,
+            path,
+            fingerprint,
+        } => {
+            let whose = match whose {
+                KeyTarget::Folder(folder) => {
+                    tr!("rotate-dialog.note-whose-folder", "folder" => folder.as_str())
+                }
+                KeyTarget::File(_) => tr!("rotate-dialog.note-whose-chosen"),
+                KeyTarget::Own => tr!("rotate-dialog.note-whose-own"),
+            };
+            tr!(
+                "rotate-dialog.note-key-ready",
+                "whose" => &whose,
+                "origin" => &key_origin(*origin),
+                "path" => &path_of(path),
+                "fingerprint" => fingerprint.as_str()
+            )
+        }
+        StepNote::KeyAlreadyOnServer => tr!("rotate-dialog.note-key-already-there"),
+        StepNote::KeyAdded => tr!("rotate-dialog.note-key-added"),
+        StepNote::KeyAuthenticated => tr!("rotate-dialog.note-key-authenticated"),
+        StepNote::KeptWithoutBookmark => tr!("rotate-dialog.note-kept-without-bookmark"),
+        StepNote::OldKeyNotOnServer => tr!("rotate-dialog.note-old-not-on-server"),
+        StepNote::OldKeyRemoved => tr!("rotate-dialog.note-old-removed"),
+        StepNote::OldKeyToBeKept => tr!("rotate-dialog.note-old-to-be-kept"),
+        StepNote::NoOldKeyToRemove => tr!("rotate-dialog.note-no-old-key"),
+        StepNote::NoBookmarkNamed => tr!("rotate-dialog.note-no-bookmark-named"),
+        StepNote::HostUses(path) => tr!("rotate-dialog.note-host-uses", "path" => &path_of(path)),
+        StepNote::NoKeyToReplace { alias } => {
+            tr!("rotate-dialog.note-no-key-to-replace", "host" => alias.as_str())
+        }
+        StepNote::OldKeyUnreadable(problem) => {
+            tr!("rotate-dialog.note-old-unreadable", "problem" => problem.as_str())
+        }
+        StepNote::HostHasKey { current, alias } => tr!(
+            "rotate-dialog.note-host-has-key",
+            "path" => &path_of(current),
+            "host" => alias.as_str()
+        ),
+        StepNote::ChosenKeyInUse(path) => {
+            tr!("rotate-dialog.note-chosen-in-use", "path" => &path_of(path))
+        }
+        StepNote::ChosenKeyMissing(path) => {
+            tr!("rotate-dialog.note-chosen-missing", "path" => &path_of(path))
+        }
+        StepNote::PublicKeyUnreadable { path, problem } => tr!(
+            "rotate-dialog.note-public-unreadable",
+            "path" => &path_of(path),
+            "problem" => problem.as_str()
+        ),
+        StepNote::NoPublicLine(path) => {
+            tr!("rotate-dialog.note-no-public-line", "path" => &path_of(path))
+        }
+        StepNote::Unreachable(problem) => {
+            tr!("rotate-dialog.note-unreachable", "problem" => problem.as_str())
+        }
+        StepNote::NotAuthenticated(problem) => {
+            tr!("rotate-dialog.note-not-authenticated", "problem" => problem.as_str())
+        }
+        StepNote::ReadFailed(problem) => {
+            tr!("rotate-dialog.note-read-failed", "problem" => problem.as_str())
+        }
+        StepNote::ReadExit { status, stderr } => tr!(
+            "rotate-dialog.note-read-exit",
+            "status" => &status.to_string(),
+            "stderr" => stderr.as_str()
+        ),
+        StepNote::WriteFailed(problem) => {
+            tr!("rotate-dialog.note-write-failed", "problem" => problem.as_str())
+        }
+        StepNote::WriteExit { status, stderr } => tr!(
+            "rotate-dialog.note-write-exit",
+            "status" => &status.to_string(),
+            "stderr" => stderr.as_str()
+        ),
+        StepNote::Other(text) => text.clone(),
+    }
+}
+
+/// The file an install creates for a host of its own.
+pub(crate) fn new_key_file(host: &str, key_type: emuterra_core::rotate::KeyType) -> String {
+    tr!(
+        "rotate-dialog.install-new-file",
+        "host" => host,
+        "type" => key_type.as_str(),
+        "date" => &emuterra_sshcore::keygen::date_stamp()
+    )
+}
+
+/// Why the old key file kept its name, as a sentence.
+fn kept_sentence(hold: &KeyHold) -> String {
+    match hold {
+        KeyHold::ConfigNames(places) => tr!(
+            "rotate-dialog.the-old-key-was-kept-config",
+            "places" => &places.join(", ")
+        ),
+        KeyHold::FolderKey(folders) => tr!(
+            "rotate-dialog.the-old-key-was-kept-folder",
+            "folders" => &folders.join(", ")
+        ),
+        KeyHold::DefaultName => tr!("rotate-dialog.the-old-key-was-kept-default"),
+        KeyHold::Unreadable(problem) => tr!(
+            "rotate-dialog.the-old-key-was-kept-unread",
+            "problem" => problem
+        ),
     }
 }
 
@@ -457,6 +613,17 @@ pub struct RotationSource {
 }
 
 impl RotationSource {
+    /// Whether the host `name` is offered the legacy algorithms.
+    pub(crate) fn offers_legacy(&self, name: &str) -> bool {
+        let settings = self
+            .settings_path
+            .as_deref()
+            .and_then(|path| emuterra_session::Settings::load(path).ok())
+            .unwrap_or_default();
+        emuterra_core::connect::LegacyRule::from_settings(&settings, Some(self.bookmarks.clone()))
+            .allows(name)
+    }
+
     /// The kind of key the source asks for.
     ///
     /// A name the schema does not have falls back to the **default** rather
@@ -508,6 +675,8 @@ pub struct HostKeyFacts {
     pub folder: Option<String>,
     /// The key a run with no explicit choice gives the host.
     pub default_target: KeyTarget,
+    /// The kind of key a new one is (`ssh.keygen_type`).
+    pub key_type: emuterra_core::rotate::KeyType,
 }
 
 /// The facts of the host `alias` — `None` when no bookmark stands for it, so
@@ -545,6 +714,7 @@ pub fn host_facts(alias: &str, source: &RotationSource) -> Option<HostKeyFacts> 
             source.scope(),
         ),
         folder,
+        key_type: source.key_kind(),
     })
 }
 
@@ -605,7 +775,7 @@ pub fn setup_modal(facts: &HostKeyFacts) -> Modal {
             ModalRow::select(KEY_FIELD, &tr!("rotate-dialog.key"), choices, "host")
                 .expect("install-key choices include their default"),
         );
-        let file = format!("{}_ed25519_<date> in ~/.ssh", facts.name);
+        let file = new_key_file(&facts.name, facts.key_type);
         rows.push(ModalRow::Help(
             tr!("rotate-dialog.install-key-help", "file" => file.as_str()),
         ));
@@ -624,10 +794,10 @@ pub fn setup_modal(facts: &HostKeyFacts) -> Modal {
         rows.push(ModalRow::Help(tr!("rotate-dialog.key-help")));
         rows.push(ModalRow::Help(tr!(
             "rotate-dialog.by-default-the-host-gets",
-            "target" => default_target_label(&facts.default_target, &facts.name).as_str()
+            "target" => default_target_label(&facts.default_target, &facts.name, facts.key_type).as_str()
         )));
     }
-    let default = default_target_label(&facts.default_target, &facts.name);
+    let default = default_target_label(&facts.default_target, &facts.name, facts.key_type);
     if facts.operation == Operation::Install {
         rows.push(ModalRow::Help(tr!(
             "rotate-dialog.by-default-the-host-gets",
@@ -704,9 +874,18 @@ pub fn setup_modal(facts: &HostKeyFacts) -> Modal {
 /// The default key target in the window's current language. The core's
 /// `describe` wording serves language-neutral callers such as the CLI; the
 /// window renders these three structured choices through its catalogues.
-fn default_target_label(target: &KeyTarget, host: &str) -> String {
+fn default_target_label(
+    target: &KeyTarget,
+    host: &str,
+    key_type: emuterra_core::rotate::KeyType,
+) -> String {
     match target {
-        KeyTarget::Own => tr!("rotate-dialog.default-own", "host" => host),
+        KeyTarget::Own => tr!(
+            "rotate-dialog.default-own",
+            "host" => host,
+            "type" => key_type.as_str(),
+            "date" => &emuterra_sshcore::keygen::date_stamp()
+        ),
         KeyTarget::Folder(folder) => {
             tr!("rotate-dialog.default-folder", "folder" => folder.as_str())
         }
@@ -811,7 +990,7 @@ pub fn start(
             finish(Err(RotationError {
                 step: Step::PointAt,
                 kind: emuterra_core::rotate::RotationErrorKind::Bookmark,
-                detail: tr!("rotate-dialog.no-such-bookmark", "alias" => &alias),
+                detail: tr!("rotate-dialog.no-such-bookmark", "alias" => &alias).into(),
                 server_state: emuterra_core::rotate::ServerState::Unknown,
                 files_state: emuterra_core::rotate::FilesState::Untouched,
             }));
@@ -877,8 +1056,9 @@ pub fn start(
             key: target_key,
         };
 
-        let target = BookmarkTarget::new(store, &facts.name);
+        let target = BookmarkTarget::new(store, &facts.name, &source.ssh_config);
         let context = RotationContext {
+            legacy_algorithms: source.offers_legacy(&facts.name),
             resolved: &resolved,
             passwords: Box::new(passwords),
             passphrases: Some(Box::new(passphrases)),
@@ -976,13 +1156,12 @@ impl Drop for RotationWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use emuterra_core::rotate::{FilesState, ServerState};
 
     fn event(step: Step, detail: &str) -> RotationEvent {
         RotationEvent::Step {
             step,
             result: StepResult::Done {
-                detail: detail.to_string(),
+                detail: detail.into(),
             },
         }
     }
@@ -1040,7 +1219,7 @@ mod tests {
         state.record(RotationEvent::Finished(Box::new(Err(RotationError {
             step: Step::Verify,
             kind: emuterra_core::rotate::RotationErrorKind::Authentication,
-            detail: "the new key did not authenticate".to_string(),
+            detail: "the new key did not authenticate".into(),
             server_state: ServerState::BothKeys,
             files_state: FilesState::NewKeyWritten,
         }))));

@@ -26,16 +26,22 @@ The `vte` crate tokenizes escape sequences. Everything they mean is implemented 
 - Damage tracking. It may report more cells than changed, never fewer.
 - A scrollback viewport that holds its position while output arrives, unless `terminal.scroll_on_output` is on.
 - A mode table of every supported mode number. Each mode with a state can be queried and round-trips; `1048` only saves and restores the cursor.
-- Reflow on resize that never splits a wide character.
+- Reflow on resize that never splits a wide character and loses no line.
 - Kitty graphics and iTerm2 `OSC 1337` images. These are intercepted before `vte`, which does not dispatch APC sequences.
 
 Clipboard writes (`OSC 52`), hyperlinks (`OSC 8`), working directory (`OSC 7`) and prompt marks (`OSC 133`) are bounded. A payload over its limit is never decoded or kept.
 
-Paste handling is also in the engine: bracketed-paste wrapping, removal of the end marker from the payload, and a risk analysis that the window and `emt paste-check` share.
+Paste handling is also in the engine: bracketed-paste wrapping, removal of the end marker from the payload, and a risk analysis that the window and `emt paste-check` share. A paste into several panes is judged as unbracketed if any of them is.
 
 ## Grid and scrollback
 
 A wide character occupies two cells; the second has width 0. Combining marks join the previous cell's cluster, with an upper limit per cell. Full-screen programs use the alternate screen, which keeps no history.
+
+On resize, the shell's screen is re-laid line by line, including a line that began in the history. Blank rows below the cursor and the last text go first; rows that still do not fit move to the history. This also happens while a full-screen program covers the screen.
+
+The Windows console repaints its screen after a resize. There, no row moves from the history back to the screen, because the repaint would overwrite it, and behind a full-screen program the shell's screen is re-laid when that program ends.
+
+Each screen has its own saved cursor, which can be restored more than once.
 
 Scrollback has three tiers:
 

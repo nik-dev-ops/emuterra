@@ -196,6 +196,8 @@ emt secret get web-1 --reveal
 
 The vault file — init, status, passwd, remember, forget.
 
+Secrets saved by another running program, such as the window, are seen.
+
 ```text
 emt vault [OPTIONS] <COMMAND>
 ```
@@ -319,6 +321,10 @@ Example:
 ```sh
 emt key rotate web-1 --keep-old
 ```
+
+After the old key is removed from the server, its private key file is renamed to `*.retired-<date>` only when nothing else can use it. It keeps its name while another saved host, a folder or the SSH config uses it. It also keeps it when it has a default name such as `id_ed25519`, or when this cannot be checked. The summary says why, and `--json` reports it in `old_key_still_used_by` and `old_key_kept_for` (`ssh-config`, `folder-key`, `default-name` or `unreadable`).
+
+`authorized_keys` on the server is replaced only when the new file arrived whole.
 
 ## `emt key install`
 

@@ -8,6 +8,7 @@ use emuterra_ui::session::Session;
 
 #[test]
 fn a_written_list_height_sizes_the_next_dialog_list() {
+    let _rows = crate::list_rows_lock();
     let dir = tempfile::tempdir().expect("a temp dir");
     let settings = emuterra_session::Settings::default();
     let font_bytes = std::fs::read(concat!(

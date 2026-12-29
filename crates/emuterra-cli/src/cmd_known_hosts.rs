@@ -369,7 +369,12 @@ mod trust {
 
         // The connect stops right after the key exchange: the key is fetched,
         // no credential is sent, and nothing is written yet.
-        let key = match fetch_host_key(&resolved) {
+        let legacy = emuterra_core::connect::LegacyRule::from_settings(
+            &ctx.settings_lenient().unwrap_or_default(),
+            ctx.bookmarks_path.clone(),
+        )
+        .allows(alias);
+        let key = match fetch_host_key(&resolved, legacy) {
             Ok(k) => k,
             Err(e) => {
                 return Output::fault(

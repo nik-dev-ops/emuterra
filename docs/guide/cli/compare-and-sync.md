@@ -50,9 +50,11 @@ $ emt sync ./logs web-1:/srv/logs
 Safety rules:
 
 - Nothing is deleted without `--delete`. No setting turns it on.
+- A symbolic link in the source is not copied. It is named in the output, and `--delete` leaves what the destination holds at that path.
+- On Windows and macOS, `--delete` keeps a local file whose path differs from a source path only by letter case: it is the same file.
 - A missing source exits `5` and changes nothing.
 - A destination that contains the source exits `2`.
-- A server file name that contains a separator or NUL, or is `..`, is refused with a note; the rest continues.
+- A server file name that contains a separator or NUL, or is `..`, is refused with a note; the rest continues. `--delete` leaves what the destination holds at a refused name.
 
 Transfers work like [`put` and `get`](files.md#move-a-file--emt-put-and-emt-get), with one sign-in.
 

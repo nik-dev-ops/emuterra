@@ -614,6 +614,12 @@ impl TerminalApp {
         macro_.pane = self.active_pane_id();
         match store.save(&macro_) {
             Ok(()) => {
+                match macro_.pane {
+                    Some(pane) => self
+                        .macro_recorded_panes
+                        .insert(name.clone(), crate::pane_tree::PaneId(pane)),
+                    None => self.macro_recorded_panes.remove(&name),
+                };
                 self.refresh_macros();
                 self.note = tr!("status.recorded", "name" => &name);
                 true
@@ -697,13 +703,14 @@ impl TerminalApp {
         let settings = crate::macro_playback::PlaybackSettings::from_settings(&self.settings);
         match crate::macro_playback::Playback::load_with(name, &store, &settings) {
             Ok(playback) => {
-                // The pane: the one the caller named, the one the macro was
-                // recorded in, or the active one.
+                // The pane: the one the caller named, the one this window
+                // recorded the macro in, or the active one.
                 let pane = pane
                     .or_else(|| {
-                        playback
-                            .pane()
-                            .and_then(|id| self.pane_index_of(crate::pane_tree::PaneId(id)))
+                        self.macro_recorded_panes
+                            .get(name)
+                            .filter(|id| playback.pane() == Some(id.0))
+                            .and_then(|id| self.pane_index_of(*id))
                     })
                     .or_else(|| self.active_pane_index());
                 let Some(pane) = pane else {
@@ -1342,6 +1349,9 @@ impl TerminalApp {
             self.note = tr!("status.macro-not-saved", "e" => &e.to_string());
             return false;
         }
+        if let Some(pane) = self.macro_recorded_panes.get(&name).copied() {
+            self.macro_recorded_panes.insert(copy.clone(), pane);
+        }
         self.refresh_macros();
         if let Some(i) = self.macro_names.iter().position(|n| *n == copy) {
             self.select_macro(i);
@@ -1510,6 +1520,9 @@ impl TerminalApp {
                     return;
                 }
                 let _ = store.remove(&old);
+                if let Some(pane) = self.macro_recorded_panes.remove(&old) {
+                    self.macro_recorded_panes.insert(name.clone(), pane);
+                }
                 self.macro_edit = None;
                 self.close_modal();
                 self.refresh_macros();

@@ -311,8 +311,8 @@ pub fn sidebar_handle(l: &Layout, cfg: &ChromeConfig) -> Band {
     if !cfg.sidebar_collapsed || l.splitter.is_empty() {
         return Band::at(0.0, 0.0, 0.0, 0.0);
     }
-    let w = cfg.units(4.0);
-    let h = cfg.units(12.0).min(l.splitter.h);
+    let w = cfg.units(4.0) * cfg.scale;
+    let h = (cfg.units(12.0) * cfg.scale).min(l.splitter.h);
     let edge_x = l.side_tabs.x + l.side_tabs.w;
     Band::at(edge_x, l.splitter.y + (l.splitter.h - h) * 0.5, w, h)
 }

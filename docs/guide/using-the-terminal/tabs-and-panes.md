@@ -33,7 +33,7 @@ Useful icon names include `host`, `local`, `session`, `servers`, `tools`, `sessi
 - **Home** is pinned at the left and has no session. `ui.home_tab = false` removes it.
 - Close a tab with `Ctrl+Shift+W` or a middle click. Closing the last session tab shows Home.
 - **Close all** on the toolbar closes every tab and page and leaves the window open. It is also in the **Terminal** menu and in a tab's right-click menu. If a tab holds a live connection, Emuterra asks once first.
-- A tab title is the host alias, or for a local shell the title the shell reports (else `Local`, `Local 2`, …). Drag tabs to reorder them. Renaming a host from the sidebar also renames its open tabs that still carry the old name.
+- A tab title is the host alias, or for a local shell the title the shell reports (else `Local`, `Local 2`, …). Drag tabs to reorder them. Rest the pointer on a cut title, or a cut pane header, to see it whole. Renaming a host from the sidebar also renames its open tabs that still carry the old name.
 - The shell selector beside `+` sets the shell that `+` and `Ctrl+Shift+T` open, until you change it. **New local shell** uses the default. The list starts with the default shell. Windows adds Command Prompt, PowerShell, PowerShell 7 and WSL, where installed; Linux adds the entries in `/etc/shells`.
 - Right-click a tab (or `Shift+F10`) for **Broadcast to this tab**, **Rename tab…**, **Tab color** (eight colors or **None**), **Move to new window**, **Close tab**, **Close all tabs** and **Reopen closed tab**. Titles and colors are saved with the layout, and the tooltip still shows the destination.
 - The window remembers up to ten closed tabs, with their splits. Remote panes reconnect; local panes start a new shell.
@@ -43,7 +43,7 @@ Useful icon names include `host`, `local`, `session`, `servers`, `tools`, `sessi
 ### When a session ends or a connect fails
 
 - **Connection lost or closed:** the tab shows a warning icon and a tooltip with the reason. Output stays. Click **Reconnect**, or press `R`, `Enter` or `Space`. `Esc` dismisses the button.
-- **Automatic reconnect** (`ssh.auto_reconnect`, off by default) retries with increasing delays from `ssh.reconnect_base_ms` (500) to `ssh.reconnect_max_ms` (8000). Reconnect reuses credentials from memory and checks the host key again.
+- **Automatic reconnect** (`ssh.auto_reconnect`, off by default) retries with increasing delays from `ssh.reconnect_base_ms` (500) to `ssh.reconnect_max_ms` (8000). Reconnect reuses credentials from memory and checks the host key again. `Esc`, a cancelled question or a rejected host key stops the retries, and `R` or `Enter` starts them again. A shell that ended with an exit status (`exit`, `Ctrl+D`) is not reconnected by itself.
 - **Silent server:** `ssh.keepalive_interval_secs` (30; `0` off) and `ssh.keepalive_retries` (3) end a dead connection.
 - **Connect fails:** a new tab shows the reason and a **Retry** button (`R`, `Enter` or `Space`).
 - **Closing the window** saves tabs and splits to `layout.toml`. The next start restores them (`general.restore_layout_on_start`, on by default). Remote panes wait for `Enter` or `R`, unless `general.restore_connect = "connect"`.
@@ -111,6 +111,8 @@ The session and its scrollback move with the pane.
 - A window with one pane has nothing to detach.
 
 Closing a window with open sessions asks first (`general.confirm_close_with_sessions`, on by default). Other windows stay open.
+
+Closing a tab, pane or window with unfinished transfers also asks, and says how many it will cancel. For a window or the program, `ui.confirm_quit = false` turns every question off.
 
 ## See also
 

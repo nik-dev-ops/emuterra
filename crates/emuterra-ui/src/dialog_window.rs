@@ -88,6 +88,49 @@ pub fn write_dialog_geometry(settings_path: &std::path::Path, kind: &str, place:
     write_ui_state(settings_path, &state);
 }
 
+/// Remember the place together with the display scale its size was chosen at.
+pub fn write_dialog_place(settings_path: &std::path::Path, kind: &str, place: Rect, scale: f64) {
+    write_dialog_geometry(settings_path, kind, place);
+    let mut state = read_ui_state(settings_path);
+    if let Some(entry) = state
+        .get_mut(GEOMETRY_KEY)
+        .and_then(|all| all.get_mut(kind))
+    {
+        entry["scale"] = serde_json::json!(scale);
+        write_ui_state(settings_path, &state);
+    }
+}
+
+/// The remembered place of the dialog of `kind` on `displays`, each with its
+/// scale factor. The size is converted from the scale it was chosen at to the
+/// scale of the display it opens on; an entry with no scale keeps its pixels.
+pub fn restored_place(
+    settings_path: &std::path::Path,
+    kind: &str,
+    displays: &[(crate::geometry::Display, f64)],
+) -> Option<Rect> {
+    let plain: Vec<_> = displays.iter().map(|(display, _)| *display).collect();
+    let mut saved = read_dialog_geometry(settings_path, kind)?;
+    let placed = remembered_rect(saved, &plain)?;
+    let chosen_at = read_ui_state(settings_path)
+        .get(GEOMETRY_KEY)
+        .and_then(|all| all.get(kind)?.get("scale")?.as_f64())
+        .filter(|scale| *scale > 0.0);
+    let opens_at = displays.iter().find(|(d, _)| {
+        let inside = |at: i32, from: i32, len: u32| {
+            i64::from(at) >= i64::from(from) && i64::from(at) < i64::from(from) + i64::from(len)
+        };
+        inside(placed.x, d.x, d.width) && inside(placed.y, d.y, d.height)
+    });
+    let (Some(old), Some((_, new))) = (chosen_at, opens_at) else {
+        return Some(placed);
+    };
+    let convert = |len: u32| (f64::from(len) * new / old).round() as u32;
+    saved.w = convert(saved.w);
+    saved.h = convert(saved.h);
+    remembered_rect(saved, &plain)
+}
+
 /// A remembered place, brought back to where the person can see it: the
 /// window rule of [`crate::geometry::placement`] (the size clamped to the
 /// display the corner is on; a corner on no display moves to the primary
@@ -840,7 +883,7 @@ impl DialogWindow {
             return;
         };
         let inner = gfx.window.inner_size();
-        write_dialog_geometry(
+        write_dialog_place(
             path,
             self.view.modal.help_kind(),
             Rect {
@@ -849,6 +892,7 @@ impl DialogWindow {
                 w: inner.width,
                 h: inner.height,
             },
+            gfx.window.scale_factor(),
         );
     }
 
@@ -879,23 +923,25 @@ impl DialogWindow {
             w: outer.width,
             h: outer.height,
         };
-        let displays: Vec<crate::geometry::Display> = owner
+        let displays: Vec<(crate::geometry::Display, f64)> = owner
             .available_monitors()
             .enumerate()
-            .map(|(index, monitor)| crate::geometry::Display {
-                x: monitor.position().x,
-                y: monitor.position().y,
-                width: monitor.size().width,
-                height: monitor.size().height,
-                primary: index == 0,
+            .map(|(index, monitor)| {
+                let display = crate::geometry::Display {
+                    x: monitor.position().x,
+                    y: monitor.position().y,
+                    width: monitor.size().width,
+                    height: monitor.size().height,
+                    primary: index == 0,
+                };
+                (display, monitor.scale_factor())
             })
             .collect();
         let remembered = self
             .env
             .as_ref()
             .and_then(|e| e.settings_path.as_deref())
-            .and_then(|path| read_dialog_geometry(path, self.view.modal.help_kind()))
-            .and_then(|saved| remembered_rect(saved, &displays))
+            .and_then(|path| restored_place(path, self.view.modal.help_kind(), &displays))
             // A fixed dialog keeps its natural size; only the place is remembered.
             .map(|saved| {
                 if self.view.modal.is_resizable() {

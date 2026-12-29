@@ -298,7 +298,7 @@ fn every_menu_row_names_a_key_both_catalogues_have() {
             bar_rows += 1;
         }
     }
-    assert_eq!(bar_rows, 43, "the bar's drop-downs hold 43 rows");
+    assert_eq!(bar_rows, 44, "the bar's drop-downs hold 44 rows");
 
     // The context menu's ten tables: 77 rows, 52 distinct labels — a row that
     // appears in more than one table is one key with one sentence.

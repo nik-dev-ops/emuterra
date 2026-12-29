@@ -159,6 +159,16 @@ fn write_the_wires(dir: &TempDir, port: u16, identity: &Path, strict: &str) -> (
 
 // -- the window ----------------------------------------------------------------
 
+/// Settings without the offer to save a typed target, which these tests are
+/// not about.
+fn without_save_offer() -> emuterra_session::Settings {
+    let mut settings = emuterra_session::Settings::default();
+    settings
+        .set("ssh.offer_save_typed", "false")
+        .expect("the key is in the schema");
+    settings
+}
+
 /// A window whose connector is **the product's** — `open_with_known_hosts`, the
 /// function `main.rs` hands the window's `on_open_session`.
 ///
@@ -187,7 +197,8 @@ fn a_window(config: &Path) -> TerminalApp {
         emuterra_ui::app::Bindings::from_settings(&settings).expect("the bindings parse"),
         0,
         emuterra_ui::chrome::ChromeConfig::from_settings(&settings),
-    );
+    )
+    .with_settings(&without_save_offer());
     let config = config.to_path_buf();
     let passwords = emuterra_ui::connect::PasswordSetup {
         store: std::sync::Arc::new(emuterra_secrets::MemoryStore::new()),

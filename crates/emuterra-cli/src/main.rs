@@ -247,6 +247,9 @@ enum Command {
         /// Without it the file uses mRemoteNG's default master password, which does not protect the contents.
         #[arg(long)]
         mremoteng_password_stdin: bool,
+        /// Replace a file that is already there
+        #[arg(long)]
+        force: bool,
     },
     /// Show the resolved profile for a host — with the origin of every value
     Show { alias: String },
@@ -1071,6 +1074,7 @@ fn dispatch(command: Command, ctx: &Ctx, ask_the_window: bool) -> u8 {
             plaintext,
             passphrase_stdin,
             mremoteng_password_stdin,
+            force,
         } => cmd_export::run(
             ctx,
             &cmd_export::ExportArgs {
@@ -1082,6 +1086,7 @@ fn dispatch(command: Command, ctx: &Ctx, ask_the_window: bool) -> u8 {
                 plaintext,
                 passphrase_stdin,
                 mremoteng_password_stdin,
+                force,
             },
         ),
         Command::Show { alias } => cmd_show::run(ctx, &alias),

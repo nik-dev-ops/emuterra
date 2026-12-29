@@ -104,20 +104,17 @@ pub struct Defaults {
 impl Default for Defaults {
     /// The **schema's** defaults, and not a second table of them.
     ///
-    /// The kind is `ssh.keygen_type`'s own default, the comment is this
-    /// machine's `user@host` and the path is `~/.ssh/id_<kind>` — the two the
-    /// shell's `emt key generate` starts with as well, because the two
-    /// answers live in one place
+    /// The kind is `ssh.keygen_type`'s own default and the comment is this
+    /// machine's `user@host`, as `emt key generate` has it
     /// ([`emuterra_core::keygen_file`]).
     fn default() -> Self {
         let key_type = emuterra_session::defaults::default_str("ssh.keygen_type").to_string();
-        let path = emuterra_core::keygen_file::default_path(&key_type)
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
         Defaults {
             key_type,
             comment: emuterra_core::keygen_file::default_comment(),
-            path,
+            // The window fills in `~/.ssh/id_<kind>` when it is told where
+            // the person's directories are.
+            path: String::new(),
         }
     }
 }

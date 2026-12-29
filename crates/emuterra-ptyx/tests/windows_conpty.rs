@@ -924,3 +924,172 @@ fn process_alive(pid: u32) -> bool {
         ok != 0 && code == STILL_ACTIVE
     }
 }
+
+// ── resizing: the console repaints the screen ──────────────────────────────
+
+/// A console session with a terminal that knows the console repaints.
+struct Console {
+    pair: emuterra_ptyx::PtyPair,
+    term: emuterra_termcore::Terminal,
+}
+
+impl Console {
+    fn start(dir: &std::path::Path) -> Self {
+        let cmd = emuterra_ptyx::PtyCommand::new("cmd.exe")
+            .args(["/d", "/k", "prompt $$$S"])
+            .current_dir(dir)
+            .size(emuterra_ptyx::PtySize::new(80, 24));
+        let mut pair = emuterra_ptyx::spawn(&cmd).expect("conpty");
+        pair.master.set_nonblocking(true).expect("nonblocking");
+        let mut term = emuterra_termcore::Terminal::new(80, 24);
+        term.grid_mut().set_host_repaints(true);
+        Console { pair, term }
+    }
+
+    /// Reads until `done` holds and the console has been silent for a moment.
+    fn read_until(&mut self, what: &str, done: impl Fn(&Self, &[u8]) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut quiet_since = Instant::now();
+        let mut seen = Vec::new();
+        let mut buf = [0u8; 65536];
+        loop {
+            match self.pair.master.read(&mut buf) {
+                Ok(n) if n > 0 => {
+                    seen.extend_from_slice(&buf[..n]);
+                    self.term.advance(&buf[..n]);
+                    for reply in self.term.take_replies() {
+                        let _ = self.pair.master.write(&reply);
+                    }
+                    quiet_since = Instant::now();
+                }
+                _ => std::thread::sleep(Duration::from_millis(10)),
+            }
+            if quiet_since.elapsed() > Duration::from_millis(300) && done(self, &seen) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no {what}: {:?}",
+                String::from_utf8_lossy(&seen)
+            );
+        }
+    }
+
+    fn send(&mut self, input: &str) {
+        self.pair.master.write(input.as_bytes()).expect("input");
+    }
+
+    fn resize(&mut self, cols: u16, rows: u16) {
+        self.term.resize(cols, rows);
+        self.pair.master.resize(cols, rows, None).expect("resize");
+        self.read_until("repaint", |_, seen| !seen.is_empty());
+    }
+
+    /// History and screen as logical lines, one after another.
+    fn text(&self) -> String {
+        let grid = self.term.grid();
+        let mut text = String::new();
+        for index in 0..grid.scrollback_len() + usize::from(grid.rows()) {
+            let row = grid.line(grid.line_id_of(index)).expect("a row");
+            let mut line: String = row
+                .cells()
+                .iter()
+                .filter(|c| !c.is_continuation())
+                .map(|c| c.ch())
+                .collect();
+            if !row.is_wrapped() {
+                line.truncate(line.trim_end().len());
+                line.push('\n');
+            }
+            text.push_str(&line);
+        }
+        text
+    }
+
+    fn assert_every_line_once(&self, count: u32, at: &str) {
+        let text = self.text();
+        let wrong: Vec<(u32, usize)> = (101..=100 + count)
+            .map(|i| {
+                let line = format!("line-{i}- abcdefghij abcdefghij abcdefghij abcdefghij\n");
+                (i, text.matches(&line).count())
+            })
+            .filter(|(_, copies)| *copies != 1)
+            .collect();
+        assert!(
+            wrong.is_empty(),
+            "{count} lines, {at}: (line, copies) {wrong:?}\n{text}"
+        );
+    }
+
+    fn print_lines(&mut self, count: u32) {
+        self.read_until("prompt", |c, _| c.text().contains('$'));
+        self.send(&format!(
+            "for /L %i in (101,1,{}) do @echo line-%i- abcdefghij abcdefghij abcdefghij abcdefghij\r",
+            100 + count
+        ));
+        let last = format!("line-{}- ", 100 + count);
+        self.read_until("lines", move |c, _| c.text().contains(&last));
+        self.assert_every_line_once(count, "before any resize");
+    }
+}
+
+fn resizing_keeps_every_line(sizes: &[(u16, u16)]) {
+    for count in [15, 40] {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let mut console = Console::start(dir.path());
+        console.print_lines(count);
+        for &(cols, rows) in sizes {
+            console.resize(cols, rows);
+            console.assert_every_line_once(count, &format!("at {cols}x{rows}"));
+        }
+        let _ = console.pair.child.kill();
+    }
+}
+
+#[test]
+fn changing_the_height_keeps_every_line_once() {
+    resizing_keeps_every_line(&[(80, 12), (80, 30), (80, 8), (80, 24)]);
+}
+
+#[test]
+fn changing_the_width_keeps_every_line_once() {
+    resizing_keeps_every_line(&[(40, 24), (80, 24), (30, 24), (100, 24)]);
+}
+
+#[test]
+fn changing_both_keeps_every_line_once() {
+    resizing_keeps_every_line(&[(40, 10), (100, 30), (33, 7), (80, 24)]);
+}
+
+#[test]
+fn dragging_a_window_edge_keeps_every_line_once() {
+    for count in [15, 40] {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        std::fs::write(
+            dir.path().join("full.cmd"),
+            "@echo off\r\necho \x1b[?1049h\r\necho FULL\r\npause >nul\r\necho \x1b[?1049l\r\n",
+        )
+        .expect("the script");
+        let mut console = Console::start(dir.path());
+        console.print_lines(count);
+        for cols in [80, 71, 63] {
+            console.resize(cols, 24);
+            console.assert_every_line_once(count, &format!("at {cols} columns"));
+        }
+        console.send(".\\full.cmd\r");
+        console.read_until("the full screen", |c, _| {
+            c.term.grid().modes().alt_screen && c.text().contains("FULL")
+        });
+        for cols in [50, 44] {
+            console.resize(cols, 24);
+        }
+        console.send("\r");
+        console.read_until("the shell again", |c, _| !c.term.grid().modes().alt_screen);
+        console.assert_every_line_once(count, "after the full screen");
+        for cols in [60, 77, 100] {
+            console.resize(cols, 24);
+            console.assert_every_line_once(count, &format!("at {cols} columns"));
+        }
+        let _ = console.pair.child.kill();
+    }
+}

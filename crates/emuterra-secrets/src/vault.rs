@@ -324,6 +324,7 @@ pub struct Vault {
     /// through `with_lock_options`; `FileLock` reads them **before** acquiring,
     /// so the caller has to know them before the first write, not after it.
     lock: emuterra_fsutil::LockOptions,
+    key_refused: bool,
 }
 
 /// A secret derived from the master password. It does not implement
@@ -343,7 +344,7 @@ impl Drop for SecretKey32 {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct KdfParams {
     m_cost: u32,
     t_cost: u32,
@@ -367,6 +368,7 @@ impl From<KdfParamsRaw> for KdfParams {
     }
 }
 
+#[derive(Clone)]
 struct Entry {
     nonce: [u8; NONCE_LEN],
     ct: Vec<u8>,
@@ -446,6 +448,7 @@ impl Vault {
             body_len: 0,
             entries: BTreeMap::new(),
             lock: crate::keyring_store::DEFAULT_LOCK_OPTIONS,
+            key_refused: false,
         })
     }
 
@@ -508,7 +511,9 @@ impl Vault {
             },
             _ => VaultError::Io(format!("cannot read vault {}: {e}", path.display())),
         })?;
-        Self::from_bytes(path.to_path_buf(), &bytes, master)
+        Self::from_bytes(path.to_path_buf(), &bytes, |salt, params| {
+            derive_key(master, salt, params).map_err(VaultError::Io)
+        })
     }
 
     /// The vault's **identity** without its master password: the 16-byte random
@@ -539,7 +544,11 @@ impl Vault {
         Ok(salt)
     }
 
-    fn from_bytes(path: PathBuf, bytes: &[u8], master: &str) -> Result<Self, VaultError> {
+    fn from_bytes(
+        path: PathBuf,
+        bytes: &[u8],
+        key_of: impl FnOnce(&[u8; SALT_LEN], KdfParams) -> Result<Vec<u8>, VaultError>,
+    ) -> Result<Self, VaultError> {
         if bytes.len() < HEADER_LEN {
             return Err(VaultError::Corrupt(
                 "file is shorter than the header".into(),
@@ -620,7 +629,7 @@ impl Vault {
                 "the KDF parameters in the header cannot be used ({e})"
             ))
         })?;
-        let key = derive_key(master, &salt, params).map_err(VaultError::Io)?;
+        let key = key_of(&salt, params)?;
         let cipher = cipher_from(&key)
             .ok_or_else(|| VaultError::Corrupt("derived key is too short".into()))?;
         let manifest = cipher
@@ -676,6 +685,7 @@ impl Vault {
             body_len: body_len as u32,
             entries,
             lock: crate::keyring_store::DEFAULT_LOCK_OPTIONS,
+            key_refused: false,
         })
     }
 
@@ -813,6 +823,76 @@ impl Vault {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Whether the file still is the revision this handle holds, judged by its
+    /// header alone. A file that is not there has nothing newer to offer.
+    pub(crate) fn is_current(&self) -> Result<bool, VaultError> {
+        use std::io::Read as _;
+        let cannot_read = |e: std::io::Error| {
+            VaultError::Io(format!("cannot read vault {}: {e}", self.path.display()))
+        };
+        let file = match fs::File::open(&self.path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+            Err(e) => return Err(cannot_read(e)),
+        };
+        let mut header = Vec::with_capacity(HEADER_LEN);
+        file.take(HEADER_LEN as u64)
+            .read_to_end(&mut header)
+            .map_err(cannot_read)?;
+        Ok(header == self.header(&self.nonce, self.body_len))
+    }
+
+    /// Reads the revision on disk with the key already held.
+    ///
+    /// [`VaultError::Unauthenticated`] when that key no longer opens the file.
+    pub(crate) fn reload(&mut self) -> Result<(), VaultError> {
+        let bytes = fs::read(&self.path).map_err(|e| {
+            VaultError::Io(format!("cannot read vault {}: {e}", self.path.display()))
+        })?;
+        let fresh = Self::from_bytes(self.path.clone(), &bytes, |salt, params| {
+            if *salt == self.salt && params == self.params {
+                Ok(self.key.0.clone())
+            } else {
+                Err(VaultError::Unauthenticated)
+            }
+        });
+        self.key_refused = matches!(fresh, Err(VaultError::Unauthenticated));
+        let mut fresh = fresh?;
+        fresh.lock = self.lock;
+        *self = fresh;
+        Ok(())
+    }
+
+    /// Whether the last [`Vault::reload`] found that the held key no longer
+    /// opens the file.
+    pub(crate) fn key_refused(&self) -> bool {
+        self.key_refused
+    }
+
+    /// Applies `change` and saves it. A revision another writer saved in the
+    /// meantime is read first and the change goes on top of it, once. When the
+    /// save fails, the change is taken back.
+    pub(crate) fn commit(
+        &mut self,
+        change: impl Fn(&mut Vault) -> Result<(), VaultError>,
+    ) -> Result<(), VaultError> {
+        let apply = |vault: &mut Vault| {
+            let before = vault.entries.clone();
+            let saved = change(vault).and_then(|()| vault.save());
+            if saved.is_err() {
+                vault.entries = before;
+            }
+            saved
+        };
+        match apply(self) {
+            Err(VaultError::Changed { .. }) => {
+                self.reload()?;
+                apply(self)
+            }
+            other => other,
+        }
     }
 
     /// An atomic write: a temporary file in the same directory → `fsync` →

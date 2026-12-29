@@ -36,8 +36,13 @@ pub fn parse_typed_ssh(line: &str) -> Result<ParsedSshCommand, ParseError> {
             return Err(ParseError);
         }
         if !arg.starts_with('-') || arg == "-" {
-            host = Some(arg.clone());
-            break;
+            // Options may follow the destination; a second word is a remote
+            // command.
+            if host.replace(arg.clone()).is_some() {
+                return Err(ParseError);
+            }
+            i += 1;
+            continue;
         }
         let (option, attached) = if arg.len() > 2 && arg.starts_with('-') {
             (&arg[..2], Some(&arg[2..]))
@@ -107,9 +112,6 @@ pub fn parse_typed_ssh(line: &str) -> Result<ParsedSshCommand, ParseError> {
         i += 1;
     }
     let host = host.ok_or(ParseError)?;
-    if i + 1 < args.len() {
-        return Err(ParseError);
-    }
     if let Some((prefix, suffix)) = host.rsplit_once('@') {
         if prefix.is_empty() || suffix.is_empty() {
             return Err(ParseError);

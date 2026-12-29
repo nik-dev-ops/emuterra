@@ -101,7 +101,7 @@ $dirty"
     say "source: $SRC_DIR at $HASH (bind-mounted read-only)"
 }
 
-RUSTFLAGS_ALL="-C link-arg=-fuse-ld=mold --remap-path-prefix=/src=/build/src --remap-path-prefix=/cargo=/build/cargo --remap-path-prefix=/target=/build/target"
+RUSTFLAGS_ALL="-C link-arg=-fuse-ld=lld --remap-path-prefix=/src=/build/src --remap-path-prefix=/cargo=/build/cargo --remap-path-prefix=/target=/build/target"
 CFLAGS_ALL="-ffile-prefix-map=/src=/build/src -ffile-prefix-map=/cargo=/build/cargo -ffile-prefix-map=/target=/build/target"
 
 run_in() {
@@ -147,6 +147,7 @@ jobs_for() {
 BUILD_RELEASE='cargo build --profile dist --locked --offline -p emuterra-cli -p emuterra-ui --features emuterra-cli/trust,emuterra-cli/ai
 v="$(/target/dist/emt --version)"; echo "$v"
 case "$v" in *"${EMUTERRA_HASH:0:8}"*) ;; *) echo "the binary does not name the commit ${EMUTERRA_HASH:0:8}" >&2; exit 1 ;; esac
+python3 /src/ci/docker/serial-proof.py /target/dist/emt
 '
 
 timed() {
@@ -293,7 +294,7 @@ bash ci/package-linux.sh --bin-dir /target/dist --out /out $V
         timed run_in none 4 '
 cd /tmp
 short="${EMUTERRA_HASH:0:8}"
-check_version() { local v; v="$("$1" --version)"; echo "  $v"; case "$v" in *"$short"*) ;; *) echo "FAIL $1 does not name $short" >&2; exit 1 ;; esac; }
+check_version() { local v; v="$("$1" --version)"; echo "  $v"; case "$v" in *"$short"*) ;; *) echo "FAIL $1 does not name $short" >&2; exit 1 ;; esac; python3 /src/ci/docker/serial-proof.py "$1"; }
 n=0
 for t in /out/*.tar.gz; do [ -e "$t" ] || continue
   echo "== $t"; d="$(mktemp -d)"; tar -xzf "$t" -C "$d"

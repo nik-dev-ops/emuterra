@@ -677,6 +677,19 @@ impl TerminalApp {
         let mut changed = false;
         // The events are taken out of the worker first, because applying one
         // borrows the pane and the worker's events are behind the pane.
+        // What a move's originals left behind, from whichever host answered.
+        let moved: Vec<_> = self
+            .sftp
+            .iter_mut()
+            .chain(self.sftp_stash.values_mut())
+            .filter_map(|pane| pane.worker_mut())
+            .flat_map(|worker| worker.drain_moves())
+            .collect();
+        for left in moved {
+            self.say_originals(&left);
+            self.after_file_operation();
+            changed = true;
+        }
         let mut events = Vec::new();
         if let Some(pane) = self.sftp.as_mut() {
             if let Some(worker) = pane.worker_mut() {

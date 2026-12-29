@@ -127,8 +127,14 @@ fn check(kind: PanelKind, label: &str) {
         };
         left_edges.push(field.x);
         right_edges.push(field.x + field.w);
+        // The port is a number: it keeps the short field.
+        let right = if i == 3 {
+            field.x + 96.0 * cfg.scale
+        } else {
+            band.x + band.w
+        };
         assert!(
-            (field.x + field.w - (band.x + band.w)).abs() < 0.51,
+            (field.x + field.w - right).abs() < 0.51,
             "{kind:?} row {i}: the control {field:?} takes the whole value column of {band:?}"
         );
     }

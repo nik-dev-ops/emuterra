@@ -21,15 +21,14 @@
 //! The command line's `emt edit` rides the same rules.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use emuterra_core::edit::{
     ConflictChoice, EditFault, EditOpener, EditProcess, EditRemote, EditSession, RunnerRemote,
     SaveOutcome,
 };
-
-use crate::urls::FileOpener;
 
 /// What the window asks the **edit worker** for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,10 +47,12 @@ pub enum EditRequest {
     },
     /// The person's **answer** to the conflict.
     Resolve {
+        /// The file the answer is about.
+        remote: String,
         /// The answer.
         choice: ConflictChoice,
     },
-    /// The edit is **over** — the private copy goes away.
+    /// Every edit is **over**.
     Stop,
 }
 
@@ -99,6 +100,20 @@ pub enum EditEvent {
         /// The file on the server.
         remote: String,
     },
+    /// A save did not reach the server; the copy is kept.
+    SaveFailed {
+        /// The private copy that holds the change.
+        copy: PathBuf,
+        /// Why the save failed.
+        reason: String,
+    },
+    /// The edit is over and the server does not have the copy's content.
+    Kept {
+        /// The file on the server.
+        remote: String,
+        /// The private copy that holds the change.
+        copy: PathBuf,
+    },
     /// Something did not work.
     Failed {
         /// **Why** — the reason, not a sentence of the worker's own.
@@ -112,8 +127,10 @@ pub struct EditWorker {
     requests: Sender<EditRequest>,
     /// The answers, back from the thread.
     events: Receiver<EditEvent>,
-    /// The thread itself, so that it can be **joined**.
+    /// The thread itself, until it is told to end.
     thread: Option<std::thread::JoinHandle<()>>,
+    /// Whether the thread has ended and been drained.
+    over: bool,
 }
 
 impl std::fmt::Debug for EditWorker {
@@ -132,8 +149,9 @@ impl EditWorker {
         subsystem: bool,
         settings: emuterra_session::Settings,
         session: String,
-        program: String,
-        poll_ms: u64,
+        edit: emuterra_core::edit::EditSettings,
+        root: PathBuf,
+        files: crate::urls::SharedFileOpener,
     ) -> EditWorker {
         let (requests, to_worker) = channel::<EditRequest>();
         let (from_worker, events) = channel::<EditEvent>();
@@ -150,14 +168,17 @@ impl EditWorker {
                             return;
                         }
                     };
+                let (program, poll_ms) = (edit.editor, edit.poll_ms);
                 drive(
                     stream,
                     settings,
                     session,
                     program,
                     Duration::from_millis(poll_ms),
+                    &root,
                     to_worker,
                     from_worker,
+                    files,
                 );
             })
             .ok();
@@ -165,6 +186,7 @@ impl EditWorker {
             requests,
             events,
             thread,
+            over: false,
         }
     }
 
@@ -181,36 +203,75 @@ impl EditWorker {
     /// The drain is **not** a wait: a frame must never block on a network.
     pub fn drain(&mut self) -> Vec<EditEvent> {
         let mut events = Vec::new();
-        while let Ok(event) = self.events.try_recv() {
-            events.push(event);
+        loop {
+            match self.events.try_recv() {
+                Ok(event) => events.push(event),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.over = true;
+                    break;
+                }
+            }
         }
         events
     }
 
-    /// Stops the worker and **waits** for it.
-    pub fn stop(&mut self) {
+    /// Whether the worker has ended and every answer has been taken.
+    pub fn is_over(&self) -> bool {
+        self.over
+    }
+
+    /// Tells the worker to end — the last saves and the removal of the copies —
+    /// **without waiting** for it. [`wait_for_ending`] is for the process
+    /// that is about to exit.
+    pub fn end(&mut self) {
         self.requests = channel().0;
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            if let Ok(mut ending) = ENDING.lock() {
+                ending.retain(|thread| !thread.is_finished());
+                ending.push(thread);
+            }
         }
     }
 }
 
 impl Drop for EditWorker {
     fn drop(&mut self) {
-        self.stop();
+        self.end();
+    }
+}
+
+/// The workers that were told to end and may still be saving.
+static ENDING: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
+
+/// Waits, for at most `limit`, until the workers that were told to end have
+/// ended: a process that exits sooner would cut their last saves off.
+pub fn wait_for_ending(limit: Duration) {
+    let deadline = Instant::now() + limit;
+    while Instant::now() < deadline
+        && ENDING
+            .lock()
+            .is_ok_and(|ending| ending.iter().any(|thread| !thread.is_finished()))
+    {
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
 /// The worker's loop.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "everything the thread is started with"
+)]
 fn drive(
     stream: emuterra_core::transfer::SftpStream,
     settings: emuterra_session::Settings,
     session: String,
     program: String,
     poll: Duration,
+    root: &Path,
     to_worker: Receiver<EditRequest>,
     from_worker: Sender<EditEvent>,
+    files: crate::urls::SharedFileOpener,
 ) {
     let runner = match emuterra_core::transfer::TransferRunner::new(&settings, stream) {
         Ok(runner) => runner,
@@ -222,14 +283,12 @@ fn drive(
         }
     };
     let mut remote = RunnerRemote::new(runner, &session, &session);
-    let mut opener = ProgramOpener;
-    let root = emuterra_session::Paths::resolve().cache.join("edit");
+    let mut opener = ProgramOpener { files };
     run_loop(
         &mut remote,
         &mut opener,
         &program,
-        &root,
-        &session,
+        root,
         poll,
         &to_worker,
         &from_worker,
@@ -240,218 +299,199 @@ fn drive(
 const FAILURE_CAP: u32 = 5;
 
 /// The loop itself — over any remote and any opener, so that it can be tested.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "the seams a test replaces")]
 fn run_loop<R: EditRemote>(
     remote: &mut R,
     opener: &mut dyn EditOpener,
     program: &str,
     root: &Path,
-    session: &str,
     poll: Duration,
     to_worker: &Receiver<EditRequest>,
     from_worker: &Sender<EditEvent>,
 ) {
-    // The **edit** that is open, if there is one.
-    let mut edit: Option<OpenEdit> = None;
-    // Whether the worker is **waiting for the person's answer** — the answer
-    // is the only thing that may happen while it waits.
-    let mut waiting = false;
+    // The edits that are open, one per file.
+    let mut edits: Vec<OpenEdit> = Vec::new();
+    // A window that is gone hears nothing: a failed send changes nothing here.
+    let say = |event: EditEvent| {
+        let _ = from_worker.send(event);
+    };
 
     loop {
-        let request = if waiting {
-            // The answer is the only thing that matters now: a poll that ran
-            // again would ask the same question twice.
-            match to_worker.recv() {
-                Ok(request) => Some(request),
-                Err(_) => break,
-            }
-        } else {
-            match to_worker.recv_timeout(poll) {
-                Ok(request) => Some(request),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => break,
-            }
-        };
-
-        if let Some(request) = request {
-            match request {
-                EditRequest::Fetch {
+        match to_worker.recv_timeout(poll) {
+            Ok(EditRequest::Fetch {
+                remote: path,
+                local,
+            }) => say(match remote.download(&path, &local) {
+                Ok(()) => EditEvent::Fetched {
                     remote: path,
                     local,
-                } => {
-                    let event = match remote.download(&path, &local) {
-                        Ok(()) => EditEvent::Fetched {
-                            remote: path,
-                            local,
-                        },
-                        Err(error) => EditEvent::Failed {
-                            reason: fault_sentence(&error),
-                        },
-                    };
-                    if from_worker.send(event).is_err() {
-                        break;
+                },
+                Err(error) => EditEvent::Failed {
+                    reason: fault_sentence(&error),
+                },
+            }),
+            Ok(EditRequest::Edit { remote: path }) => {
+                let found = edits.iter_mut().find(|open| open.remote == path);
+                let opened = match found {
+                    Some(open) => again(remote, opener, program, open),
+                    None => begin(remote, opener, program, root, &path).map(|open| {
+                        let copy = open.copy.clone();
+                        edits.push(open);
+                        copy
+                    }),
+                };
+                say(match opened {
+                    Ok(copy) => EditEvent::Editing { remote: path, copy },
+                    Err(error) => EditEvent::Failed {
+                        reason: fault_sentence(&error),
+                    },
+                });
+            }
+            Ok(EditRequest::Resolve {
+                remote: path,
+                choice,
+            }) => {
+                let Some(open) = edits.iter_mut().find(|open| open.remote == path) else {
+                    continue;
+                };
+                open.conflicted = false;
+                match open.session.resolve(remote, &choice) {
+                    Ok(SaveOutcome::Uploaded) => say(EditEvent::Uploaded { remote: path }),
+                    Ok(SaveOutcome::SavedAs { path: written }) => say(EditEvent::SavedAs {
+                        remote: path,
+                        path: written,
+                    }),
+                    Ok(SaveOutcome::Discarded) => say(EditEvent::Discarded { remote: path }),
+                    // Nothing to upload: nothing is reported.
+                    Ok(SaveOutcome::Nothing) => {}
+                    // The file changed again in the meantime: asked once more.
+                    Ok(SaveOutcome::Conflict { .. }) => {
+                        open.conflicted = true;
+                        say(EditEvent::Conflict { remote: path });
                     }
+                    Err(error) => say(EditEvent::SaveFailed {
+                        copy: open.copy.clone(),
+                        reason: fault_sentence(&error),
+                    }),
                 }
-                EditRequest::Edit { remote: path } => {
-                    if edit.is_some() {
-                        // The open edit is **not** replaced: its changes would
-                        // never be uploaded and its copy would be leaked.
-                        let reason = emuterra_session::i18n::translate("edit.already-open");
-                        if from_worker.send(EditEvent::Failed { reason }).is_err() {
-                            break;
-                        }
-                        continue;
-                    }
-                    match begin(remote, opener, program, root, &path) {
-                        Ok(open) => {
-                            let copy = open.copy.clone();
-                            edit = Some(open);
-                            waiting = false;
-                            if from_worker
-                                .send(EditEvent::Editing { remote: path, copy })
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        Err(error) => {
-                            if from_worker
-                                .send(EditEvent::Failed {
-                                    reason: fault_sentence(&error),
-                                })
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                    }
-                }
-                EditRequest::Resolve { choice } => {
-                    waiting = false;
-                    let Some(mut open) = edit.take() else {
-                        continue;
-                    };
-                    let event = match open.session.resolve(remote, &choice) {
-                        Ok(SaveOutcome::Uploaded) => EditEvent::Uploaded {
-                            remote: open.remote.clone(),
-                        },
-                        Ok(SaveOutcome::SavedAs { path }) => EditEvent::SavedAs {
-                            remote: open.remote.clone(),
-                            path,
-                        },
-                        Ok(SaveOutcome::Discarded) => EditEvent::Discarded {
-                            remote: open.remote.clone(),
-                        },
-                        // Nothing to upload: nothing is reported.
-                        Ok(SaveOutcome::Nothing) => {
-                            edit = Some(open);
-                            continue;
-                        }
-                        // The **conflict** answers the conflict, and the file
-                        // changed again in the meantime: the person is asked
-                        // once more.
-                        Ok(SaveOutcome::Conflict { .. }) => {
-                            waiting = true;
-                            EditEvent::Conflict {
-                                remote: open.remote.clone(),
-                            }
-                        }
-                        Err(error) => EditEvent::Failed {
-                            reason: fault_sentence(&error),
-                        },
-                    };
-                    edit = Some(open);
-                    if from_worker.send(event).is_err() {
-                        break;
-                    }
-                }
-                EditRequest::Stop => {
-                    if let Some(open) = edit.take() {
+            }
+            Ok(EditRequest::Stop) => break,
+            Err(RecvTimeoutError::Timeout) => {
+                // The **poll**: every copy is looked at, and a save is uploaded.
+                let mut index = 0;
+                while index < edits.len() {
+                    if poll_one(remote, &mut edits[index], &say) {
+                        let open = edits.remove(index);
                         let _ = open.session.finish();
+                        say(EditEvent::Finished {
+                            remote: open.remote,
+                        });
+                    } else {
+                        index += 1;
                     }
-                    let _ = from_worker.send(EditEvent::Finished {
-                        remote: session.to_string(),
-                    });
-                    break;
                 }
             }
-            continue;
+            Err(RecvTimeoutError::Disconnected) => break,
         }
+    }
+    // The pane or the window is gone: every copy gets one last look.
+    for open in edits {
+        end_edit(remote, open, &say);
+    }
+}
 
-        // The **poll**: the copy is looked at, and a save is uploaded.
-        let Some(mut open) = edit.take() else {
-            continue;
-        };
-        if open.process.finished() {
-            // The editor ended: the last save goes up, and the copy goes away.
-            let name = open.remote.clone();
-            let outcome = open.session.save(remote);
-            match outcome {
-                Ok(SaveOutcome::Conflict { .. }) => {
-                    // The server's file changed: the person is asked, and the
-                    // copy stays until the answer comes.
-                    waiting = true;
-                    edit = Some(open);
-                    let _ = from_worker.send(EditEvent::Conflict { remote: name });
-                }
-                Ok(_) => {
-                    let _ = from_worker.send(EditEvent::Uploaded {
-                        remote: name.clone(),
-                    });
-                    let _ = open.session.finish();
-                    let _ = from_worker.send(EditEvent::Finished { remote: name });
-                }
-                Err(error) => {
-                    let _ = from_worker.send(EditEvent::Failed {
-                        reason: fault_sentence(&error),
-                    });
-                    let _ = open.session.finish();
-                    let _ = from_worker.send(EditEvent::Finished { remote: name });
-                }
-            }
-            continue;
-        }
+/// The last save of an edit. A copy the server has all of is removed; any
+/// other stays on this machine, and its path is logged and told.
+fn end_edit<R: EditRemote>(remote: &mut R, mut open: OpenEdit, say: &dyn Fn(EditEvent)) {
+    if !matches!(open.session.has_save(), Ok(false)) {
+        // Said before the upload: a process that ends while the server does
+        // not answer has still told where the change is.
+        tracing::info!(copy = %open.copy.display(), "uploading an edited copy one last time");
         match open.session.save(remote) {
-            Ok(SaveOutcome::Uploaded) => {
-                open.failures = 0;
-                let event = EditEvent::Uploaded {
-                    remote: open.remote.clone(),
-                };
-                edit = Some(open);
-                if from_worker.send(event).is_err() {
-                    break;
-                }
-            }
-            Ok(SaveOutcome::Conflict { .. }) => {
-                waiting = true;
-                let event = EditEvent::Conflict {
-                    remote: open.remote.clone(),
-                };
-                edit = Some(open);
-                if from_worker.send(event).is_err() {
-                    break;
-                }
-            }
-            Ok(_) => {
-                edit = Some(open);
-            }
+            Ok(SaveOutcome::Uploaded) => say(EditEvent::Uploaded {
+                remote: open.remote.clone(),
+            }),
+            Ok(_) => {}
             Err(error) => {
-                // The edit **stays open**: the save is tried again on the next
-                // poll. Only the first failure and the capped one are reported.
-                open.failures += 1;
-                let report = open.failures == 1 || open.failures == FAILURE_CAP;
-                edit = Some(open);
-                if report {
-                    let event = EditEvent::Failed {
-                        reason: fault_sentence(&error),
-                    };
-                    if from_worker.send(event).is_err() {
-                        break;
-                    }
-                }
+                tracing::warn!(error = %fault_sentence(&error), "the last save failed");
             }
         }
     }
+    if matches!(open.session.has_save(), Ok(false)) {
+        let _ = open.session.finish();
+        say(EditEvent::Finished {
+            remote: open.remote,
+        });
+    } else {
+        tracing::warn!(copy = %open.copy.display(), "an unsaved copy is kept");
+        say(EditEvent::Kept {
+            remote: open.remote,
+            copy: open.copy,
+        });
+    }
+}
+
+/// One look at one edit. `true` when it is over: the editor ended and the
+/// server has everything.
+fn poll_one<R: EditRemote>(remote: &mut R, open: &mut OpenEdit, say: &dyn Fn(EditEvent)) -> bool {
+    // A question that is not answered yet is not asked a second time.
+    if open.conflicted {
+        return false;
+    }
+    // Asked **before** the save, so a change the editor made as it ended is
+    // seen by it.
+    let ended = open.process.finished();
+    match open.session.save(remote) {
+        // The server's file changed: the person is asked, and the copy stays
+        // until the answer comes.
+        Ok(SaveOutcome::Conflict { .. }) => {
+            open.conflicted = true;
+            say(EditEvent::Conflict {
+                remote: open.remote.clone(),
+            });
+            false
+        }
+        Ok(outcome) => {
+            open.failures = 0;
+            if outcome == SaveOutcome::Uploaded {
+                say(EditEvent::Uploaded {
+                    remote: open.remote.clone(),
+                });
+            }
+            ended
+        }
+        Err(error) => {
+            // The edit **stays open**: the save is tried again on the next
+            // poll, whether the editor still runs or not — the copy holds the
+            // only version of the change. Only the first failure and the
+            // capped one are reported.
+            open.failures += 1;
+            if open.failures == 1 || open.failures == FAILURE_CAP {
+                say(EditEvent::SaveFailed {
+                    copy: open.copy.clone(),
+                    reason: fault_sentence(&error),
+                });
+            }
+            false
+        }
+    }
+}
+
+/// *Edit* on a file that is **already open**: a copy with no unsaved change is
+/// fetched again, and the editor is opened on it again.
+fn again<R: EditRemote>(
+    remote: &mut R,
+    opener: &mut dyn EditOpener,
+    program: &str,
+    open: &mut OpenEdit,
+) -> Result<PathBuf, EditFault> {
+    if !open.session.has_save()? {
+        open.session.fetch_again(remote)?;
+    }
+    open.process = opener.open(program, open.session.path())?;
+    open.conflicted = false;
+    open.failures = 0;
+    Ok(open.copy.clone())
 }
 
 /// The **sentence** a fault is drawn as — the catalogue's.
@@ -488,6 +528,8 @@ struct OpenEdit {
     copy: PathBuf,
     /// The saves that failed in a row.
     failures: u32,
+    /// Whether the person has been asked about a change on the server.
+    conflicted: bool,
 }
 
 /// **Begins** an edit: the private copy, the download and the editor.
@@ -504,13 +546,21 @@ fn begin<R: EditRemote>(
     })?;
     let session = EditSession::begin(remote, path, root)?;
     let copy = session.path().to_path_buf();
-    let process = opener.open(program, session.path())?;
+    let process = match opener.open(program, session.path()) {
+        Ok(process) => process,
+        Err(error) => {
+            // Nothing was edited: the copy goes.
+            let _ = session.finish();
+            return Err(error);
+        }
+    };
     Ok(OpenEdit {
         session,
         remote: path.to_string(),
         process,
         copy,
         failures: 0,
+        conflicted: false,
     })
 }
 
@@ -520,10 +570,12 @@ fn begin<R: EditRemote>(
 ///
 /// The empty program is the operating system's own opener, and it is the
 /// platform's own program that opens a file: `xdg-open`, `open` and
-/// `ShellExecuteW` all take a **path**. The window's own door is
-/// [`crate::urls::SystemFileOpener`], and it is used here — the same door the
-/// program's own files are opened with.
-struct ProgramOpener;
+/// `ShellExecuteW` all take a **path**. The window's own file opener is used
+/// here — the same door the program's own files are opened with.
+struct ProgramOpener {
+    /// The window's door to the system, for the empty program.
+    files: crate::urls::SharedFileOpener,
+}
 
 impl EditOpener for ProgramOpener {
     fn open(&mut self, program: &str, file: &Path) -> Result<Box<dyn EditProcess>, EditFault> {
@@ -532,7 +584,7 @@ impl EditOpener for ProgramOpener {
             // The operating system's own opener **has its own sentence** — the
             // one the `urls` module reads out of the catalogue — and the fault
             // carries it as it is.
-            crate::urls::SystemFileOpener
+            self.files
                 .open_file(file)
                 .map_err(|reason| EditFault::FrontEnd { reason })?;
             // The operating system's opener **ends at once** — the program it
@@ -647,6 +699,39 @@ mod tests {
     }
 
     fn rig(fail_uploads: u32, files: &[&str]) -> Rig {
+        rig_with(Box::new(NeverEnds), fail_uploads, files)
+    }
+
+    /// An opener whose editor saves a change and ends at once.
+    struct SavesAndQuits;
+    impl EditOpener for SavesAndQuits {
+        fn open(&mut self, _: &str, file: &Path) -> Result<Box<dyn EditProcess>, EditFault> {
+            std::fs::write(file, b"first\nchanged by the editor\n").expect("save");
+            Ok(Box::new(Ended))
+        }
+    }
+    struct Ended;
+    impl EditProcess for Ended {
+        fn finished(&mut self) -> bool {
+            true
+        }
+    }
+
+    fn slow_rig(fail_uploads: u32, files: &[&str]) -> Rig {
+        let hour = Duration::from_secs(3600);
+        rig_polling(Box::new(NeverEnds), fail_uploads, files, hour)
+    }
+
+    fn rig_with(opener: Box<dyn EditOpener + Send>, fail_uploads: u32, files: &[&str]) -> Rig {
+        rig_polling(opener, fail_uploads, files, Duration::from_millis(10))
+    }
+
+    fn rig_polling(
+        mut opener: Box<dyn EditOpener + Send>,
+        fail_uploads: u32,
+        files: &[&str],
+        poll: Duration,
+    ) -> Rig {
         let temp = tempfile::tempdir().expect("temp");
         let server = temp.path().join("server");
         for file in files {
@@ -664,11 +749,10 @@ mod tests {
             };
             run_loop(
                 &mut remote,
-                &mut NeverEnds,
+                opener.as_mut(),
                 "editor",
                 &cache,
-                "s",
-                Duration::from_millis(10),
+                poll,
                 &to_worker,
                 &from_worker,
             );
@@ -687,7 +771,12 @@ mod tests {
                 .recv_timeout(Duration::from_secs(10))
                 .expect("an event")
         }
-        fn stop(mut self) {
+        /// Drops the request channel, as a window does, and waits.
+        fn close(&mut self) {
+            self.requests = channel().0;
+            self.thread.take().expect("thread").join().expect("join");
+        }
+        fn stop(&mut self) {
             self.requests.send(EditRequest::Stop).expect("stop");
             self.thread.take().expect("thread").join().expect("join");
         }
@@ -696,7 +785,7 @@ mod tests {
     /// A failed save does not forget the edit — the next poll retries.
     #[test]
     fn a_failed_save_is_retried() {
-        let rig = rig(1, &["/srv/a.txt"]);
+        let mut rig = rig(1, &["/srv/a.txt"]);
         rig.requests
             .send(EditRequest::Edit {
                 remote: "/srv/a.txt".to_string(),
@@ -707,7 +796,7 @@ mod tests {
             other => panic!("{other:?}"),
         };
         std::fs::write(&copy, b"first\nedited\n").expect("save");
-        assert!(matches!(rig.next(), EditEvent::Failed { .. }));
+        assert!(matches!(rig.next(), EditEvent::SaveFailed { .. }));
         assert_eq!(
             rig.next(),
             EditEvent::Uploaded {
@@ -717,31 +806,124 @@ mod tests {
         rig.stop();
     }
 
-    /// A second Edit does not replace the open edit.
+    /// The editor ended and the upload failed: the copy holds the only
+    /// version of the change, so it stays and the message says where.
     #[test]
-    fn a_second_edit_is_refused_while_one_is_open() {
-        let rig = rig(0, &["/srv/a.txt", "/srv/b.txt"]);
-        for name in ["/srv/a.txt", "/srv/b.txt"] {
-            rig.requests
-                .send(EditRequest::Edit {
-                    remote: name.to_string(),
-                })
-                .expect("send");
-        }
+    fn a_failed_last_save_keeps_the_copy() {
+        let mut rig = rig_with(Box::new(SavesAndQuits), u32::MAX, &["/srv/a.txt"]);
+        rig.requests
+            .send(EditRequest::Edit {
+                remote: "/srv/a.txt".to_string(),
+            })
+            .expect("send");
         let copy = match rig.next() {
             EditEvent::Editing { copy, .. } => copy,
             other => panic!("{other:?}"),
         };
-        assert!(matches!(rig.next(), EditEvent::Failed { .. }));
-        // The first edit still uploads its saves.
-        std::fs::write(&copy, b"first\nedited\n").expect("save");
-        assert_eq!(
-            rig.next(),
-            EditEvent::Uploaded {
-                remote: "/srv/a.txt".to_string()
-            }
-        );
+        let failure = format!("{:?}", rig.next());
         rig.stop();
+        assert!(copy.exists(), "the unsaved copy is gone: {failure}");
+        assert!(
+            failure.contains(&format!("{:?}", copy.display().to_string()).replace('"', "")),
+            "the failure does not name the copy: {failure}"
+        );
+    }
+
+    impl Rig {
+        fn edit(&self, path: &str) -> PathBuf {
+            self.requests
+                .send(EditRequest::Edit {
+                    remote: path.to_string(),
+                })
+                .expect("send");
+            match self.next() {
+                EditEvent::Editing { copy, .. } => copy,
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    /// Several files are edited at once, and each uploads its own saves.
+    #[test]
+    fn a_second_file_opens_beside_the_first() {
+        let mut rig = rig(0, &["/srv/a.txt", "/srv/b.txt"]);
+        let first = rig.edit("/srv/a.txt");
+        let second = rig.edit("/srv/b.txt");
+        for (copy, path) in [(second, "/srv/b.txt"), (first, "/srv/a.txt")] {
+            std::fs::write(&copy, b"first\nedited\n").expect("save");
+            assert_eq!(
+                rig.next(),
+                EditEvent::Uploaded {
+                    remote: path.to_string()
+                }
+            );
+        }
+        rig.stop();
+    }
+
+    /// *Edit* on an open file with no unsaved change takes the server's
+    /// present content into the same copy.
+    #[test]
+    fn editing_an_open_file_again_fetches_it_again() {
+        let mut rig = rig(0, &["/srv/a.txt"]);
+        let copy = rig.edit("/srv/a.txt");
+        std::fs::write(
+            rig._temp.path().join("server/srv/a.txt"),
+            b"changed there\n",
+        )
+        .expect("server change");
+        assert_eq!(rig.edit("/srv/a.txt"), copy);
+        assert_eq!(std::fs::read(&copy).expect("copy"), b"changed there\n");
+        std::fs::write(&copy, b"changed there\nand here\n").expect("save");
+        assert!(matches!(rig.next(), EditEvent::Uploaded { .. }));
+        rig.stop();
+    }
+
+    /// *Edit* on an open file with an unsaved change keeps that change.
+    #[test]
+    fn editing_an_unsaved_file_again_keeps_the_change() {
+        let mut rig = rig(u32::MAX, &["/srv/a.txt"]);
+        let copy = rig.edit("/srv/a.txt");
+        std::fs::write(&copy, b"first\nmine\n").expect("save");
+        assert!(matches!(rig.next(), EditEvent::SaveFailed { .. }));
+        rig.requests
+            .send(EditRequest::Edit {
+                remote: "/srv/a.txt".to_string(),
+            })
+            .expect("send");
+        while !matches!(rig.next(), EditEvent::Editing { .. }) {}
+        assert_eq!(std::fs::read(&copy).expect("copy"), b"first\nmine\n");
+        rig.stop();
+    }
+
+    /// The window is gone: a change made since the last look is still
+    /// uploaded, and the copies go.
+    #[test]
+    fn the_end_of_the_worker_saves_once_more_and_removes_the_copies() {
+        let mut rig = slow_rig(0, &["/srv/a.txt", "/srv/b.txt"]);
+        let changed = rig.edit("/srv/a.txt");
+        let unchanged = rig.edit("/srv/b.txt");
+        std::fs::write(&changed, b"first\nlast words\n").expect("save");
+        rig.close();
+        assert_eq!(
+            std::fs::read(rig._temp.path().join("server/srv/a.txt")).expect("server"),
+            b"first\nlast words\n"
+        );
+        assert!(!changed.exists() && !unchanged.exists());
+    }
+
+    /// The last save failed: the copy stays and is named.
+    #[test]
+    fn the_end_of_the_worker_keeps_a_copy_it_cannot_save() {
+        let mut rig = slow_rig(u32::MAX, &["/srv/a.txt"]);
+        let copy = rig.edit("/srv/a.txt");
+        std::fs::write(&copy, b"first\nlast words\n").expect("save");
+        rig.close();
+        assert!(copy.exists());
+        assert!(rig
+            .events
+            .try_iter()
+            .any(|event| matches!(event, EditEvent::Kept { copy: kept, .. } if kept == copy)));
     }
 
     /// Discard and Save as are told apart from an upload.
@@ -762,7 +944,7 @@ mod tests {
                 },
             ),
         ] {
-            let rig = rig(0, &["/srv/a.txt"]);
+            let mut rig = rig(0, &["/srv/a.txt"]);
             rig.requests
                 .send(EditRequest::Edit {
                     remote: "/srv/a.txt".to_string(),
@@ -787,7 +969,10 @@ mod tests {
             std::fs::write(&copy, b"first\nmine\n").expect("save");
             assert!(matches!(rig.next(), EditEvent::Conflict { .. }));
             rig.requests
-                .send(EditRequest::Resolve { choice })
+                .send(EditRequest::Resolve {
+                    remote: "/srv/a.txt".to_string(),
+                    choice,
+                })
                 .expect("send");
             assert_eq!(rig.next(), expected);
             rig.stop();

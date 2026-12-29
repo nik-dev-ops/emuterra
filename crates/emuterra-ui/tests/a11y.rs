@@ -695,6 +695,8 @@ fn files_tree() -> a11y::Tree {
     // proved.
     tab.questions
         .push(emuterra_ui::transfer_queue::RowQuestion {
+            arriving: None,
+            existing: None,
             id: 1,
             name: "report.txt".to_string(),
             answers: vec![

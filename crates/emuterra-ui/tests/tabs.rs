@@ -481,3 +481,88 @@ fn closing_the_last_session_with_the_page_open_shows_home_or_the_session_before(
         0
     );
 }
+
+/// The strip's sizes follow the interface's scale: at twice the scale a tab is
+/// twice as wide, its cross twice the target, and the same words fit in it.
+#[test]
+fn the_tab_strip_follows_the_interface_scale() {
+    use emuterra_ui::chrome::{self, ChromeConfig, Hit, Measurer, SessionKind, Tab};
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/fonts/mono-test.ttf"
+    ))
+    .expect("the bundled font");
+    let font = emuterra_termgpu::atlas::load_font(&bytes).expect("the font loads");
+    let tab = |title: &str, home: bool| Tab {
+        title: title.into(),
+        color: None,
+        active: false,
+        kind: SessionKind::Local,
+        connected: true,
+        home,
+        broadcast: false,
+        agent: false,
+    };
+    let tabs = [
+        tab("", true),
+        tab(
+            "deploy@a-rather-long-host-name.example: /srv/www/releases",
+            false,
+        ),
+        tab("x", false),
+    ];
+    let strip_at = |scale: f32| {
+        let cfg = ChromeConfig::from_settings_with_scale(&Default::default(), scale);
+        let size = ((1400.0 * scale) as u32, (900.0 * scale) as u32);
+        let layout = chrome::layout(size, &cfg);
+        chrome::tab_strip(&layout, &cfg, &Measurer::new(&font, cfg.font_px), &tabs, 0)
+    };
+    let one = strip_at(1.0);
+    for scale in [1.5f32, 2.0] {
+        let many = strip_at(scale);
+        for (a, b) in one.tabs.iter().zip(&many.tabs) {
+            assert_eq!(a.hit, b.hit);
+            // The label's own width is not exactly linear in the type size.
+            assert!(
+                (b.band.w - a.band.w * scale).abs() <= a.band.w * scale * 0.02,
+                "{:?} at {scale}: {} px, not {} px",
+                a.hit,
+                b.band.w,
+                a.band.w * scale
+            );
+        }
+        let close = |plan: &chrome::TabStripPlan| {
+            plan.closes
+                .iter()
+                .find(|s| s.hit == Hit::TabClose(1))
+                .expect("a cross")
+                .band
+        };
+        assert!(
+            (close(&many).w - close(&one).w * scale).abs() < 0.01,
+            "the cross's target at {scale} is {} px",
+            close(&many).w
+        );
+    }
+    // Squeezed to the minimum, the strip's narrowest tab and its arrows.
+    let many_tabs: Vec<Tab> = (0..30).map(|_| tab("x", false)).collect();
+    for scale in [1.0f32, 1.5, 2.0] {
+        let cfg = ChromeConfig::from_settings_with_scale(&Default::default(), scale);
+        let size = ((1400.0 * scale) as u32, (900.0 * scale) as u32);
+        let layout = chrome::layout(size, &cfg);
+        let plan = chrome::tab_strip(
+            &layout,
+            &cfg,
+            &Measurer::new(&font, cfg.font_px),
+            &many_tabs,
+            0,
+        );
+        let arrow = plan.left_arrow.expect("thirty tabs overflow").band.w;
+        assert!(
+            (arrow - 20.0 * scale).abs() < 0.01,
+            "arrow {arrow} at {scale}"
+        );
+        let w = plan.tabs[0].band.w;
+        assert!((w - 96.0 * scale).abs() < 0.01, "tab {w} at {scale}");
+    }
+}

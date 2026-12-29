@@ -114,3 +114,70 @@ fn the_dropdowns_rows_are_the_same_width_as_the_selector() {
         );
     }
 }
+
+/// **The chevron and the room around it follow the scale**, like the text.
+#[test]
+fn the_shell_selectors_chevron_and_its_gap_follow_the_scale() {
+    let font = a_font();
+    let label = "Default shell";
+    let measure = |scale: f32| {
+        let cfg = ChromeConfig::from_settings_with_scale(&Settings::default(), scale);
+        let m = Measurer::new(&font, cfg.font_px);
+        let text = m.width(label);
+        let band = chrome::Band {
+            x: 0.0,
+            y: 0.0,
+            w: 300.0 * scale,
+            h: 30.0 * scale,
+        };
+        let chevron = chrome::shell_choice_chevron(&cfg, &band);
+        let room = chrome::shell_choice_label_room(&cfg, &band);
+        let needed = chrome::Band {
+            w: chrome::shell_choice_label_width(&cfg, &m, label),
+            ..band
+        };
+        assert!(
+            chrome::shell_choice_label_room(&cfg, &needed) + 0.01 >= text,
+            "the label is cut at {scale}"
+        );
+        [
+            chevron.w,
+            band.w - (chevron.x + chevron.w),
+            band.w - room,
+            needed.w - text,
+        ]
+    };
+    let one = measure(1.0);
+    for scale in [1.5, 2.0] {
+        for (at_one, at_scale) in one.iter().zip(measure(scale)) {
+            assert!(
+                (at_scale - at_one * scale).abs() < 0.01,
+                "at {scale} a length of {at_one} became {at_scale}"
+            );
+        }
+    }
+}
+
+/// **The collapsed sidebar's handle and the scrollbars follow the scale.**
+#[test]
+fn the_sidebar_handle_and_the_scrollbars_follow_the_scale() {
+    let measure = |scale: f32| {
+        let mut cfg = ChromeConfig::from_settings_with_scale(&Settings::default(), scale);
+        cfg.sidebar_collapsed = true;
+        let layout = chrome::layout(
+            (
+                (SIZE.0 as f32 * scale) as u32,
+                (SIZE.1 as f32 * scale) as u32,
+            ),
+            &cfg,
+        );
+        let handle = chrome::sidebar_handle(&layout, &cfg);
+        [handle.w, handle.h, cfg.scrollbar_width]
+    };
+    let one = measure(1.0);
+    assert!(one.iter().all(|v| *v > 0.0), "{one:?}");
+    let two = measure(2.0);
+    for (at_one, at_two) in one.iter().zip(two) {
+        assert!((at_two - at_one * 2.0).abs() < 0.01, "{one:?} {two:?}");
+    }
+}

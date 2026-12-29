@@ -672,3 +672,48 @@ fn a_chord_split_and_a_chord_new_tab_mark_the_layout_due() {
         "the new tab is written"
     );
 }
+
+/// Whether every pane's terminal knows that the host repaints after a resize,
+/// as the Windows console behind each local shell does.
+fn assert_local_panes_know_their_host(app: &mut TerminalApp, how: &str) {
+    for index in 0..app.pane_count() {
+        app.focus_pane(index);
+        let Some(session) = app.active_session() else {
+            continue;
+        };
+        assert_eq!(
+            session.terminal().grid().host_repaints(),
+            cfg!(windows),
+            "{how}: pane {index}"
+        );
+    }
+}
+
+#[test]
+fn every_local_shell_of_the_window_knows_what_repaints_its_screen() {
+    let mut app = an_app();
+    assert!(app.open_local_tab(), "{}", app.note());
+    assert!(app.split_pane(SplitAxis::Vertical), "{}", app.note());
+    assert!(app.pane_count() >= 3);
+    assert_local_panes_know_their_host(&mut app, "first pane, new tab and split");
+
+    let snapshot = app.layout_snapshot();
+    let mut restored = an_app();
+    let report = restored.restore_layout(&snapshot, RestoreConnect::Placeholder);
+    assert_eq!(report.panes, 3);
+    assert_local_panes_know_their_host(&mut restored, "restored layout");
+}
+
+#[test]
+fn a_session_without_a_console_behind_it_keeps_the_terminals_own_resize() {
+    let other = emuterra_ui::session::Session::placeholder(80, 24);
+    assert!(!other.terminal().grid().host_repaints());
+
+    let mut session = emuterra_ui::session::Session::spawn_local(80, 24).expect("a local shell");
+    session.replace_connection(other).expect("replaced");
+    assert!(!session.terminal().grid().host_repaints());
+
+    let local = emuterra_ui::session::Session::spawn_local(80, 24).expect("a local shell");
+    session.replace_connection(local).expect("replaced");
+    assert_eq!(session.terminal().grid().host_repaints(), cfg!(windows));
+}

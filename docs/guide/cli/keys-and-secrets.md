@@ -10,7 +10,14 @@ Replaces a host's private key. The new public key is added to the server and tes
 emt key rotate web-1
 ```
 
-The five steps (generate, append, verify, remove old, point the bookmark) print on standard error; the result prints on standard output. The old private key file is renamed to `<name>.retired-<date>`, never deleted. It keeps its name if you keep the old key on the server or another bookmark still uses it. `~/.ssh/config` is never edited.
+The five steps (generate, append, verify, remove old, point the bookmark) print on standard error; the result prints on standard output. The old private key file is renamed to `<name>.retired-<date>`, never deleted. It also keeps its name in these cases:
+
+- you keep the old key on the server;
+- another bookmark or a folder still uses it;
+- the SSH config names it, or it has a default name such as `id_ed25519`;
+- Emuterra cannot read who else uses it.
+
+The result says why, and `--json` carries it in `old_key_kept_for`. `~/.ssh/config` is never edited. If the connection is lost while `authorized_keys` is written, the file on the server stays unchanged.
 
 | Flag | Meaning |
 |---|---|
@@ -227,6 +234,8 @@ When `auto` falls back, a message says so (`--verbose` shows the keyring's error
 | `vault init` | Create the vault (asks twice; refuses an existing one). `--stdin` reads two lines |
 | `vault status` | Path, existence and entry count. Without the password, entries show as locked (`"locked": true` in JSON) |
 | `vault passwd` | Change the master password; every entry is re-encrypted |
+
+Several running programs can share one vault: each sees what the others saved. If the master password is changed elsewhere, you are asked for it again.
 
 ### The master password, and the three refusals
 

@@ -476,3 +476,81 @@ fn a_double_click_on_a_command_jumps_to_it() {
         app.note()
     );
 }
+
+/// A command cut in its column is whole in the tooltip; one that fits has none,
+/// and moving between the two cells of a row asks for a frame.
+#[test]
+fn a_cut_command_cell_is_whole_in_the_tooltip_and_a_whole_one_has_none() {
+    const WINDOW: (u32, u32) = (700, 500);
+    let long = "echo a-command-that-is-far-wider-than-its-column-of-the-page";
+    let mut app = an_app();
+    app.set_window_size(WINDOW);
+    command(&mut app, "ls", "out", 0);
+    command(&mut app, long, "out", 0);
+    assert!(app.open_commands_page());
+    let map = app.refresh_hits(WINDOW);
+    let row = |index: usize| {
+        (0..WINDOW.1)
+            .flat_map(|y| (0..WINDOW.0).map(move |x| (x as f32, y as f32)))
+            .find_map(|(x, y)| match map.hit_test_band(x, y) {
+                (emuterra_ui::chrome::Hit::CommandsRow(i), Some(band)) if i == index => Some(band),
+                _ => None,
+            })
+            .expect("the row has a band")
+    };
+    let (newest, older) = (row(0), row(1));
+    let mut over = |x: f32, y: f32| {
+        app.on_pointer_moved(x, y);
+        app.tooltip().map(|tip| tip.text)
+    };
+    assert_eq!(
+        over(newest.x + newest.w * 0.1, newest.y + newest.h * 0.5).as_deref(),
+        Some(long)
+    );
+    assert_eq!(over(older.x + older.w * 0.1, older.y + older.h * 0.5), None);
+    let y = newest.y + newest.h * 0.5;
+    app.on_pointer_moved(newest.x + newest.w * 0.1, y);
+    assert!(app.on_pointer_moved(newest.x + newest.w * 0.9, y));
+}
+
+/// Where the label `text` is drawn, if it is.
+fn drawn_at(app: &mut TerminalApp, size: (u32, u32), text: &str) -> Option<(f32, f32)> {
+    app.paint_frame(size)
+        .labels
+        .iter()
+        .find(|label| label.text == text)
+        .map(|label| (label.x + 1.0, label.y + 1.0))
+}
+
+/// A history longer than the page: `End` brings the oldest command on screen,
+/// and a click answers for the row that is drawn under it.
+#[test]
+fn end_shows_the_last_command_and_a_click_chooses_the_drawn_row() {
+    const WINDOW: (u32, u32) = (900, 600);
+    let mut app = an_app();
+    app.set_window_size(WINDOW);
+    for i in 0..100 {
+        command(&mut app, &format!("cmd-{i:03}"), "out", 0);
+    }
+    assert!(app.open_commands_page());
+    let selected = |app: &TerminalApp| app.commands_page_model().expect("the page").selected;
+    assert!(app.commands_page_press(named(winit::keyboard::NamedKey::End)));
+    assert_eq!(selected(&app), Some(99));
+    let last = drawn_at(&mut app, WINDOW, "cmd-000").expect("the oldest command is drawn");
+    assert_eq!(drawn_at(&mut app, WINDOW, "cmd-099"), None);
+    let above = drawn_at(&mut app, WINDOW, "cmd-001").expect("the one before it is drawn");
+    app.click_at(above.0, above.1);
+    assert_eq!(selected(&app), Some(98));
+    app.paint_frame(WINDOW);
+    app.click_at(last.0, last.1);
+    assert_eq!(selected(&app), Some(99));
+    assert!(app.commands_page_press(named(winit::keyboard::NamedKey::Home)));
+    assert_eq!(selected(&app), Some(0));
+    assert!(drawn_at(&mut app, WINDOW, "cmd-099").is_some());
+    // Paging past the end stops at the last full page, so one page back moves.
+    for _ in 0..20 {
+        app.commands_page_press(named(winit::keyboard::NamedKey::PageDown));
+    }
+    app.commands_page_press(named(winit::keyboard::NamedKey::PageUp));
+    assert_eq!(drawn_at(&mut app, WINDOW, "cmd-000"), None);
+}

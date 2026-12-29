@@ -11,18 +11,29 @@ pub(crate) struct PendingConfirm {
     pub(crate) confirm: crate::transfer_confirm::Confirm,
     /// The plan, with the destinations of the **prefilled** folder.
     pub(crate) plan: Vec<PlannedTransfer>,
-    /// The session the transfer is for.
-    pub(crate) pane: Option<usize>,
+    /// The session the transfer is for, and its connection.
+    pub(crate) connection: Option<super::edit::Connection>,
 }
 
-/// A **move** whose originals are deleted once every copy is done.
+/// A **move** whose originals are removed once every copy has arrived. It
+/// follows its own planned rows, never a row of the same name.
 pub(crate) struct MoveBatch {
-    /// The names of the queue rows that carry the copies.
-    pub(crate) names: Vec<String>,
-    /// The originals: path and whether it is a folder.
-    pub(crate) originals: Vec<(String, bool)>,
+    /// The transfers of the move.
+    pub(crate) items: Vec<MoveItem>,
     /// Whether the originals are on this machine.
     pub(crate) local: bool,
+    /// The connection the move was asked over.
+    pub(crate) connection: Option<super::edit::Connection>,
+}
+
+/// One original of a move.
+pub(crate) struct MoveItem {
+    /// The planned row it was queued as.
+    pub(crate) planned: u64,
+    /// The original.
+    pub(crate) source: String,
+    /// What arrived, once all its files have ended well.
+    pub(crate) copied: Option<Vec<emuterra_core::transfer::CopiedFile>>,
 }
 
 impl TerminalApp {
@@ -58,7 +69,10 @@ impl TerminalApp {
         self.transfer_confirm = Some(PendingConfirm {
             confirm,
             plan,
-            pane,
+            connection: match pane {
+                Some(index) => self.connection_of(index),
+                None => self.browser_connection(),
+            },
         });
     }
 
@@ -111,8 +125,19 @@ impl TerminalApp {
         let PendingConfirm {
             confirm,
             plan,
-            pane,
+            connection,
         } = pending;
+        // The session the question was asked for, or nothing is sent.
+        let pane = match &connection {
+            Some(connection) => match self.connection_index(connection) {
+                Some(index) => Some(index),
+                None => {
+                    self.note = tr!("transfer-confirm.session-gone");
+                    return;
+                }
+            },
+            None => None,
+        };
         // The destinations follow the folder the person left in the field.
         let plan: Vec<PlannedTransfer> = plan
             .into_iter()
@@ -133,16 +158,10 @@ impl TerminalApp {
             return;
         }
         if confirm.moves {
-            self.move_batch = Some(MoveBatch {
-                names: plan.iter().map(|item| item.name().to_string()).collect(),
-                originals: plan
-                    .iter()
-                    .map(|item| (item.source.clone(), item.is_folder))
-                    .collect(),
-                local: confirm.direction == Direction::Upload,
-            });
+            self.pending_move = Some((confirm.direction == Direction::Upload, connection));
         }
         self.run_confirmed_plan(plan, confirm.direction, !answer.background, pane);
+        self.pending_move = None;
     }
 
     /// Queues the plan. When it was not asked to run in the background the
@@ -208,12 +227,26 @@ impl TerminalApp {
         let failed = rows.iter().any(|row| row.state == S::Failed);
         if live {
             self.when_done_armed = true;
+            let busy: Vec<crate::pane_tree::PaneId> = self
+                .queue_workers
+                .iter()
+                .filter(|entry| {
+                    let span = entry.id_base..entry.id_base + crate::queue_worker::WORKER_ID_SPAN;
+                    rows.iter().any(|row| {
+                        !row.state.is_finished()
+                            && (span.contains(&row.id) || entry.planned.contains(&row.id))
+                    })
+                })
+                .map(|entry| entry.owner)
+                .collect();
+            self.when_done_panes.extend(busy);
             return false;
         }
         if !self.when_done_armed {
             return false;
         }
         self.when_done_armed = false;
+        let owners = std::mem::take(&mut self.when_done_panes);
         if failed {
             // A queue with a failure is not "done": nothing is closed behind it.
             return false;
@@ -224,9 +257,12 @@ impl TerminalApp {
                 true
             }
             "close_session" => {
-                if let Some(index) = self.active_pane_index() {
-                    self.note = tr!("transfer-queue.when-done-closed");
-                    self.close_pane(index);
+                // The sessions that did the work, whichever is showing.
+                for owner in owners {
+                    if let Some(index) = self.pane_index_of(owner) {
+                        self.note = tr!("transfer-queue.when-done-closed");
+                        self.close_pane(index);
+                    }
                 }
                 true
             }
@@ -234,76 +270,158 @@ impl TerminalApp {
         }
     }
 
-    /// Puts a **local** move's bookkeeping in place: the queue rows named
-    /// `names` carry the copies, and `originals` (paths on this machine) are
-    /// deleted once all of them are done. The window sets this itself when a
-    /// confirmed move starts; this is the way a test starts the same.
+    /// Puts a **local** move's bookkeeping in place, for a test: each item is
+    /// a planned row and the original it copies.
     #[doc(hidden)]
-    pub fn begin_local_move_for_test(&mut self, names: Vec<String>, originals: Vec<String>) {
-        self.move_batch = Some(MoveBatch {
-            names,
-            originals: originals.into_iter().map(|path| (path, false)).collect(),
+    pub fn begin_local_move_for_test(&mut self, items: Vec<(u64, String)>) {
+        self.move_batches.push(MoveBatch {
+            items: items
+                .into_iter()
+                .map(|(planned, source)| MoveItem {
+                    planned,
+                    source,
+                    copied: None,
+                })
+                .collect(),
             local: true,
+            connection: None,
         });
     }
 
-    /// Deletes the originals of a **move** once every copy is done — and keeps
-    /// them, with a note, when any copy did not finish.
-    pub(crate) fn tick_move_batch(&mut self) -> bool {
-        let Some(batch) = self.move_batch.as_ref() else {
-            return false;
+    /// Whether the planned row `id` belongs to a move.
+    pub(crate) fn row_is_moving(&self, id: u64) -> bool {
+        self.move_batches
+            .iter()
+            .any(|batch| batch.items.iter().any(|item| item.planned == id))
+    }
+
+    /// Keeps the originals of the move that `planned` belongs to, and says so.
+    pub(crate) fn keep_originals(&mut self, planned: u64, why: Option<&str>) {
+        let before = self.move_batches.len();
+        self.move_batches
+            .retain(|batch| batch.items.iter().all(|item| item.planned != planned));
+        if self.move_batches.len() == before {
+            return;
+        }
+        self.note = match why {
+            Some(why) => tr!("transfer-confirm.originals-kept", "why" => why),
+            None => tr!("transfer-confirm.move-kept"),
         };
-        use crate::transfer_queue::QueueState as S;
-        let Some(tab) = self.files.as_ref() else {
-            return false;
-        };
-        let rows = tab.queue.rows();
-        let mut all_done = true;
-        let mut broken = false;
-        for name in &batch.names {
-            let mine: Vec<_> = rows.iter().filter(|row| &row.name == name).collect();
-            if mine.is_empty() {
-                // The row has not appeared yet (a question may hold it).
-                all_done = false;
-                continue;
-            }
-            for row in mine {
-                match row.state {
-                    S::Done => {}
-                    S::Failed | S::Cancelled => broken = true,
-                    _ => all_done = false,
+    }
+
+    /// How one planned transfer of a move ended.
+    #[doc(hidden)]
+    pub fn move_outcome(
+        &mut self,
+        planned: u64,
+        result: Result<Vec<emuterra_core::transfer::CopiedFile>, String>,
+    ) {
+        match result {
+            Err(why) => self.keep_originals(planned, Some(&why)),
+            Ok(files) => {
+                if let Some(item) = self
+                    .move_batches
+                    .iter_mut()
+                    .flat_map(|batch| batch.items.iter_mut())
+                    .find(|item| item.planned == planned)
+                {
+                    item.copied = Some(files);
                 }
             }
         }
-        if broken {
-            self.move_batch = None;
-            self.note = tr!("transfer-confirm.move-kept");
-            return true;
+    }
+
+    /// Removes the originals of every move that has arrived in full, and keeps
+    /// those of a move one of whose rows failed, was cancelled, or whose
+    /// session is gone.
+    pub(crate) fn tick_move_batch(&mut self) -> bool {
+        use crate::transfer_queue::QueueState as S;
+        let over: Vec<u64> = self
+            .move_batches
+            .iter()
+            .filter_map(|batch| {
+                let waiting = batch.items.iter().filter(|item| item.copied.is_none());
+                let gone = batch
+                    .connection
+                    .as_ref()
+                    .is_some_and(|connection| self.connection_index(connection).is_none());
+                waiting
+                    .filter(|item| {
+                        gone || self.files.as_ref().is_some_and(|tab| {
+                            tab.queue.rows().iter().any(|row| {
+                                row.id == item.planned
+                                    && matches!(row.state, S::Failed | S::Cancelled)
+                            })
+                        })
+                    })
+                    .map(|item| item.planned)
+                    .next()
+            })
+            .collect();
+        let mut changed = !over.is_empty();
+        for planned in over {
+            self.keep_originals(planned, None);
         }
-        if !all_done {
-            return false;
+        while let Some(at) = self
+            .move_batches
+            .iter()
+            .position(|batch| batch.items.iter().all(|item| item.copied.is_some()))
+        {
+            let batch = self.move_batches.remove(at);
+            self.remove_originals(batch);
+            changed = true;
         }
-        let Some(batch) = self.move_batch.take() else {
-            return false;
-        };
-        for (path, directory) in &batch.originals {
-            if batch.local {
-                let path = std::path::PathBuf::from(path);
-                let _ = if *directory {
-                    std::fs::remove_dir_all(&path)
+        changed
+    }
+
+    fn remove_originals(&mut self, batch: MoveBatch) {
+        let copied: emuterra_core::sftp::Copied = batch
+            .items
+            .iter()
+            .flat_map(|item| item.copied.iter().flatten())
+            .map(|file| {
+                let source = if batch.local {
+                    file.local.to_string_lossy().into_owned()
                 } else {
-                    std::fs::remove_file(&path)
+                    file.remote.clone()
                 };
-            } else {
-                self.ask_worker(|worker| worker.remove(path, *directory));
-            }
-        }
+                (source, (file.size, file.mtime))
+            })
+            .collect();
+        let originals = batch.items.into_iter().map(|item| item.source);
         if batch.local {
-            if let Some(path) = self.files.as_ref().map(|tab| tab.local_path.clone()) {
-                self.files_read_local(path);
+            // On the local files worker; its answer says what stayed.
+            let originals = originals.map(std::path::PathBuf::from).collect();
+            if !self.local_files.remove_moved(originals, copied) {
+                self.note = tr!("status.local-files-gone");
             }
+        } else {
+            // Over the move's own host; a refusal is said by the worker's note.
+            let originals = originals.collect();
+            self.ask_worker(batch.connection.as_ref(), |worker| {
+                worker.remove_moved(originals, copied)
+            });
         }
-        self.note = tr!("transfer-confirm.move-done");
-        true
+    }
+
+    /// Says how the removal of a move's originals went.
+    pub(crate) fn say_originals(&mut self, left: &[emuterra_core::sftp::MoveLeft]) {
+        use emuterra_core::sftp::MoveLeft;
+        if left.is_empty() {
+            self.note = tr!("transfer-confirm.move-done");
+            return;
+        }
+        let why = left
+            .iter()
+            .map(|entry| match entry {
+                MoveLeft::NotCopied(path) => {
+                    tr!("transfer-confirm.entry-not-copied", "path" => path)
+                }
+                MoveLeft::Changed(path) => tr!("transfer-confirm.entry-changed", "path" => path),
+                MoveLeft::Failed(path, why) => format!("{path}: {why}"),
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        self.note = tr!("transfer-confirm.originals-kept", "why" => &why);
     }
 }

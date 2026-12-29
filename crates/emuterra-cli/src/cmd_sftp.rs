@@ -1614,6 +1614,7 @@ fn summary(
             "alias": alias,
             "files": files,
             "notes": report.notes,
+            "refused_folders": cmd_transfer::refused_folders(report),
         });
         return serde_json::to_string_pretty(&document).unwrap_or_default() + "\n";
     }
@@ -1657,6 +1658,9 @@ fn summary(
             )),
             emuterra_core::transfer::Outcome::Done => {}
         }
+    }
+    for sentence in cmd_transfer::refused_folders(report) {
+        text.push_str(&format!("  {sentence}\n"));
     }
     text
 }

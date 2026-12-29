@@ -672,17 +672,6 @@ fn wait_for_readback(
     }
 }
 
-/// The platform's `window.toml`, for a window made **without** an application.
-///
-/// The product never asks this: `main.rs` composes the paths, and the app hands
-/// the window the capture directory's file. `Window::new` (a test or an
-/// example) and an application built without a geometry path fall back to this
-/// one place; the app logs when it takes the second case, because that would
-/// be the capture defect returning quietly.
-pub(crate) fn platform_geometry_path() -> PathBuf {
-    emuterra_session::paths::Paths::resolve().window_geometry_file()
-}
-
 /// The geometry at `path`, or `None` for the first run.
 ///
 /// ## Why a geometry file that cannot be read does not stop the window
@@ -932,11 +921,9 @@ impl Window {
         metrics: RenderMetrics,
         faces: Faces,
     ) -> Result<Self, WindowError> {
-        // A window made without an application (a test, an example) reads and
-        // writes the platform's own file. The **product** hands the path over
-        // instead: `main.rs` composes it, and for a capture that is the capture
-        // directory's file.
-        let geometry_path = platform_geometry_path();
+        // A window made without an application (a test, an example) has no
+        // geometry file: it reads and writes none.
+        let geometry_path = PathBuf::new();
         Self::with_visibility(event_loop, title, metrics, faces, true, &geometry_path)
     }
 

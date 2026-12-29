@@ -40,7 +40,9 @@ pub use emuterra_sshfs::CopyWay;
 use emuterra_sshfs::{ClientConfig, SftpClient, SftpError};
 
 mod remove_tree;
-pub use remove_tree::{remove_tree, RemoveFailure, RemoveReport, RemoveStep};
+pub use remove_tree::{
+    remove_moved, remove_tree, Copied, MoveLeft, RemoveFailure, RemoveReport, RemoveStep,
+};
 
 use crate::connect::{connect_exec, ConnectError, ConnectOptions};
 use crate::password::PasswordSourceFactory;

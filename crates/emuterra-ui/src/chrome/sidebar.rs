@@ -477,12 +477,8 @@ pub(super) fn paint_side_tabs(
 
 /// How far inside a **plate** its own word starts.
 ///
-/// `plate` draws `cfg.border_px` **inside** the band it is given, and that is the
-/// grid's step — **four pixels** at the shipped settings. A label placed at the
-/// band's own `x` therefore begins **under** the rim, and the label would touch the glow:
-/// the button's own border cuts
-/// through the first strokes of its own caption. The rim, plus half a spacing unit
-/// of air, is what a caption needs — and **one function**, so the empty panel's
+/// A label placed at the band's own `x` would touch the rim. A grid step plus
+/// half a spacing unit of air is what a caption needs — and **one function**, so the empty panel's
 /// two actions cannot disagree about how their words sit.
 pub fn plate_text_inset(cfg: &ChromeConfig) -> f32 {
     cfg.border_px + cfg.units(0.5)
@@ -1134,67 +1130,31 @@ pub(super) fn paint_sidebar(
             row_text.clone()
         };
         let shown = m.ellipsize(&shown, available);
-        if let (Some(view), false) = (search, is_offer) {
-            for (a, b) in view.marks(&shown) {
-                let before: String = shown.chars().take(a).collect();
-                let part: String = shown.chars().skip(a).take(b - a).collect();
-                c.rects.push(
-                    Rect::solid(
-                        label_x + m.width(&before),
-                        label_y,
-                        m.width(&part),
-                        m.line_height().min(row_h),
-                        cfg.accent_muted,
-                    )
-                    .rounded(cfg.corner_radius.min(2.0)),
-                );
-            }
-        }
+        let name_marks = match (search, is_offer) {
+            (Some(view), false) => view.marks(&shown),
+            _ => Vec::new(),
+        };
         let label_w = m.width(&shown);
-        c.labels.push(Label {
-            x: label_x,
-            y: label_y,
-            text: shown,
-            color: look.text,
-            face: FaceId::UI,
-            px: m.px,
-        });
+        let line = Band::at(label_x, label_y, label_w, m.line_height().min(row_h));
+        marked_label(c, m, cfg, &line, &shown, &name_marks, look.text);
         if let (Some(view), false) = (search, is_offer) {
             let (suffix, marks) = view.suffix(&row.label);
             let gap = cfg.units(1.0);
             let room = (available - label_w - gap).max(0.0);
             if !suffix.is_empty() && room > m.width("mm") {
                 let drawn = m.ellipsize(&suffix, room);
-                let suffix_x = label_x + label_w + gap;
-                for (a, b) in marks {
-                    let before: String = drawn.chars().take(a).collect();
-                    let part: String = drawn.chars().skip(a).take(b.saturating_sub(a)).collect();
-                    if part.is_empty() {
-                        continue;
-                    }
-                    c.rects.push(
-                        Rect::solid(
-                            suffix_x + m.width(&before),
-                            label_y,
-                            m.width(&part),
-                            m.line_height().min(row_h),
-                            cfg.accent_muted,
-                        )
-                        .rounded(cfg.corner_radius.min(2.0)),
-                    );
-                }
-                c.labels.push(Label {
-                    x: suffix_x,
-                    y: label_y,
-                    text: drawn,
-                    color: if look.fill.is_some() {
-                        look.text
-                    } else {
-                        cfg.text_muted
-                    },
-                    face: FaceId::UI,
-                    px: m.px,
-                });
+                let line = Band::at(
+                    label_x + label_w + gap,
+                    label_y,
+                    m.width(&drawn),
+                    m.line_height().min(row_h),
+                );
+                let colour = if look.fill.is_some() {
+                    look.text
+                } else {
+                    cfg.text_muted
+                };
+                marked_label(c, m, cfg, &line, &drawn, &marks, colour);
             }
         }
 
@@ -1212,7 +1172,7 @@ pub(super) fn paint_sidebar(
             c.rects.push(
                 Rect::solid(band.x, band.y, band.w, band.h, cfg.surface_3)
                     .rounded(cfg.corner_radius.min(band.h * 0.5))
-                    .bordered(cfg.border_px, cfg.border),
+                    .bordered(crate::look::FormTokens::from(cfg).hairline, cfg.border),
             );
             c.labels.push(Label {
                 x: band.x + cfg.units(1.0),
@@ -1229,7 +1189,7 @@ pub(super) fn paint_sidebar(
             c.rects.push(
                 Rect::solid(band.x, band.y, band.w, band.h, cfg.surface_3)
                     .rounded(cfg.corner_radius.min(band.h * 0.5))
-                    .bordered(cfg.border_px, cfg.border),
+                    .bordered(crate::look::FormTokens::from(cfg).hairline, cfg.border),
             );
             c.labels.push(Label {
                 x: band.x + cfg.units(1.0),
@@ -1416,5 +1376,53 @@ pub(super) fn twisty_colour(look: &crate::look::Look, cfg: &ChromeConfig) -> [f3
         look.text
     } else {
         cfg.text_muted
+    }
+}
+
+/// A row's words, with the characters a search matched on a mark.
+///
+/// The text is drawn in runs: what matched takes the on-accent colour the mark
+/// is made for, and the rest keeps `colour`.
+fn marked_label(
+    c: &mut Chrome,
+    m: &Measurer,
+    cfg: &ChromeConfig,
+    line: &Band,
+    text: &str,
+    marks: &[(usize, usize)],
+    colour: [f32; 4],
+) {
+    let chars = text.chars().count();
+    let run = |a: usize, b: usize| text.chars().skip(a).take(b - a).collect::<String>();
+    let mut push = |a: usize, b: usize, marked: bool| {
+        if a >= b && chars > 0 {
+            return;
+        }
+        let x = line.x + m.width(&run(0, a));
+        let part = run(a, b);
+        if marked {
+            c.rects.push(
+                Rect::solid(x, line.y, m.width(&part), line.h, cfg.accent_muted)
+                    .rounded(cfg.corner_radius.min(2.0)),
+            );
+        }
+        c.labels.push(Label {
+            x,
+            y: line.y,
+            text: part,
+            color: if marked { cfg.text_on_accent } else { colour },
+            face: FaceId::UI,
+            px: m.px,
+        });
+    };
+    let mut at = 0;
+    for &(a, b) in marks {
+        let (a, b) = (a.min(chars), b.min(chars));
+        push(at, a, false);
+        push(a, b, true);
+        at = b;
+    }
+    if at < chars || chars == 0 {
+        push(at, chars, false);
     }
 }

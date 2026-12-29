@@ -25,7 +25,8 @@
 //!    exact match on the key type and the base64, never a pattern;
 //! 5. **point at** the new key: the bookmark's `IdentityFile` override (the
 //!    person's `~/.ssh/config` is never edited), and the old private key is
-//!    renamed `*.retired-<date>` rather than deleted.
+//!    renamed `*.retired-<date>` rather than deleted — unless something else
+//!    can still use it.
 //!
 //! ## The rule the whole module exists for
 //!
@@ -109,7 +110,7 @@ use emuterra_sshcore::{authorized_keys, PublicKey};
 /// thing the rule forbids.
 pub use emuterra_sshcore::{HostKeyVerifier, PasswordSource};
 
-pub use crate::key_scope::{KeyChoice, KeyScope, KeyTarget};
+pub use crate::key_scope::{KeyChoice, KeyHold, KeyScope, KeyTarget};
 
 use crate::connect::{connect, connect_exec, WindowSize};
 
@@ -131,21 +132,52 @@ if [ -f "$f" ]; then cat "$f"; fi
 /// the same directory, gives it the mode the old file had, and renames it
 /// over the target.
 ///
-/// The mode is read with `stat`, in the GNU spelling and then in the BSD one,
-/// and `600` is the answer when there is no file yet — the mode OpenSSH
-/// itself uses for the file.
+/// The first line of the input is the number of bytes that follow. A channel
+/// that ends in the middle of the write can still end `cat` with success, so
+/// the file replaces the old one only when `wc -c` finds that many.
+///
+/// An `authorized_keys` that is a symbolic link stays one: the links are
+/// followed with `readlink` and the file at the end is replaced.
+///
+/// The mode and the owner are read with `stat`, in the GNU spelling and then in
+/// the BSD one, and `600` is the mode when there is no file yet — the one
+/// OpenSSH itself uses for the file.
 const WRITE_AUTHORIZED_KEYS: &str = r#"set -e
+IFS= read -r n
 d="$HOME/.ssh"
 f="$d/authorized_keys"
 mkdir -p "$d"
 chmod 700 "$d"
+i=0
+while [ -L "$f" ]; do
+  i=$((i+1))
+  if [ "$i" -gt 16 ]; then echo "too many symbolic links: $f" >&2; exit 25; fi
+  l=$(readlink "$f")
+  case $l in
+    /*) f=$l ;;
+    *) f=${f%/*}/$l ;;
+  esac
+done
 m=$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f" 2>/dev/null || echo 600)
-t="$d/.authorized_keys.$$.tmp"
+o=$(stat -c %u:%g "$f" 2>/dev/null || stat -f %u:%g "$f" 2>/dev/null || :)
+t="${f%/*}/.authorized_keys.$$.tmp"
 umask 077
+trap 'rm -f "$t"' EXIT
+trap 'exit 1' HUP INT TERM
 cat > "$t"
+[ $(wc -c < "$t") -eq "$n" ] || { echo "the new file arrived incomplete; the old one is kept" >&2; exit 24; }
+if [ -n "$o" ]; then chown "$o" "$t" 2>/dev/null || :; fi
 chmod "$m" "$t"
 mv "$t" "$f"
+trap - EXIT
 "#;
+
+/// What [`WRITE_AUTHORIZED_KEYS`] takes on its standard input.
+fn write_input(content: &[u8]) -> Vec<u8> {
+    let mut input = format!("{}\n", content.len()).into_bytes();
+    input.extend_from_slice(content);
+    input
+}
 
 /// The five steps of a rotation, in the order they run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,23 +218,225 @@ impl Step {
     }
 }
 
+/// What a step did, why it did not run, or what stopped it — as a value, so
+/// that each front end words it in its own language. [`std::fmt::Display`] is
+/// the command line's English.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepNote {
+    /// The key of step 1 is ready.
+    KeyReady {
+        /// Generated, reused or chosen.
+        origin: KeyOrigin,
+        /// Whose key it is.
+        whose: KeyTarget,
+        /// The private key.
+        path: PathBuf,
+        /// Its `SHA256:` fingerprint.
+        fingerprint: String,
+    },
+    /// The new key's line was there before.
+    KeyAlreadyOnServer,
+    /// The new key's line was added.
+    KeyAdded,
+    /// The new key logged in on a second connection.
+    KeyAuthenticated,
+    /// The old key stays: the host cannot be pointed at the new one.
+    KeptWithoutBookmark,
+    /// The old key's line was not there.
+    OldKeyNotOnServer,
+    /// The old key's line was removed.
+    OldKeyRemoved,
+    /// The person asked to keep the old key.
+    OldKeyToBeKept,
+    /// An install has no old key.
+    NoOldKeyToRemove,
+    /// No bookmark was named.
+    NoBookmarkNamed,
+    /// The host now uses this key.
+    HostUses(PathBuf),
+    /// A rotation of a host with no private key.
+    NoKeyToReplace {
+        /// The host.
+        alias: String,
+    },
+    /// The key being replaced cannot be read.
+    OldKeyUnreadable(String),
+    /// An install on a host that has a key.
+    HostHasKey {
+        /// The key it has.
+        current: PathBuf,
+        /// The host.
+        alias: String,
+    },
+    /// The chosen key is the one in use.
+    ChosenKeyInUse(PathBuf),
+    /// The chosen key is not there.
+    ChosenKeyMissing(PathBuf),
+    /// The public half of a key cannot be had.
+    PublicKeyUnreadable {
+        /// The private key.
+        path: PathBuf,
+        /// Why.
+        problem: String,
+    },
+    /// The key has no `authorized_keys` line.
+    NoPublicLine(PathBuf),
+    /// The connect of step 2 failed.
+    Unreachable(String),
+    /// The new key did not log in.
+    NotAuthenticated(String),
+    /// The server's `authorized_keys` could not be read.
+    ReadFailed(String),
+    /// The command that reads it failed.
+    ReadExit {
+        /// Its exit status.
+        status: u32,
+        /// What it said.
+        stderr: String,
+    },
+    /// The server's `authorized_keys` could not be written.
+    WriteFailed(String),
+    /// The command that writes it failed.
+    WriteExit {
+        /// Its exit status.
+        status: u32,
+        /// What it said.
+        stderr: String,
+    },
+    /// The words of a library or the system, passed on as they are.
+    Other(String),
+}
+
+impl From<String> for StepNote {
+    fn from(text: String) -> Self {
+        StepNote::Other(text)
+    }
+}
+
+impl From<&str> for StepNote {
+    fn from(text: &str) -> Self {
+        StepNote::Other(text.to_string())
+    }
+}
+
+impl std::fmt::Display for StepNote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StepNote::KeyReady {
+                origin,
+                whose,
+                path,
+                fingerprint,
+            } => {
+                write!(f, "{} ", origin.as_str())?;
+                match whose {
+                    KeyTarget::Folder(folder) => write!(f, "the key of the folder {folder}")?,
+                    KeyTarget::File(_) => f.write_str("the chosen key")?,
+                    KeyTarget::Own => f.write_str("a key of the host's own")?,
+                }
+                write!(f, ": {} ({fingerprint})", path.display())
+            }
+            StepNote::KeyAlreadyOnServer => f.write_str("the new key was already on the server"),
+            StepNote::KeyAdded => {
+                f.write_str("the new key was added to the server's authorized_keys")
+            }
+            StepNote::KeyAuthenticated => {
+                f.write_str("the new key authenticated on a second connection")
+            }
+            StepNote::KeptWithoutBookmark => {
+                f.write_str("the host cannot be pointed at the new key, so the old key was kept")
+            }
+            StepNote::OldKeyNotOnServer => f.write_str("the old key was not on the server"),
+            StepNote::OldKeyRemoved => {
+                f.write_str("the old key was removed from the server's authorized_keys")
+            }
+            StepNote::OldKeyToBeKept => f.write_str("the old key was to be kept"),
+            StepNote::NoOldKeyToRemove => f.write_str(INSTALL_SKIPS_REMOVAL),
+            StepNote::NoBookmarkNamed => {
+                f.write_str("no bookmark was named, so the host was not pointed at the new key")
+            }
+            StepNote::HostUses(path) => write!(f, "the host now uses {}", path.display()),
+            StepNote::NoKeyToReplace { alias } => write!(
+                f,
+                "the host has no private key to replace; a host that uses a password gets \
+                 its first key with an install (emt key install {alias}, or Install key...)"
+            ),
+            StepNote::OldKeyUnreadable(problem) => write!(
+                f,
+                "the key that is being replaced cannot be read, so its line on the server \
+                 cannot be identified: {problem}"
+            ),
+            StepNote::HostHasKey { current, alias } => write!(
+                f,
+                "the host already has a private key ({}); a key is replaced with a \
+                 rotation, not an install: emt key rotate {alias}, or Rotate key...",
+                current.display()
+            ),
+            StepNote::ChosenKeyInUse(path) => write!(
+                f,
+                "{} is the key the host already uses; choose another key, or `group` / \
+                 `host` for a new one",
+                path.display()
+            ),
+            StepNote::ChosenKeyMissing(path) => {
+                write!(f, "the chosen key {} does not exist", path.display())
+            }
+            StepNote::PublicKeyUnreadable { path, problem } => write!(
+                f,
+                "the public half of {} cannot be read or derived: {problem}",
+                path.display()
+            ),
+            StepNote::NoPublicLine(path) => {
+                write!(f, "{} has no authorized_keys line", path.display())
+            }
+            StepNote::Unreachable(problem) => {
+                write!(f, "the server could not be reached: {problem}")
+            }
+            StepNote::NotAuthenticated(problem) => {
+                write!(f, "the new key did not authenticate: {problem}")
+            }
+            StepNote::ReadFailed(problem) => {
+                write!(
+                    f,
+                    "the server's authorized_keys could not be read: {problem}"
+                )
+            }
+            StepNote::ReadExit { status, stderr } => write!(
+                f,
+                "the server's authorized_keys could not be read: the command exited with \
+                 {status}: {stderr}"
+            ),
+            StepNote::WriteFailed(problem) => write!(
+                f,
+                "the server's authorized_keys could not be written: {problem}"
+            ),
+            StepNote::WriteExit { status, stderr } => write!(
+                f,
+                "the server's authorized_keys could not be written: the command exited with \
+                 {status}: {stderr}"
+            ),
+            StepNote::Other(text) => f.write_str(text),
+        }
+    }
+}
+
 /// What one step did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StepResult {
     /// The step ran and did what it says.
     Done {
         /// A sentence about what it did — for a status bar.
-        detail: String,
+        detail: StepNote,
     },
     /// The step was not needed, and this is why.
     Skipped {
         /// Why the step was not needed.
-        reason: String,
+        reason: StepNote,
     },
     /// The step failed.
     Failed {
         /// What went wrong.
-        detail: String,
+        detail: StepNote,
     },
 }
 
@@ -310,6 +544,12 @@ pub trait IdentityTarget {
         let _ = identity;
         Ok(Vec::new())
     }
+
+    /// Why something other than a saved host keeps `identity` in place.
+    fn held_by(&self, identity: &Path) -> Option<KeyHold> {
+        let _ = identity;
+        None
+    }
 }
 
 /// The **bookmark** that records the new key (step 5).
@@ -324,14 +564,21 @@ pub trait IdentityTarget {
 pub struct BookmarkTarget {
     store: emuterra_session::bookmarks::BookmarkStore,
     name: String,
+    ssh_config: PathBuf,
 }
 
 impl BookmarkTarget {
-    /// The bookmark named `name` in `store`.
-    pub fn new(store: emuterra_session::bookmarks::BookmarkStore, name: &str) -> Self {
+    /// The bookmark named `name` in `store`, on a machine whose ssh config is
+    /// `ssh_config`.
+    pub fn new(
+        store: emuterra_session::bookmarks::BookmarkStore,
+        name: &str,
+        ssh_config: &Path,
+    ) -> Self {
         Self {
             store,
             name: name.to_string(),
+            ssh_config: ssh_config.to_path_buf(),
         }
     }
 }
@@ -369,6 +616,27 @@ impl IdentityTarget for BookmarkTarget {
             .map(|b| b.name)
             .collect())
     }
+
+    fn held_by(&self, identity: &Path) -> Option<KeyHold> {
+        let folders = match self.store.folders() {
+            Ok(folders) => folders,
+            Err(e) => return Some(KeyHold::Unreadable(e.to_string())),
+        };
+        let chose: Vec<String> = folders
+            .into_iter()
+            .filter(|folder| {
+                folder
+                    .identity_file
+                    .as_deref()
+                    .is_some_and(|file| crate::key_scope::same_key_file(file, identity))
+            })
+            .map(|folder| folder.path)
+            .collect();
+        if !chose.is_empty() {
+            return Some(KeyHold::FolderKey(chose));
+        }
+        crate::key_scope::config_hold(&self.ssh_config, identity)
+    }
 }
 
 /// Everything the rotation needs from its caller.
@@ -393,6 +661,9 @@ pub struct RotationContext<'a> {
     /// that exists on disk. The caller's answer wins, because the bookmark's
     /// override is the file that is really in use.
     pub old_identity: Option<PathBuf>,
+    /// Whether the host is offered the legacy algorithms
+    /// ([`crate::connect::LegacyRule`]).
+    pub legacy_algorithms: bool,
     /// Where the new identity file is recorded (step 5).
     ///
     /// An **owned** box and not a borrow: the context holds a borrow of the
@@ -457,7 +728,7 @@ pub struct RotationError {
     /// authentication refusal from a connection failure.
     pub kind: RotationErrorKind,
     /// What went wrong.
-    pub detail: String,
+    pub detail: StepNote,
     /// What the server's `authorized_keys` holds.
     pub server_state: ServerState,
     /// What the local files hold.
@@ -468,7 +739,7 @@ impl RotationError {
     fn new(
         step: Step,
         kind: RotationErrorKind,
-        detail: impl Into<String>,
+        detail: impl Into<StepNote>,
         server_state: ServerState,
         files_state: FilesState,
     ) -> Self {
@@ -517,6 +788,8 @@ pub struct RotationReport {
     /// The other hosts whose bookmark still points at the **old** key — why it
     /// was not retired. Empty when nobody does.
     pub old_key_still_used_by: Vec<String>,
+    /// Why the old key file keeps its name apart from those hosts.
+    pub old_key_kept_for: Option<KeyHold>,
     /// What each step did, in order.
     pub steps: Vec<(Step, StepResult)>,
     /// The state the server is in.
@@ -576,13 +849,13 @@ impl Progress<'_> {
         &self,
         step: Step,
         kind: RotationErrorKind,
-        detail: impl Into<String>,
+        detail: impl Into<StepNote>,
     ) -> RotationError {
         RotationError::new(step, kind, detail, self.server_state, self.files_state)
     }
 
     /// A step that **failed**: recorded, and returned as the error.
-    fn fail(&mut self, step: Step, kind: RotationErrorKind, detail: String) -> RotationError {
+    fn fail(&mut self, step: Step, kind: RotationErrorKind, detail: StepNote) -> RotationError {
         self.record(
             step,
             StepResult::Failed {
@@ -619,20 +892,16 @@ pub fn rotate(
         return Err(progress.error(
             Step::Generate,
             RotationErrorKind::Refused,
-            format!(
-                "the host has no private key to replace; a host that uses a password gets \
-                 its first key with an install (emt key install {alias}, or Install key...)"
-            ),
+            StepNote::NoKeyToReplace {
+                alias: alias.to_string(),
+            },
         ));
     };
     let old_public = keygen::public_key_of(&old_identity).map_err(|e| {
         progress.error(
             Step::Generate,
             RotationErrorKind::Local,
-            format!(
-                "the key that is being replaced cannot be read, so its line on the server \
-                 cannot be identified: {e}"
-            ),
+            StepNote::OldKeyUnreadable(e.to_string()),
         )
     })?;
 
@@ -661,6 +930,7 @@ pub fn rotate(
         AppendCredentials {
             passwords,
             passphrases,
+            legacy_algorithms: context.legacy_algorithms,
         },
         context.verifier,
         &new_key,
@@ -689,8 +959,7 @@ pub fn rotate(
     // the old one still works.
     let remove_result = if plan.remove_old && context.target.is_none() {
         StepResult::Skipped {
-            reason: "the host cannot be pointed at the new key, so the old key was kept"
-                .to_string(),
+            reason: StepNote::KeptWithoutBookmark,
         }
     } else if plan.remove_old {
         // The **same** connection as step 2: the file is read again, because
@@ -708,7 +977,7 @@ pub fn rotate(
         let wanted = authorized_keys::remove(&current, &old_public);
         if wanted == current {
             StepResult::Skipped {
-                reason: "the old key was not on the server".to_string(),
+                reason: StepNote::OldKeyNotOnServer,
             }
         } else {
             write_authorized_keys(
@@ -719,12 +988,12 @@ pub fn rotate(
                 progress.files_state,
             )?;
             StepResult::Done {
-                detail: "the old key was removed from the server's authorized_keys".to_string(),
+                detail: StepNote::OldKeyRemoved,
             }
         }
     } else {
         StepResult::Skipped {
-            reason: "the old key was to be kept".to_string(),
+            reason: StepNote::OldKeyToBeKept,
         }
     };
     // **The state follows what actually happened** and not what was asked for:
@@ -761,15 +1030,11 @@ pub fn rotate(
     // shared key is rotated one host at a time, and the hosts that are not
     // rotated yet still use the old one — on **their** servers, where it was
     // never removed.
-    let still_used_by = match context.target.as_ref() {
-        Some(target) => target.others_using(&old_identity).unwrap_or_default(),
-        None => Vec::new(),
-    };
-    let retired = if old_key_removed && still_used_by.is_empty() {
-        retire(&old_identity, &keygen::date_stamp())
-    } else {
-        None
-    };
+    let Retirement {
+        retired,
+        still_used_by,
+        kept_for,
+    } = retire_old_key(&old_identity, old_key_removed, context.target.as_deref());
     progress.files_state = if retired.is_some() {
         FilesState::OldKeyRetired
     } else if new_key.origin == KeyOrigin::Generated {
@@ -786,10 +1051,51 @@ pub fn rotate(
         retired_identity: retired,
         key_origin: new_key.origin,
         old_key_still_used_by: still_used_by,
+        old_key_kept_for: kept_for,
         steps: progress.steps,
         server_state: progress.server_state,
         files_state: progress.files_state,
     })
+}
+
+/// What became of the old private key file.
+struct Retirement {
+    retired: Option<PathBuf>,
+    still_used_by: Vec<String>,
+    kept_for: Option<KeyHold>,
+}
+
+/// Renames the old private key when it may be renamed.
+fn retire_old_key(
+    old_identity: &Path,
+    old_key_removed: bool,
+    target: Option<&dyn IdentityTarget>,
+) -> Retirement {
+    let (still_used_by, unread) = match target.map(|t| t.others_using(old_identity)) {
+        Some(Ok(users)) => (users, None),
+        Some(Err(problem)) => (Vec::new(), Some(KeyHold::Unreadable(problem))),
+        None => (Vec::new(), None),
+    };
+    // A key that stays on the server stays the key in use: nothing to explain.
+    let kept_for = if old_key_removed {
+        unread
+            .or_else(|| {
+                crate::key_scope::has_default_name(old_identity).then_some(KeyHold::DefaultName)
+            })
+            .or_else(|| target.and_then(|t| t.held_by(old_identity)))
+    } else {
+        None
+    };
+    let retired = if old_key_removed && still_used_by.is_empty() && kept_for.is_none() {
+        retire(old_identity, &keygen::date_stamp())
+    } else {
+        None
+    };
+    Retirement {
+        retired,
+        still_used_by,
+        kept_for,
+    }
 }
 
 /// The reason step 4 of an [`install`] gives.
@@ -839,11 +1145,10 @@ pub fn install(
             return Err(progress.error(
                 Step::Generate,
                 RotationErrorKind::Refused,
-                format!(
-                    "the host already has a private key ({}); a key is replaced with a \
-                     rotation, not an install: emt key rotate {alias}, or Rotate key...",
-                    current.display()
-                ),
+                StepNote::HostHasKey {
+                    current: current.clone(),
+                    alias: alias.to_string(),
+                },
             ));
         }
     }
@@ -870,6 +1175,7 @@ pub fn install(
         AppendCredentials {
             passwords,
             passphrases,
+            legacy_algorithms: context.legacy_algorithms,
         },
         context.verifier,
         &new_key,
@@ -885,7 +1191,7 @@ pub fn install(
     progress.record(
         Step::RemoveOld,
         StepResult::Skipped {
-            reason: INSTALL_SKIPS_REMOVAL.to_string(),
+            reason: StepNote::NoOldKeyToRemove,
         },
     );
 
@@ -903,6 +1209,7 @@ pub fn install(
         retired_identity: None,
         key_origin: new_key.origin,
         old_key_still_used_by: Vec::new(),
+        old_key_kept_for: None,
         steps: progress.steps,
         server_state: progress.server_state,
         files_state: progress.files_state,
@@ -929,18 +1236,14 @@ fn step_key(
                 return Err(progress.error(
                     Step::Generate,
                     RotationErrorKind::Refused,
-                    format!(
-                        "{} is the key the host already uses; choose another key, or `group` / \
-                         `host` for a new one",
-                        path.display()
-                    ),
+                    StepNote::ChosenKeyInUse(path.clone()),
                 ));
             }
             if !path.is_file() {
                 return Err(progress.error(
                     Step::Generate,
                     RotationErrorKind::Local,
-                    format!("the chosen key {} does not exist", path.display()),
+                    StepNote::ChosenKeyMissing(path.clone()),
                 ));
             }
             (Some((path.clone(), KeyOrigin::Chosen)), String::new())
@@ -973,17 +1276,17 @@ fn step_key(
                 progress.error(
                     Step::Generate,
                     RotationErrorKind::Local,
-                    format!(
-                        "the public half of {} cannot be read or derived: {e}",
-                        private_path.display()
-                    ),
+                    StepNote::PublicKeyUnreadable {
+                        path: private_path.clone(),
+                        problem: e.to_string(),
+                    },
                 )
             })?;
             let public_line = authorized_keys::line_of(&public_key).ok_or_else(|| {
                 progress.error(
                     Step::Generate,
                     RotationErrorKind::Local,
-                    format!("{} has no authorized_keys line", private_path.display()),
+                    StepNote::NoPublicLine(private_path.clone()),
                 )
             })?;
             let fingerprint_sha256 =
@@ -1014,20 +1317,15 @@ fn step_key(
             }
         }
     };
-    let whose = match &plan.key {
-        KeyTarget::Folder(folder) => format!("the key of the folder {folder}"),
-        KeyTarget::File(_) => "the chosen key".to_string(),
-        KeyTarget::Own => "a key of the host's own".to_string(),
-    };
     progress.record(
         Step::Generate,
         StepResult::Done {
-            detail: format!(
-                "{} {whose}: {} ({})",
-                new_key.origin.as_str(),
-                new_key.private_path.display(),
-                new_key.fingerprint_sha256
-            ),
+            detail: StepNote::KeyReady {
+                origin: new_key.origin,
+                whose: plan.key.clone(),
+                path: new_key.private_path.clone(),
+                fingerprint: new_key.fingerprint_sha256.clone(),
+            },
         },
     );
     Ok(new_key)
@@ -1050,6 +1348,8 @@ struct AppendCredentials {
     /// nobody is asked: a key that is encrypted then fails with a named
     /// error.
     passphrases: Option<Box<dyn emuterra_sshcore::PassphraseSource>>,
+    /// Whether the host is offered the legacy algorithms.
+    legacy_algorithms: bool,
 }
 
 fn step_append(
@@ -1068,6 +1368,7 @@ fn step_append(
         None,
         crate::connect::ConnectOptions {
             passphrases: credentials.passphrases,
+            legacy_algorithms: credentials.legacy_algorithms,
             ..Default::default()
         },
     )
@@ -1075,7 +1376,7 @@ fn step_append(
         progress.error(
             Step::Append,
             RotationErrorKind::Connect,
-            format!("the server could not be reached: {e}"),
+            StepNote::Unreachable(e.to_string()),
         )
     })?;
 
@@ -1090,7 +1391,7 @@ fn step_append(
     let wanted = authorized_keys::append(&current, &new_key.public_line);
     let result = if wanted == current {
         StepResult::Done {
-            detail: "the new key was already on the server".to_string(),
+            detail: StepNote::KeyAlreadyOnServer,
         }
     } else {
         write_authorized_keys(
@@ -1101,7 +1402,7 @@ fn step_append(
             progress.files_state,
         )?;
         StepResult::Done {
-            detail: "the new key was added to the server's authorized_keys".to_string(),
+            detail: StepNote::KeyAdded,
         }
     };
     progress.record(Step::Append, result);
@@ -1131,14 +1432,17 @@ fn step_verify(
         Box::new(emuterra_sshcore::NoPassword),
         (context.verifier)(&only_new),
         None,
-        crate::connect::ConnectOptions::default(),
+        crate::connect::ConnectOptions {
+            legacy_algorithms: context.legacy_algorithms,
+            ..Default::default()
+        },
     ) {
         Ok(session) => {
             drop(session);
             progress.record(
                 Step::Verify,
                 StepResult::Done {
-                    detail: "the new key authenticated on a second connection".to_string(),
+                    detail: StepNote::KeyAuthenticated,
                 },
             );
             Ok(())
@@ -1146,7 +1450,7 @@ fn step_verify(
         Err(e) => Err(progress.fail(
             Step::Verify,
             RotationErrorKind::Authentication,
-            format!("the new key did not authenticate: {e}"),
+            StepNote::NotAuthenticated(e.to_string()),
         )),
     }
 }
@@ -1159,14 +1463,18 @@ fn step_point_at(
 ) -> Result<(), RotationError> {
     let result = match context.target.as_mut() {
         None => StepResult::Skipped {
-            reason: "no bookmark was named, so the host was not pointed at the new key".to_string(),
+            reason: StepNote::NoBookmarkNamed,
         },
         Some(target) => match target.point_at(&new_key.private_path) {
             Ok(()) => StepResult::Done {
-                detail: format!("the host now uses {}", new_key.private_path.display()),
+                detail: StepNote::HostUses(new_key.private_path.clone()),
             },
             Err(detail) => {
-                return Err(progress.fail(Step::PointAt, RotationErrorKind::Bookmark, detail))
+                return Err(progress.fail(
+                    Step::PointAt,
+                    RotationErrorKind::Bookmark,
+                    detail.into(),
+                ))
             }
         },
     };
@@ -1203,7 +1511,7 @@ fn read_authorized_keys(
         RotationError::new(
             step,
             RotationErrorKind::Server,
-            format!("the server's authorized_keys could not be read: {e}"),
+            StepNote::ReadFailed(e.to_string()),
             server_state,
             files_state,
         )
@@ -1212,11 +1520,10 @@ fn read_authorized_keys(
         return Err(RotationError::new(
             step,
             RotationErrorKind::Server,
-            format!(
-                "the server's authorized_keys could not be read: the command exited with {}: {}",
-                read.status,
-                read.stderr.trim()
-            ),
+            StepNote::ReadExit {
+                status: read.status,
+                stderr: read.stderr.trim().to_string(),
+            },
             server_state,
             files_state,
         ));
@@ -1236,12 +1543,12 @@ fn write_authorized_keys(
     files_state: FilesState,
 ) -> Result<(), RotationError> {
     let write = session
-        .run(WRITE_AUTHORIZED_KEYS, content.as_bytes())
+        .run(WRITE_AUTHORIZED_KEYS, &write_input(content.as_bytes()))
         .map_err(|e| {
             RotationError::new(
                 step,
                 RotationErrorKind::Server,
-                format!("the server's authorized_keys could not be written: {e}"),
+                StepNote::WriteFailed(e.to_string()),
                 server_state,
                 files_state,
             )
@@ -1250,12 +1557,10 @@ fn write_authorized_keys(
         return Err(RotationError::new(
             step,
             RotationErrorKind::Server,
-            format!(
-                "the server's authorized_keys could not be written: the command exited with \
-                 {}: {}",
-                write.status,
-                write.stderr.trim()
-            ),
+            StepNote::WriteExit {
+                status: write.status,
+                stderr: write.stderr.trim().to_string(),
+            },
             server_state,
             files_state,
         ));
@@ -1331,4 +1636,178 @@ fn retire(identity: &Path, date: &str) -> Option<PathBuf> {
     let retired = identity.with_file_name(unique_stem(dir, &stem));
     std::fs::rename(identity, &retired).ok()?;
     Some(retired)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use emuterra_session::bookmarks::{Bookmark, BookmarkStore};
+
+    /// A directory with a key file, an ssh config of `config` and one bookmark,
+    /// `web-1`. `{key}` in `config` is the key's path.
+    fn retire_in(key_name: &str, config: Option<&str>) -> (tempfile::TempDir, Retirement, PathBuf) {
+        let dir = tempfile::tempdir().expect("a directory");
+        let key = dir.path().join(key_name);
+        std::fs::write(&key, "key").expect("the key");
+        let config_path = dir.path().join("config");
+        if let Some(config) = config {
+            let written = key.to_string_lossy().replace('\\', "/");
+            std::fs::write(&config_path, config.replace("{key}", &written)).expect("the config");
+        }
+        let store = BookmarkStore::with_settings(
+            dir.path().join("bookmarks.toml"),
+            dir.path().join("settings.toml"),
+        );
+        store
+            .upsert(Bookmark {
+                name: "web-1".to_string(),
+                ..Default::default()
+            })
+            .expect("the bookmark");
+        let target = BookmarkTarget::new(store, "web-1", &config_path);
+        let retirement = retire_old_key(&key, true, Some(&target));
+        (dir, retirement, key)
+    }
+
+    #[test]
+    fn a_key_the_ssh_config_names_keeps_its_name() {
+        for config in [
+            "Host web-1\n IdentityFile \"{key}\"\n",
+            "Host *\n IdentityFile \"{key}\"\n",
+            "IdentityFile \"{key}\"\n",
+            "Match host db\n IdentityFile \"{key}\"\n",
+        ] {
+            let (_dir, retirement, key) = retire_in("work_key", Some(config));
+            assert!(key.exists(), "renamed although named by: {config}");
+            assert!(retirement.retired.is_none());
+        }
+    }
+
+    #[test]
+    fn a_key_with_a_default_name_keeps_its_name() {
+        let (_dir, retirement, key) = retire_in("id_ed25519", None);
+        assert!(key.exists(), "a default identity file was renamed");
+        assert!(retirement.retired.is_none());
+    }
+
+    #[test]
+    fn a_key_a_folder_chose_keeps_its_name() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let key = dir.path().join("team_key");
+        std::fs::write(&key, "key").expect("the key");
+        let store = BookmarkStore::with_settings(
+            dir.path().join("bookmarks.toml"),
+            dir.path().join("settings.toml"),
+        );
+        store
+            .set_folder_key(
+                "WEB/EU",
+                Some(emuterra_session::bookmarks::FolderKey::File(
+                    key.to_string_lossy().into_owned(),
+                )),
+            )
+            .expect("the folder's key");
+        let target = BookmarkTarget::new(store, "web-1", &dir.path().join("config"));
+        let retirement = retire_old_key(&key, true, Some(&target));
+        assert!(key.exists(), "the folder's chosen key was renamed");
+        assert!(retirement.retired.is_none());
+        assert_eq!(
+            retirement.kept_for,
+            Some(KeyHold::FolderKey(vec!["WEB/EU".to_string()]))
+        );
+    }
+
+    #[test]
+    fn a_key_nothing_else_names_is_retired() {
+        let (_dir, retirement, key) =
+            retire_in("work_key", Some("Host web-1\n HostName 192.0.2.10\n"));
+        assert!(!key.exists());
+        assert!(retirement.retired.is_some());
+    }
+}
+
+#[cfg(test)]
+mod write_script_tests {
+    use std::path::Path;
+
+    use super::{write_input, WRITE_AUTHORIZED_KEYS};
+    use crate::remote_keys::test_sh;
+
+    const OLD: &[u8] = b"ssh-ed25519 AAAAold one\n";
+    const NEW: &[u8] = b"ssh-ed25519 AAAAold one\nssh-ed25519 AAAAnew two\n";
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .expect("the directory")
+            .map(|e| {
+                e.expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn complete_input_replaces_the_file() {
+        let Some(sh) = test_sh::find() else { return };
+        let home = tempfile::tempdir().expect("a home");
+        let ssh = home.path().join(".ssh");
+        for before in [None, Some(OLD)] {
+            if let Some(before) = before {
+                std::fs::write(ssh.join("authorized_keys"), before).expect("the old file");
+            }
+            let out = test_sh::run(&sh, home.path(), WRITE_AUTHORIZED_KEYS, &write_input(NEW));
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(std::fs::read(ssh.join("authorized_keys")).unwrap(), NEW);
+            assert_eq!(names(&ssh), ["authorized_keys"]);
+        }
+    }
+
+    #[test]
+    fn cut_input_leaves_the_old_file_and_no_temporary() {
+        let Some(sh) = test_sh::find() else { return };
+        let home = tempfile::tempdir().expect("a home");
+        let ssh = home.path().join(".ssh");
+        std::fs::create_dir(&ssh).expect("the directory");
+        std::fs::write(ssh.join("authorized_keys"), OLD).expect("the old file");
+        let input = write_input(NEW);
+        for kept in [0, 2, input.len() - NEW.len() + 10, input.len() - 1] {
+            let out = test_sh::run(&sh, home.path(), WRITE_AUTHORIZED_KEYS, &input[..kept]);
+            assert!(!out.status.success(), "{kept} bytes were accepted");
+            assert_eq!(std::fs::read(ssh.join("authorized_keys")).unwrap(), OLD);
+            assert_eq!(names(&ssh), ["authorized_keys"]);
+        }
+    }
+
+    #[test]
+    fn a_linked_file_stays_a_link_and_its_target_is_written() {
+        let Some(sh) = test_sh::find() else { return };
+        let home = tempfile::tempdir().expect("a home");
+        let made = test_sh::run(
+            &sh,
+            home.path(),
+            "cd \"$HOME\" && mkdir .ssh real && printf 'old\\n' > real/keys \\
+             && ln -s ../real/keys .ssh/middle && ln -s middle .ssh/authorized_keys \\
+             && [ -L .ssh/authorized_keys ]",
+            b"",
+        );
+        if !made.status.success() {
+            eprintln!("skipped: this shell cannot make links");
+            return;
+        }
+        let out = test_sh::run(&sh, home.path(), WRITE_AUTHORIZED_KEYS, &write_input(NEW));
+        assert!(out.status.success(), "{out:?}");
+        let still = test_sh::run(
+            &sh,
+            home.path(),
+            "[ -L \"$HOME/.ssh/authorized_keys\" ] && [ -L \"$HOME/.ssh/middle\" ]",
+            b"",
+        );
+        assert!(still.status.success(), "the link was replaced by a file");
+        assert_eq!(std::fs::read(home.path().join("real/keys")).unwrap(), NEW);
+        assert_eq!(names(&home.path().join("real")), ["keys"]);
+    }
 }

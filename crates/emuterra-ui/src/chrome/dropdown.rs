@@ -278,8 +278,14 @@ pub fn paint_popup_panel(c: &mut Chrome, cfg: &ChromeConfig, panel: &Band) {
     }
     let off = 2.0 * cfg.scale.max(1.0);
     c.rects.push(
-        Rect::solid(panel.x + off, panel.y + off, panel.w, panel.h, cfg.sunken)
-            .rounded(cfg.corner_radius),
+        Rect::solid(
+            panel.x + off,
+            panel.y + off,
+            panel.w,
+            panel.h,
+            crate::look::SHADOW,
+        )
+        .rounded(cfg.corner_radius),
     );
     c.rects.push(
         Rect::solid(panel.x, panel.y, panel.w, panel.h, cfg.surface_1)

@@ -437,7 +437,7 @@ impl TerminalApp {
             facts: facts.clone(),
             ..Default::default()
         };
-        state.checking = crate::update_panel::spawn_check(&facts);
+        state.checking = crate::update_panel::spawn_check(&facts, self.update_record());
         let modal = state.modal();
         self.update = Some(state);
         // The updater is a centred **pop-up** and not a tab. Every confirm
@@ -486,6 +486,12 @@ impl TerminalApp {
     /// over** and not out of a file: the window owns no settings, and a panel
     /// that re-read `settings.toml` on every opening would be a second source
     /// of truth.
+    fn update_record(&self) -> Option<std::path::PathBuf> {
+        self.state_paths
+            .as_ref()
+            .map(emuterra_session::Paths::update_check_file)
+    }
+
     pub fn update_facts(&self) -> crate::update_panel::UpdateFacts {
         let settings = &self.settings;
         let mut facts = crate::update_panel::UpdateFacts::unconfigured();
@@ -666,8 +672,7 @@ impl TerminalApp {
                     .parent()
                     .map(std::path::Path::to_path_buf)
                     .unwrap_or_default();
-                use crate::urls::FileOpener as _;
-                self.note = match crate::urls::SystemFileOpener.open_file(&dir) {
+                self.note = match self.file_opener.open_file(&dir) {
                     Ok(()) => String::new(),
                     Err(reason) => reason.to_string(),
                 };
@@ -823,7 +828,7 @@ impl TerminalApp {
             let worker = match self.update_starter.as_ref() {
                 Some(starter) => starter(&facts),
                 // The product's own door: the real fetch, on a thread of its own.
-                None => crate::update_panel::spawn_check(&facts),
+                None => crate::update_panel::spawn_check(&facts, self.update_record()),
             };
             let mut worker = Some(worker);
             if let Some(schedule) = self.update_schedule.as_mut() {
@@ -1134,11 +1139,20 @@ impl TerminalApp {
                 self.request_redraw();
                 true
             }
+            CommandsKey::First | CommandsKey::Last => {
+                if let Some(page) = self.commands_page.as_mut() {
+                    page.select_end(effect == CommandsKey::Last);
+                }
+                self.reveal_commands_row();
+                self.request_redraw();
+                true
+            }
             CommandsKey::PageUp | CommandsKey::PageDown => {
                 let visible = self.commands_visible_lines();
                 let step: isize = if effect == CommandsKey::PageUp { -1 } else { 1 };
                 if let Some(page) = self.commands_page.as_mut() {
                     page.scroll_by(step * visible.max(1) as isize);
+                    page.clamp_scroll(visible);
                 }
                 self.request_redraw();
                 true
@@ -1174,7 +1188,11 @@ impl TerminalApp {
         let env = match self.shell_env.clone() {
             Some(env) => env,
             None => {
-                let Some(home) = emuterra_sshconf::home_dir() else {
+                let home = self
+                    .state_paths
+                    .as_ref()
+                    .and_then(|_| emuterra_sshconf::home_dir());
+                let Some(home) = home else {
                     self.note = tr!("status.no-home-directory");
                     return false;
                 };
@@ -1619,6 +1637,7 @@ impl TerminalApp {
                 };
                 if let Some(page) = self.diagnostics.as_mut() {
                     page.scroll_by(step * visible.max(1) as isize);
+                    page.clamp_scroll(visible);
                 }
                 self.request_redraw();
                 true

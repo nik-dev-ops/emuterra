@@ -22,7 +22,7 @@ $oldEnv = @{}
 foreach ($name in @('USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOME', 'HOMEDRIVE', 'HOMEPATH', 'TEMP', 'TMP')) {
     $oldEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
-$profile = Join-Path ([IO.Path]::GetTempPath()) 'emuterra-window-capture'
+$profile = Join-Path ([IO.Path]::GetTempPath()) ("emuterra-window-capture-" + [guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $profile) { throw "throwaway profile already exists: $profile" }
 [void](New-Item -ItemType Directory -Path $profile)
 $env:USERPROFILE = $profile

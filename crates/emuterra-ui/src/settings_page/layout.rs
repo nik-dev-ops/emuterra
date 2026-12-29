@@ -968,11 +968,11 @@ pub(super) fn page_nav(
     // the content's room — and at 800×600, where the page has little, that is
     // what decides it.
     let nav_wanted = accent_w + pad + icon_edge + gap + widest + pad;
-    let nav_max = (band.w - 2.0 * pad - SETTINGS_CONTENT_MIN_W).max(0.0);
+    let nav_max = (band.w - 2.0 * pad - SETTINGS_CONTENT_MIN_W * cfg.scale).max(0.0);
     // A narrow page collapses the menu to **icons only**:
     // the names are the heading's and the tooltip's, and the controls keep the
     // room the named menu would have taken.
-    let icons_only = band.w < SIDE_MENU_ICON_BELOW_W;
+    let icons_only = band.w < SIDE_MENU_ICON_BELOW_W * cfg.scale;
     let nav_w = if icons_only {
         on_grid(
             (accent_w + pad + icon_edge + pad)
@@ -983,7 +983,10 @@ pub(super) fn page_nav(
     } else {
         on_grid(
             nav_wanted
-                .clamp(SIDE_MENU_MIN_W.min(nav_max), SIDE_MENU_MAX_W)
+                .clamp(
+                    (SIDE_MENU_MIN_W * cfg.scale).min(nav_max),
+                    SIDE_MENU_MAX_W * cfg.scale,
+                )
                 .min(band.w * 0.5),
             cfg,
         )

@@ -177,6 +177,7 @@ impl TerminalApp {
         // lists' height.
         self.image_config = crate::images::ImageConfig::from_settings(settings);
         crate::modal::install_list_rows(settings);
+        self.follow_keygen_type();
         self
     }
 
@@ -680,6 +681,19 @@ impl TerminalApp {
             PageWidget::Combo | PageWidget::FontSelect => self.toggle_select_popup(row.key),
             PageWidget::Field => {
                 let opened = self.settings_page.begin_edit(&settings);
+                if opened && crate::settings_page::is_colour_key(row.key) && !row.is_modified() {
+                    let drawn = crate::settings_page::effective_colour_hex(
+                        &self.chrome,
+                        &self.settings,
+                        row.key,
+                        row.value(),
+                    );
+                    if let Some(edit) = self.settings_page.edit.as_mut() {
+                        edit.field = crate::field::Field::with_text(&drawn);
+                        edit.field.select_all();
+                        edit.shown = Some(drawn);
+                    }
+                }
                 // **Arming** (armed by
                 // clicking the shortcut field): a row whose key the binding
                 // table knows opens its edit **with the capture listening** —
@@ -898,6 +912,9 @@ impl TerminalApp {
         } else {
             edit.field.value().to_string()
         };
+        if edit.shown.as_deref() == Some(text.as_str()) {
+            return;
+        }
         self.settings_page.edit_row(edit.key, &text, &edit.current);
     }
 
@@ -2037,6 +2054,9 @@ impl TerminalApp {
         }
         if any(&|k| k.starts_with("images.")) {
             self.image_config = crate::images::ImageConfig::from_settings(&self.settings);
+        }
+        if keys.contains(&"ssh.keygen_type") {
+            self.follow_keygen_type();
         }
         if keys.contains(&"ui.dialog_list_rows") {
             crate::modal::install_list_rows(&self.settings);

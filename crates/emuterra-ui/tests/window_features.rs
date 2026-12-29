@@ -775,7 +775,7 @@ fn what_the_status_strip_says_about_a_search_is_a_function_of_the_answer() {
     );
     assert_eq!(
         search_note("err", None, 5000),
-        "no match for \"err\" in the last 5000 rows — the search found nothing in \
+        "no match for \"err\" in the last 5000 rows. The search found nothing in \
          the rows it read; Esc clears the search; a shorter word finds more."
     );
     assert_eq!(

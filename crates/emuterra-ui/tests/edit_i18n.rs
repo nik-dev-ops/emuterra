@@ -159,3 +159,235 @@ fn every_kind_of_the_core_editor_fault_has_a_serbian_row() {
         );
     }
 }
+
+/// The rotation panel words its step names, both states and the key's origin in
+/// the window's language, not as the core's English identifiers and sentences.
+#[test]
+fn a_serbian_rotation_panel_carries_none_of_the_cores_english() {
+    use emuterra_core::rotate::{
+        FilesState, KeyOrigin, RotationError, RotationErrorKind, RotationReport, ServerState, Step,
+    };
+    use emuterra_ui::rotate_dialog::{RotationEvent, RotationState};
+
+    speak_serbian();
+    let steps = [
+        Step::Generate,
+        Step::Append,
+        Step::Verify,
+        Step::RemoveOld,
+        Step::PointAt,
+    ];
+    let panel = |finished| {
+        let mut state = RotationState::new("web-1");
+        state.record(RotationEvent::Finished(Box::new(finished)));
+        let mut text: Vec<String> = state
+            .modal()
+            .rows
+            .iter()
+            .flat_map(|row| match row {
+                emuterra_ui::modal::ModalRow::Disclosure { content, .. } => content.clone(),
+                other => vec![other.text()],
+            })
+            .collect();
+        text.extend(state.failure_text());
+        text.join("\n")
+    };
+    let check = |text: &str, english: &[&str]| {
+        for word in english {
+            assert!(
+                !text.contains(word),
+                "`{word}` in the Serbian panel:\n{text}"
+            );
+        }
+    };
+    let names: Vec<&str> = steps.iter().map(|s| s.as_str()).collect();
+
+    for (server, files, origin) in [
+        (
+            ServerState::Unknown,
+            FilesState::Untouched,
+            KeyOrigin::Generated,
+        ),
+        (
+            ServerState::Neither,
+            FilesState::NewKeyWritten,
+            KeyOrigin::Reused,
+        ),
+        (
+            ServerState::OldKeyOnly,
+            FilesState::OldKeyRetired,
+            KeyOrigin::Chosen,
+        ),
+        (
+            ServerState::BothKeys,
+            FilesState::Untouched,
+            KeyOrigin::Generated,
+        ),
+        (
+            ServerState::NewKeyOnly,
+            FilesState::Untouched,
+            KeyOrigin::Generated,
+        ),
+        (
+            ServerState::NewKeyBesidePassword,
+            FilesState::Untouched,
+            KeyOrigin::Generated,
+        ),
+    ] {
+        let failed = panel(Err(RotationError {
+            step: Step::RemoveOld,
+            kind: RotationErrorKind::Server,
+            detail: "x".into(),
+            server_state: server,
+            files_state: files,
+        }));
+        check(&failed, &names);
+        if server == ServerState::Neither {
+            assert!(
+                failed.contains("ne sadrži nijedan od dva ključa"),
+                "{failed}"
+            );
+        }
+        if server == ServerState::Unknown {
+            assert!(failed.contains("na serveru nije pročitan"), "{failed}");
+        }
+        check(&failed, &[server.as_str(), files.as_str()]);
+        let done = panel(Ok(RotationReport {
+            alias: "web-1".to_string(),
+            new_identity: PathBuf::from("/k/new"),
+            public_line: String::new(),
+            fingerprint_sha256: String::new(),
+            retired_identity: None,
+            key_origin: origin,
+            old_key_still_used_by: Vec::new(),
+            old_key_kept_for: None,
+            steps: Vec::new(),
+            server_state: server,
+            files_state: files,
+        }));
+        check(&done, &names);
+        check(&done, &[server.as_str(), origin.as_str()]);
+    }
+}
+
+/// What each step did, or why it did not run, is worded by the window too.
+#[test]
+fn a_serbian_panel_carries_no_english_step_sentence() {
+    use emuterra_core::rotate::{
+        FilesState, KeyOrigin, KeyTarget, RotationError, RotationErrorKind, ServerState, Step,
+        StepNote, StepResult,
+    };
+    use emuterra_ui::rotate_dialog::{RotationEvent, RotationState};
+
+    speak_serbian();
+    let path = PathBuf::from("/k/new");
+    let ready = |origin, whose| StepNote::KeyReady {
+        origin,
+        whose,
+        path: path.clone(),
+        fingerprint: "SHA256:abc".to_string(),
+    };
+    let x = || "x".to_string();
+    let notes = [
+        ready(KeyOrigin::Generated, KeyTarget::Own),
+        ready(KeyOrigin::Reused, KeyTarget::Folder("WEB".to_string())),
+        ready(KeyOrigin::Chosen, KeyTarget::File(path.clone())),
+        StepNote::KeyAlreadyOnServer,
+        StepNote::KeyAdded,
+        StepNote::KeyAuthenticated,
+        StepNote::KeptWithoutBookmark,
+        StepNote::OldKeyNotOnServer,
+        StepNote::OldKeyRemoved,
+        StepNote::OldKeyToBeKept,
+        StepNote::NoOldKeyToRemove,
+        StepNote::NoBookmarkNamed,
+        StepNote::HostUses(path.clone()),
+        StepNote::NoKeyToReplace { alias: x() },
+        StepNote::OldKeyUnreadable(x()),
+        StepNote::HostHasKey {
+            current: path.clone(),
+            alias: x(),
+        },
+        StepNote::ChosenKeyInUse(path.clone()),
+        StepNote::ChosenKeyMissing(path.clone()),
+        StepNote::PublicKeyUnreadable {
+            path: path.clone(),
+            problem: x(),
+        },
+        StepNote::NoPublicLine(path.clone()),
+        StepNote::Unreachable(x()),
+        StepNote::NotAuthenticated(x()),
+        StepNote::ReadFailed(x()),
+        StepNote::ReadExit {
+            status: 1,
+            stderr: x(),
+        },
+        StepNote::WriteFailed(x()),
+        StepNote::WriteExit {
+            status: 1,
+            stderr: x(),
+        },
+    ];
+    // Every run of three words of the English sentence.
+    let english = |note: &StepNote| -> Vec<String> {
+        // Command lines and their words are the same in every language.
+        let mut sentence = note.to_string();
+        for command in ["emt key install x", "emt key rotate x", "`group` / `host`"] {
+            sentence = sentence.replace(command, "|");
+        }
+        sentence
+            .split('|')
+            .flat_map(|part| {
+                let words: Vec<&str> = part.split_whitespace().collect();
+                words.windows(3).map(|w| w.join(" ")).collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    for note in &notes {
+        let results = [
+            StepResult::Done {
+                detail: note.clone(),
+            },
+            StepResult::Skipped {
+                reason: note.clone(),
+            },
+            StepResult::Failed {
+                detail: note.clone(),
+            },
+        ];
+        let mut panels = Vec::new();
+        for result in results {
+            let mut state = RotationState::new("web-1");
+            state.record(RotationEvent::Step {
+                step: Step::Generate,
+                result,
+            });
+            panels.push(state);
+        }
+        let mut failed = RotationState::new("web-1");
+        failed.record(RotationEvent::Finished(Box::new(Err(RotationError {
+            step: Step::Append,
+            kind: RotationErrorKind::Server,
+            detail: note.clone(),
+            server_state: ServerState::Unknown,
+            files_state: FilesState::Untouched,
+        }))));
+        panels.push(failed);
+        for state in panels {
+            let mut text: Vec<String> = state
+                .modal()
+                .rows
+                .iter()
+                .flat_map(|row| match row {
+                    emuterra_ui::modal::ModalRow::Disclosure { content, .. } => content.clone(),
+                    other => vec![other.text()],
+                })
+                .collect();
+            text.extend(state.failure_text());
+            let text = text.join("\n");
+            for phrase in english(note) {
+                assert!(!text.contains(&phrase), "`{phrase}` in:\n{text}");
+            }
+        }
+    }
+}

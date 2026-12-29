@@ -998,3 +998,18 @@ fn every_panel_state_keeps_to_the_type_roles_and_the_edges() {
         problems.join("\n")
     );
 }
+
+/// The picture of the session editor has the product's title.
+#[test]
+fn the_sheet_picture_names_its_session() {
+    let mut app = a_window();
+    assert_eq!(
+        app.apply_panel_demo_state("panel-sheet-config-basic"),
+        Some(true)
+    );
+    assert!(
+        app.modal_title().ends_with("— cfg-web-1") || app.modal_title().ends_with("— web-1"),
+        "{:?}",
+        app.modal_title()
+    );
+}

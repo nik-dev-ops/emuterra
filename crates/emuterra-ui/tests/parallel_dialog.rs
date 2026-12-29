@@ -914,3 +914,121 @@ fn retry_runs_every_failed_row() {
     wait(&mut app);
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 4);
 }
+
+/// A runner whose host needs the vault: it asks through the window's bridge
+/// and answers when the question is answered.
+struct VaultRunner(emuterra_ui::prompt::PromptBridge);
+
+impl emuterra_ui::parallel_dialog::HostRunner for VaultRunner {
+    fn run(
+        &self,
+        _request: TaskRequest,
+        sink: &mut dyn OutputSink,
+        _cancel: &dyn CancelSignal,
+    ) -> Result<u32, RunError> {
+        self.0.ask(emuterra_ui::prompt::PromptRequest::VaultUnlock {
+            path: "vault".to_string(),
+            create: false,
+            last_error: None,
+            reason: None,
+        });
+        sink.stdout(b"done");
+        Ok(0)
+    }
+}
+
+/// A run that needs the vault asks over its own panel, and the panel is back.
+#[test]
+fn a_run_asks_over_its_own_panel() {
+    let channel = emuterra_ui::prompt::prompt_channel();
+    let bridge = channel.0.clone();
+    let mut app = an_app_without_a_runner()
+        .with_prompt_channel(channel)
+        .on_parallel_runner(Arc::new(VaultRunner(bridge)));
+    open_and_fill(&mut app, "web-1", "uptime");
+    let run = the_run_ordinal(&app);
+    app.modal_button_press(run);
+    let panel = app.modal_title().to_string();
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while app.open_prompt_id().is_none() {
+        assert!(Instant::now() < deadline, "no question was shown");
+        app.tick();
+        std::thread::yield_now();
+    }
+    app.window_press(named(winit::keyboard::NamedKey::Escape));
+    app.tick();
+
+    assert_eq!(app.open_prompt_id(), None, "Esc answered the question");
+    assert_eq!(app.modal_title(), panel, "the run panel is back");
+    assert!(app.parallel_dialog_is_open());
+    while !modal_text(&app).contains("web-1") {
+        assert!(Instant::now() < deadline, "the run did not finish");
+        app.tick();
+        std::thread::yield_now();
+    }
+}
+
+/// Closing a running panel keeps the run: its end is said, and opening the
+/// dialog again shows it.
+#[test]
+fn a_closed_run_is_kept_and_its_end_is_said() {
+    let mut app = an_app(Arc::new(FakeRunner::slow(
+        Duration::from_millis(200),
+        "done",
+    )));
+    open_and_fill(&mut app, "web-1", "uptime");
+    let run = the_run_ordinal(&app);
+    app.modal_button_press(run);
+    app.press(named(winit::keyboard::NamedKey::Escape));
+    assert!(!app.modal_is_open(), "Esc closed the panel");
+
+    assert!(app.open_parallel_dialog());
+    assert!(
+        modal_text(&app).contains("Cancel run"),
+        "the running run is shown again: {}",
+        modal_text(&app)
+    );
+    app.press(named(winit::keyboard::NamedKey::Escape));
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !app.notices().iter().any(|n| n.text.contains("1 succeeded")) {
+        assert!(Instant::now() < deadline, "no notice said the outcome");
+        app.tick();
+        std::thread::yield_now();
+    }
+    assert!(app.open_parallel_dialog());
+    assert!(modal_text(&app).contains("web-1"), "{}", modal_text(&app));
+}
+
+/// The second *Run* counts only for the hosts and command that were asked
+/// about.
+#[test]
+fn a_changed_run_is_asked_about_again() {
+    use emuterra_ui::parallel_dialog::{ParallelDialog, COMMAND_FIELD, HOSTS_FIELD};
+    let mut settings = emuterra_session::Settings::default();
+    settings
+        .set("parallel.confirm_above", "0")
+        .expect("the setting");
+    let candidates = facts()
+        .into_iter()
+        .map(emuterra_parallel::Candidate::closed)
+        .collect();
+    let mut dialog = ParallelDialog::new(
+        emuterra_ui::parallel_panel::ParallelForm::from_settings(&settings),
+        emuterra_parallel::Hosts::new(candidates, 10),
+    );
+    let fill = |dialog: &mut ParallelDialog, hosts: &str, command: &str| {
+        dialog.apply(&[
+            (HOSTS_FIELD.to_string(), hosts.to_string()),
+            (COMMAND_FIELD.to_string(), command.to_string()),
+        ]);
+    };
+    fill(&mut dialog, "web-1", "uptime");
+    assert!(!dialog.confirm(), "the first Run asks");
+    assert!(dialog.confirm(), "the second goes ahead");
+    fill(&mut dialog, "web-1", "reboot");
+    assert!(!dialog.confirm(), "another command is asked about");
+    fill(&mut dialog, "web-1 db-1", "reboot");
+    assert!(!dialog.confirm(), "other hosts are asked about");
+}

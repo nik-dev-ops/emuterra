@@ -64,6 +64,14 @@ pub enum SftpRequest {
         /// The path of the copy.
         dst: String,
     },
+    /// Remove the originals of a move that arrived in full; the answer comes
+    /// through [`SftpWorker::drain_moves`].
+    RemoveMoved {
+        /// The originals.
+        originals: Vec<String>,
+        /// What was copied, by path.
+        copied: emuterra_core::sftp::Copied,
+    },
     /// Remove a file or a directory — the window's *delete* panel.
     Remove {
         /// The path to remove.
@@ -223,6 +231,9 @@ pub struct SftpWorker {
     requests: Sender<SftpRequest>,
     /// The answers, back from the thread.
     events: Receiver<SftpEvent>,
+    /// What a move's originals left behind, apart from the listing's answers
+    /// so that a browser that is not showing can be asked for it.
+    moves: Receiver<Vec<emuterra_core::sftp::MoveLeft>>,
     /// The thread handle. Shutdown drops it without joining so an unanswered
     /// request cannot block the window's event loop.
     thread: Option<std::thread::JoinHandle<()>>,
@@ -252,6 +263,7 @@ impl SftpWorker {
         let cancel = lister.cancellation_handle();
         let (requests, to_worker) = channel::<SftpRequest>();
         let (from_worker, events) = channel::<SftpEvent>();
+        let (moved, moves) = channel();
         let thread = std::thread::Builder::new()
             .name("emuterra-sftp".to_string())
             .spawn(move || {
@@ -332,6 +344,17 @@ impl SftpWorker {
                                 break;
                             }
                         }
+                        SftpRequest::RemoveMoved { originals, copied } => {
+                            let left = originals
+                                .iter()
+                                .flat_map(|path| {
+                                    emuterra_core::sftp::remove_moved(&mut lister, path, &copied)
+                                })
+                                .collect();
+                            if moved.send(left).is_err() {
+                                break;
+                            }
+                        }
                         SftpRequest::Remove { path, directory } => {
                             // A folder goes with everything in it: SFTP has no
                             // recursive remove, so the walk is the core's.
@@ -407,6 +430,7 @@ impl SftpWorker {
         SftpWorker {
             requests,
             events,
+            moves,
             thread,
             cancel,
         }
@@ -470,6 +494,17 @@ impl SftpWorker {
     }
 
     /// Removes an entry on the server.
+    pub fn remove_moved(
+        &self,
+        originals: Vec<String>,
+        copied: emuterra_core::sftp::Copied,
+    ) -> bool {
+        self.requests
+            .send(SftpRequest::RemoveMoved { originals, copied })
+            .is_ok()
+    }
+
+    /// Asks for the removal of a file or a folder.
     pub fn remove(&self, path: &str, directory: bool) -> bool {
         self.requests
             .send(SftpRequest::Remove {
@@ -513,6 +548,11 @@ impl SftpWorker {
     /// The window drains the channel each frame, so a listing that arrived
     /// while the window was drawing is applied to the next frame — and the
     /// drain is **not** a wait: a frame must never block on a network.
+    pub fn drain_moves(&mut self) -> Vec<Vec<emuterra_core::sftp::MoveLeft>> {
+        self.moves.try_iter().collect()
+    }
+
+    /// Takes every answer that has arrived.
     pub fn drain(&mut self) -> Vec<SftpEvent> {
         let mut events = Vec::new();
         while let Ok(event) = self.events.try_recv() {

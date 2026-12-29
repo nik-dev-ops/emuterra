@@ -157,9 +157,11 @@ pub use emuterra_sshcore::sync_session::{SessionChannels, SyncSession};
 
 mod helpers;
 mod runner;
+mod stops;
 mod verify;
 pub use self::helpers::*;
 pub use self::runner::*;
+pub use self::stops::TransferStops;
 use self::verify::*;
 
 /// The remote side a command opened by the mode (`sftp.mode`).
@@ -196,6 +198,7 @@ pub fn open_remote(
     host_key: Arc<dyn emuterra_sshcore::HostKeyVerifier>,
     settings: &Settings,
     mode: crate::scp::SftpMode,
+    legacy_algorithms: bool,
 ) -> Result<RemoteWay, TransferError> {
     let session = crate::connect::connect_exec(
         resolved,
@@ -206,6 +209,7 @@ pub fn open_remote(
         // method is tried, as the window does (`connect.rs::identity_files_for`).
         crate::connect::ConnectOptions {
             missing_identity_is_fatal: false,
+            legacy_algorithms,
             ..crate::connect::ConnectOptions::default()
         },
     )
@@ -261,6 +265,7 @@ pub fn open_remote_sudo(
     settings: &Settings,
     store: Option<&dyn emuterra_secrets::SecretStore>,
     asker: &dyn crate::sftp_sudo::SudoAsker,
+    legacy_algorithms: bool,
 ) -> Result<RemoteWay, TransferError> {
     use crate::sftp_sudo as sudo;
     let session = crate::connect::connect_exec(
@@ -270,6 +275,7 @@ pub fn open_remote_sudo(
         None,
         crate::connect::ConnectOptions {
             missing_identity_is_fatal: false,
+            legacy_algorithms,
             ..crate::connect::ConnectOptions::default()
         },
     )
@@ -452,6 +458,20 @@ pub struct VerificationReport {
     pub detail: Option<String>,
 }
 
+/// A file that arrived: where it was read from and written to, and what the
+/// source was when it was queued. A move checks its originals against this.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopiedFile {
+    /// The path on this machine.
+    pub local: PathBuf,
+    /// The path on the server.
+    pub remote: String,
+    /// The size of the source.
+    pub size: u64,
+    /// The modification time of the source, in seconds; `0` when unknown.
+    pub mtime: u64,
+}
+
 /// What one file ended as.
 #[derive(Debug, Clone)]
 pub struct FileReport {
@@ -474,14 +494,43 @@ pub struct TransferReport {
     pub files: Vec<FileReport>,
     /// The sentences the backend and the verifier had to say.
     pub notes: Vec<String>,
+    /// The folders that were asked for and not copied at all.
+    pub refused_trees: Vec<RefusedTree>,
+}
+
+/// A folder that was not copied in full: what its destination holds could not
+/// be listed, so the conflict rule could not be kept, or a part of its source
+/// could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedTree {
+    /// The destination, as a person reads it.
+    pub destination: String,
+    /// Why — the system's or the server's words.
+    pub reason: String,
+    /// Whether it is the source that could not be read; the readable part is
+    /// then copied.
+    pub source_unread: bool,
+}
+
+impl RefusedTree {
+    /// The catalogue key of the sentence that says this.
+    pub fn message_key(&self) -> &'static str {
+        if self.source_unread {
+            "fault.transfer.folder-incomplete"
+        } else {
+            "fault.transfer.folder-refused"
+        }
+    }
 }
 
 impl TransferReport {
-    /// Whether every file is done.
+    /// Whether every file is done and no folder was refused.
     pub fn all_done(&self) -> bool {
-        self.files
-            .iter()
-            .all(|file| matches!(file.outcome, Outcome::Done))
+        self.refused_trees.is_empty()
+            && self
+                .files
+                .iter()
+                .all(|file| matches!(file.outcome, Outcome::Done))
     }
 
     /// The files that did not make it.

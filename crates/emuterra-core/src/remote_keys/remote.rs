@@ -303,6 +303,7 @@ const WRITE_SCRIPT: &str = r#"set -e
 IFS= read -r p
 IFS= read -r r
 IFS= read -r o
+IFS= read -r n
 d=${p%/*}
 if [ -L "$d" ] || [ -L "$p" ]; then exit 22; fi
 umask 077
@@ -314,11 +315,19 @@ fi
 t="$p.emuterra-tmp-$r"
 trap 'rm -f -- "$t"' EXIT
 cat > "$t"
+[ $(wc -c < "$t") -eq "$n" ] || { echo "the new file arrived incomplete; the old one is kept" >&2; exit 24; }
 chmod 600 -- "$t"
 if [ "$o" != - ]; then chown "$o" -- "$t"; fi
 mv -f -- "$t" "$p"
 trap - EXIT
 "#;
+
+/// What [`WRITE_SCRIPT`] takes on its standard input.
+fn write_input(path: &str, suffix: &str, owner: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut input = format!("{path}\n{suffix}\n{owner}\n{}\n", bytes.len()).into_bytes();
+    input.extend_from_slice(bytes);
+    input
+}
 
 const RESTORE_SCRIPT: &str = r#"set -e
 IFS= read -r p
@@ -335,7 +344,7 @@ mv -f -- "$t" "$p"
 trap - EXIT
 "#;
 
-const REMOVE_CREATED_SCRIPT: &str = r#"IFS= read -r p
+const REMOVE_CREATED_SCRIPT: &str = r#"IFS= read -r p || exit 64
 rm -f -- "$p"
 "#;
 
@@ -562,8 +571,7 @@ pub fn apply_edit(
 
     // ── Write ──────────────────────────────────────────────────────────────
     let suffix = random_hex();
-    let mut stdin = format!("{path}\n{suffix}\n{owner}\n").into_bytes();
-    stdin.extend_from_slice(&edit.new_bytes);
+    let stdin = write_input(path, &suffix, &owner, &edit.new_bytes);
     match shell.exec(WRITE_SCRIPT, &stdin) {
         Err(e) => {
             return Err(RemoteKeysError::new(
@@ -1243,5 +1251,30 @@ mod tests {
             .permission_issues
             .iter()
             .any(|i| i.kind == PermissionIssueKind::WritableByOthers { mode: 664 }));
+    }
+}
+
+#[cfg(test)]
+mod write_script_tests {
+    use super::{write_input, WRITE_SCRIPT};
+    use crate::remote_keys::test_sh;
+
+    #[test]
+    fn cut_input_leaves_the_old_file_and_no_temporary() {
+        let Some(sh) = test_sh::find() else { return };
+        let home = tempfile::tempdir().expect("a home");
+        let file = home.path().join("authorized_keys");
+        std::fs::write(&file, b"old\n").expect("the old file");
+        let new = b"first line\nsecond line\n";
+        let input = write_input(&test_sh::posix(&file), "0a0b0c0d", "-", new);
+        for kept in [input.len() - 1, input.len() - new.len() + 4] {
+            let out = test_sh::run(&sh, home.path(), WRITE_SCRIPT, &input[..kept]);
+            assert!(!out.status.success(), "{kept} bytes were accepted");
+            assert_eq!(std::fs::read(&file).unwrap(), b"old\n");
+            assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 1);
+        }
+        let out = test_sh::run(&sh, home.path(), WRITE_SCRIPT, &input);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(std::fs::read(&file).unwrap(), new);
     }
 }

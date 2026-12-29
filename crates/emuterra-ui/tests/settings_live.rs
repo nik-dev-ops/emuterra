@@ -228,3 +228,36 @@ fn ssh_connection_settings_follow_a_write() {
         1_048_576
     );
 }
+
+#[test]
+fn the_new_key_dialog_starts_on_the_kind_the_setting_names() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let defaults = emuterra_ui::keygen_dialog::Defaults {
+        path: dir.path().join("id_ed25519").to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    let mut settings = emuterra_session::Settings::default();
+    settings.set("ssh.keygen_type", "rsa-4096").unwrap();
+    // The setting the window starts with.
+    let mut app = a_window(dir.path())
+        .with_keygen_defaults(defaults)
+        .with_settings(&settings);
+    let dialog = |app: &mut TerminalApp| {
+        assert!(app.open_keygen_dialog());
+        app.modal_lines().join("\n")
+    };
+    let said = dialog(&mut app);
+    assert!(said.contains("rsa-4096"), "{said}");
+    assert!(
+        said.contains("id_rsa-4096"),
+        "the file does not fit: {said}"
+    );
+    // A change while the window runs.
+    assert!(app.apply_setting("ssh.keygen_type", "ecdsa-p256"));
+    let said = dialog(&mut app);
+    assert!(said.contains("ecdsa-p256"), "{said}");
+    assert!(
+        said.contains("id_ecdsa-p256"),
+        "the file does not fit: {said}"
+    );
+}

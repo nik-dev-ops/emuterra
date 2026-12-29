@@ -465,18 +465,18 @@ pub use files_page::{
     command_disabled_reason, command_text, command_word, conflict_answer_label, ellipsize_name,
     ellipsize_path_keep_name, ellipsize_start, files_float_layout, files_page_columns,
     files_page_layout, files_pane_more_menu, files_pane_toolbar, files_queue_button_label,
-    page_close_band, page_close_label, paint_page_close, path_box_arrow, path_box_icon,
-    path_box_text, plan_toolbar, queue_action_side, queue_actions_width, queue_cell_lead,
-    queue_cells, queue_col_mins, queue_column_widths, queue_floor_mins, queue_progress_gap,
-    queue_state_word_width, queue_visible_rows, queue_widths_from_map, queue_widths_to_map,
-    row_action_icon, row_action_set, sftp_column_bands, sftp_column_floors, sftp_float_layout,
-    sftp_pane_layout, sftp_pane_layout_for, sftp_path_field, sftp_path_inset, sftp_row_text,
-    sftp_tool_icon_px, sftp_toolbar_height, FilesAnswers, FilesPageLayout, FilesPageTool,
-    FilesPageView, QueueCells, SftpColumnView, SftpPaneLayout, SftpPaneView, SftpPathView,
-    SftpRows, SftpTool, SftpToolState, ToolbarPlan, COMMAND_BAR, COMMAND_BAR_RIGHT_FROM,
-    FILES_ANSWER_KEYS, FILES_PAGE_TOOLS, FILES_PAGE_TOOL_GROUP_ENDS, FILES_QUEUE_BUTTONS,
-    FILES_QUEUE_BUTTON_ICONS, FILES_QUEUE_BUTTON_KEYS, QUEUE_COL_KEYS, QUEUE_COL_TITLES,
-    SFTP_TOOLS, SFTP_TOOL_GROUPS,
+    files_queue_fit, page_close_band, page_close_label, paint_page_close, path_box_arrow,
+    path_box_icon, path_box_text, plan_toolbar, queue_action_side, queue_actions_width,
+    queue_cell_lead, queue_cells, queue_col_mins, queue_column_widths, queue_floor_mins,
+    queue_progress_gap, queue_state_word_width, queue_visible_rows, queue_widths_from_map,
+    queue_widths_to_map, row_action_icon, row_action_set, sftp_column_bands, sftp_column_floors,
+    sftp_float_layout, sftp_pane_layout, sftp_pane_layout_for, sftp_path_field, sftp_path_inset,
+    sftp_row_text, sftp_tool_icon_px, sftp_toolbar_height, FilesAnswers, FilesPageLayout,
+    FilesPageTool, FilesPageView, QueueCells, SftpColumnView, SftpPaneLayout, SftpPaneView,
+    SftpPathView, SftpRows, SftpTool, SftpToolState, ToolbarPlan, COMMAND_BAR,
+    COMMAND_BAR_RIGHT_FROM, FILES_ANSWER_KEYS, FILES_PAGE_TOOLS, FILES_PAGE_TOOL_GROUP_ENDS,
+    FILES_QUEUE_BUTTONS, FILES_QUEUE_BUTTON_ICONS, FILES_QUEUE_BUTTON_KEYS, QUEUE_COL_KEYS,
+    QUEUE_COL_TITLES, SFTP_TOOLS, SFTP_TOOL_GROUPS,
 };
 /// [`paint_file_selection`] for the tests.
 #[doc(hidden)]
@@ -549,9 +549,9 @@ use modal_draw::{
 };
 pub(crate) use modal_draw::{paint_check_box, paint_chevron, paint_field_plate};
 pub(crate) use pages::{
-    commands_page_hits, diagnostics_page_hits, form_page_hits, help_page_hits, hosts_page_hits,
-    keybindings_page_hits, paint_commands_page, paint_diagnostics_page, paint_help_page,
-    paint_hosts_page, paint_keybindings_page, settings_page_hits,
+    command_cells, commands_page_hits, diagnostics_page_hits, form_page_hits, help_page_hits,
+    hosts_page_hits, keybindings_page_hits, paint_commands_page, paint_diagnostics_page,
+    paint_help_page, paint_hosts_page, paint_keybindings_page, settings_page_hits,
 };
 pub use pages::{
     diagnostics_foot_labels, form_page_has_foot, form_page_layout, form_page_row_band,
@@ -612,10 +612,11 @@ pub use status::{
 };
 use status::{paint_groove, place_cell, status_clock_left};
 pub(crate) use tabs::tab_palette_color as tab_color_swatch;
+pub(crate) use tabs::tab_title_room;
 pub use tabs::{
-    category_strip, shell_choice_label_width, tab_close_hit_edge, tab_max_width, tab_min_width,
-    tab_strip, tab_strip_with_shell_choice, CategoryStrip, CategoryTab, ShellChoiceState, Tab,
-    TabStripPlan,
+    category_strip, shell_choice_chevron, shell_choice_label_room, shell_choice_label_width,
+    tab_close_hit_edge, tab_max_width, tab_min_width, tab_strip, tab_strip_with_shell_choice,
+    CategoryStrip, CategoryTab, ShellChoiceState, Tab, TabStripPlan,
 };
 use tabs::{
     paint_tab_shapes, paint_tab_strip_foot, paint_tabs, paint_tiles, TabShape, TAB_CLOSE_HIT_R,

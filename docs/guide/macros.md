@@ -30,7 +30,7 @@ The check looks for words such as `password`, `passphrase`, `PIN`, `token`, `OTP
 
 ## Play a macro
 
-Select a macro and press **Play**, or right-click it and choose **Play macro**. It plays into the pane it was recorded in, or into the focused pane if that pane is gone. **Play macro** is unavailable while a recording or playback runs.
+Select a macro and press **Play**, or right-click it and choose **Play macro**. It plays into the pane it was recorded in, if it was recorded since the program started and that pane is still open. Otherwise, and for a macro that was imported or saved in an earlier run, it plays into the focused pane. **Play macro** is unavailable while a recording or playback runs.
 
 From the shell, with the window running:
 

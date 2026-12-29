@@ -93,14 +93,7 @@ fn a_plan_of_a_file_and_a_folder_runs_one_by_one_both_ways() {
     assert_eq!(planned.refusals[0].0, 2);
     let mut backend = ScpBackend::new(f.channels.clone());
     for (i, job) in planned.jobs.iter().enumerate() {
-        run_job(
-            &mut backend,
-            &f.channels,
-            Direction::Upload,
-            job,
-            &format!("up-{i}"),
-        )
-        .unwrap();
+        run_job(&mut backend, Direction::Upload, job, &format!("up-{i}")).unwrap();
     }
     assert_eq!(std::fs::read(f.root.join("tree/a.txt")).unwrap(), b"alpha");
     assert_eq!(
@@ -124,14 +117,7 @@ fn a_plan_of_a_file_and_a_folder_runs_one_by_one_both_ways() {
     let planned = plan(&f.channels, Direction::Download, &down);
     assert_eq!(planned.jobs.len(), 2, "{planned:?}");
     for (i, job) in planned.jobs.iter().enumerate() {
-        run_job(
-            &mut backend,
-            &f.channels,
-            Direction::Download,
-            job,
-            &format!("dn-{i}"),
-        )
-        .unwrap();
+        run_job(&mut backend, Direction::Download, job, &format!("dn-{i}")).unwrap();
     }
     assert_eq!(std::fs::read(back.join("a.txt")).unwrap(), b"alpha");
     assert_eq!(std::fs::metadata(back.join("sub/b.txt")).unwrap().len(), 0);

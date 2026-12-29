@@ -98,6 +98,9 @@ pub struct ExportDialog {
     pub summary: Option<ExportSummary>,
     /// Why the panel refused, if it did.
     pub note: Option<String>,
+    /// The existing file the person has been asked about; *Export* on the
+    /// same path replaces it.
+    pub replace: Option<String>,
 }
 
 impl std::fmt::Debug for ExportDialog {
@@ -114,6 +117,7 @@ impl std::fmt::Debug for ExportDialog {
             .field("passphrase", &"«redacted»")
             .field("summary", &self.summary)
             .field("note", &self.note)
+            .field("replace", &self.replace)
             .finish()
     }
 }
@@ -156,6 +160,7 @@ impl ExportDialog {
             passphrase: String::new(),
             summary: None,
             note: None,
+            replace: None,
         }
     }
 
@@ -278,6 +283,13 @@ impl ExportDialog {
                 text: warning,
             });
         }
+        let replacing = self.replace.as_deref() == Some(self.path.as_str());
+        if replacing {
+            rows.push(ModalRow::InfoBar {
+                tone: crate::modal::Tone::Warning,
+                text: tr!("export-dialog.replace-warning", "file" => &self.path),
+            });
+        }
         if let Some(summary) = &self.summary {
             for line in summary.lines() {
                 // The **summary** is a **help line**: it describes what the
@@ -299,7 +311,15 @@ impl ExportDialog {
                 // then the secondary actions, right-aligned — `button_paint_order`, the
                 // Windows order.
                 ModalButton::new(CANCEL, tr!("button-cancel")),
-                ModalButton::new(EXPORT, tr!("button-export")).primary(),
+                ModalButton::new(
+                    EXPORT,
+                    if replacing {
+                        tr!("button-replace")
+                    } else {
+                        tr!("button-export")
+                    },
+                )
+                .primary(),
             ],
             // **Cancel is the default**: the panel is asking for a file and a
             // format, and nothing has been written yet.

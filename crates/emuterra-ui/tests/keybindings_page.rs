@@ -784,3 +784,24 @@ fn the_search_takes_the_windows_editing_chords() {
     assert_eq!(search(&app).0, "quit");
     assert_eq!(search(&app).2, narrowed, "the table follows the undo");
 }
+
+/// A chord whose first step is another action's key is refused before the
+/// file is written, with the holder's name.
+#[test]
+fn a_chord_behind_a_taken_key_is_not_written() {
+    let (_dir, path) = settings_file();
+    let mut settings = Settings::default();
+    let table = emuterra_session::keybinds::bindings(&settings, Some(&path));
+    let taken = table
+        .iter()
+        .find(|b| b.action == "quit")
+        .expect("the quit binding")
+        .sequence
+        .clone();
+    let chord = format!("{taken} k");
+    let refused =
+        emuterra_ui::keybindings_page::write(&mut settings, Some(&path), &table, "help", &chord);
+    let why = refused.expect_err("the chord was written").to_string();
+    assert!(why.contains("quit"), "{why}");
+    assert!(!path.exists(), "the file was written");
+}

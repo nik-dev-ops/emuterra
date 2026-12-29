@@ -37,6 +37,7 @@ use std::collections::HashMap;
 pub use emuterra_session::filter::{
     matches, matches_in, parse_query, FilterMode, HostFacts, Query, Score,
 };
+use emuterra_session::typed_ssh::{parse_typed_ssh, ParsedSshCommand};
 
 /// The rows that match `needle`, as a **flat list** of hosts.
 ///
@@ -182,6 +183,10 @@ impl SearchView {
 /// `any_match` says whether the search found hosts.
 pub fn connect_offer(facts: &[HostFacts], any_match: bool, text: &str) -> Option<String> {
     let typed = text.trim();
+    // A whole `ssh` command, as typed in a shell, is always a connect.
+    if let Ok(command) = parse_typed_ssh(typed) {
+        return Some(command_target(&command));
+    }
     if !is_target(typed) {
         return None;
     }
@@ -193,6 +198,45 @@ pub fn connect_offer(facts: &[HostFacts], any_match: bool, text: &str) -> Option
         .any(|f| f.alias.eq_ignore_ascii_case(typed) || f.hostname.eq_ignore_ascii_case(typed));
     let looks_like_address = typed.contains(['@', ':', '.']);
     (!exact && (looks_like_address || !any_match)).then(|| typed.to_string())
+}
+
+/// `[user@]host[:port]`, the target an `ssh` command names.
+fn command_target(command: &ParsedSshCommand) -> String {
+    let user = command
+        .user
+        .as_ref()
+        .map(|user| format!("{user}@"))
+        .unwrap_or_default();
+    let host = &command.host;
+    match command.port {
+        Some(port) if host.contains(':') => format!("{user}[{host}]:{port}"),
+        Some(port) => format!("{user}{host}:{port}"),
+        None => format!("{user}{host}"),
+    }
+}
+
+/// The parts of what *Connect to …* offers: an `ssh` command's own, or those
+/// of a typed `[user@]host[:port]`.
+pub fn typed_target(text: &str) -> Option<ParsedSshCommand> {
+    let typed = text.trim();
+    if let Ok(command) = parse_typed_ssh(typed) {
+        return Some(command);
+    }
+    if !is_target(typed) {
+        return None;
+    }
+    let (user, rest) = match typed.split_once('@') {
+        Some((user, rest)) => (Some(user.to_string()), rest),
+        None => (None, typed),
+    };
+    let (host, port) = split_port(rest);
+    Some(ParsedSshCommand {
+        user,
+        host: host.trim_matches(['[', ']']).to_string(),
+        port,
+        identity_file: None,
+        jump: None,
+    })
 }
 
 /// The *Connect to …* row: a session row whose label is the typed target, so

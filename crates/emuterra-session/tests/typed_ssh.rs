@@ -63,6 +63,18 @@ fn command_line_parsing_table() {
                 jump: None,
             }),
         ),
+        (
+            "ssh deploy@host.example -p 2222",
+            Some(ParsedSshCommand {
+                user: Some("deploy".into()),
+                host: "host.example".into(),
+                port: Some(2222),
+                identity_file: None,
+                jump: None,
+            }),
+        ),
+        ("ssh host uptime", None),
+        ("ssh host -p 22 uptime", None),
         ("ssh -V", None),
         ("echo ssh root@192.0.2.10", None),
         ("sudo ssh root@192.0.2.10", None),

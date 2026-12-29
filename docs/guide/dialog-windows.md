@@ -21,7 +21,7 @@ On Windows, a separate window stays above the terminal window and has no taskbar
 - Dialogs with a table, list or multi-line field (such as **Edit session**, **Server keys**, **Move to window**, **Rotate the keys in this folder** and the crash report) can be resized. They have a minimum size at which all controls stay reachable.
 - Long table cells are shortened in the middle (fingerprints) or at the end (comments).
 
-For resizable dialogs, size and position are remembered per kind of panel in `ui-state.json` beside `settings.toml`. Fixed dialogs remember only their position.
+For resizable dialogs, size and position are remembered per kind of panel in `ui-state.json` beside `settings.toml`. The size follows the scale of the display the dialog opens on. Fixed dialogs remember only their position.
 
 ## Buttons and keys
 

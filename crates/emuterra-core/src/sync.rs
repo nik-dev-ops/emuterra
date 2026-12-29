@@ -54,13 +54,15 @@
 //! The remote side is the runner's **own** client: the one the engine moves the
 //! bytes with.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use emuterra_sshfs::{local_name_problem, Attrs, NameTarget, OpenFlags, RemotePath, SftpClient};
-use emuterra_transfer::compare::{compare, By, Difference, Direction, Node, SyncPlan, Tree};
+use emuterra_transfer::compare::{
+    compare, By, Difference, Direction, Node, RemovalAction, SyncPlan, Tree,
+};
 use emuterra_transfer::dircache::EntryKind;
 use emuterra_transfer::verify::{ChecksumAlgo, Hasher};
 
@@ -142,6 +144,10 @@ pub struct Walk {
     pub notes: Vec<String>,
     /// The symbolic links that were **not** copied.
     pub skipped_links: Vec<String>,
+    /// The relative paths the folder holds and the walk left out: the links
+    /// and the refused names. They are not in [`Walk::nodes`], and a removal
+    /// must not take their absence there for their absence in the folder.
+    pub left_out: BTreeSet<Vec<u8>>,
 }
 
 impl Walk {
@@ -403,7 +409,10 @@ impl Sync {
         let destination_walk = self.walk(destination, checksum)?;
         let by = if checksum { By::Hash } else { By::Time };
         let differences = differences(&source_walk.tree(), &destination_walk.tree(), by);
-        let plan = SyncPlan::from(&differences, Direction::LeftToRight, delete);
+        let mut plan = SyncPlan::from(&differences, Direction::LeftToRight, delete);
+        let folds_case =
+            matches!(destination, Folder::Local(_)) && cfg!(any(windows, target_os = "macos"));
+        keep_what_the_source_holds(&mut plan.removals, &source_walk, folds_case);
         Ok(Comparison {
             differences,
             plan,
@@ -879,6 +888,40 @@ fn differences(left: &Tree, right: &Tree, by: By) -> Vec<Difference> {
     differences
 }
 
+/// Takes out of `removals` what the source holds although the two trees do
+/// not show it.
+///
+/// What the walk left out (a link, a refused name) stays on the destination
+/// with everything below it. With `folds_case`, a disk that does not tell
+/// names apart by case, a path the source holds in another case names the very
+/// file that was just copied.
+fn keep_what_the_source_holds(removals: &mut Vec<RemovalAction>, source: &Walk, folds_case: bool) {
+    removals.retain(|removal| !is_at_or_below(&removal.path, &source.left_out));
+    if folds_case {
+        let held: BTreeSet<Vec<u8>> = source.nodes.keys().map(|path| fold_case(path)).collect();
+        let left_out: BTreeSet<Vec<u8>> =
+            source.left_out.iter().map(|path| fold_case(path)).collect();
+        removals.retain(|removal| {
+            let path = fold_case(&removal.path);
+            !held.contains(&path) && !is_at_or_below(&path, &left_out)
+        });
+    }
+}
+
+/// Whether `path` is one of `held`, or lies below one of them.
+fn is_at_or_below(path: &[u8], held: &BTreeSet<Vec<u8>>) -> bool {
+    held.contains(path)
+        || path
+            .iter()
+            .enumerate()
+            .any(|(at, byte)| *byte == b'/' && held.contains(&path[..at]))
+}
+
+/// A path with the case of its names taken away.
+fn fold_case(path: &[u8]) -> Vec<u8> {
+    String::from_utf8_lossy(path).to_lowercase().into_bytes()
+}
+
 /// The path of a thing, as a person reads it.
 fn display_path(path: &[u8]) -> String {
     String::from_utf8_lossy(path).into_owned()
@@ -1167,20 +1210,10 @@ fn walk_local_directory(
         if !is_safe_component(&name) {
             walk.notes
                 .push(refused_name(&name, "it is not a name of a file"));
+            walk.left_out.insert(relative_of(prefix, &name));
             continue;
         }
-        let relative = if prefix.is_empty() {
-            name.clone()
-        } else {
-            // `prefix` already ends with the separator the descent put there:
-            // joining adds none (`dir//file` was the defect).
-            let mut bytes = prefix.clone();
-            if !bytes.ends_with(b"/") {
-                bytes.push(b'/');
-            }
-            bytes.extend_from_slice(&name);
-            bytes
-        };
+        let relative = relative_of(prefix, &name);
         // A **symbolic link** is not copied: a link is followed by the file
         // system on one side and by nothing on the other, and a sync that
         // followed one would copy a tree that may loop.
@@ -1188,6 +1221,7 @@ fn walk_local_directory(
             .map_err(|error| SyncError::Local(format!("{}: {error}", path.display())))?;
         if metadata.file_type().is_symlink() {
             walk.skipped_links.push(display_path(&relative));
+            walk.left_out.insert(relative);
             continue;
         }
         if metadata.is_dir() {
@@ -1214,6 +1248,16 @@ fn walk_local_directory(
         }
     }
     Ok(())
+}
+
+/// The path of `name` inside the folder the walk is at (`prefix`).
+fn relative_of(prefix: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut bytes = prefix.to_vec();
+    if !bytes.is_empty() && !bytes.ends_with(b"/") {
+        bytes.push(b'/');
+    }
+    bytes.extend_from_slice(name);
+    bytes
 }
 
 /// The modification time of a file, in seconds since the epoch.
@@ -1336,25 +1380,17 @@ fn walk_remote_directory(
         if !is_safe_component(&name) {
             walk.notes
                 .push(refused_name(&name, "it is not a name of a file"));
+            walk.left_out.insert(relative_of(prefix, &name));
             continue;
         }
-        let relative = if prefix.is_empty() {
-            name.clone()
-        } else {
-            // `prefix` already ends with the separator the descent put there:
-            // joining adds none (`dir//file` was the defect).
-            let mut bytes = prefix.clone();
-            if !bytes.ends_with(b"/") {
-                bytes.push(b'/');
-            }
-            bytes.extend_from_slice(&name);
-            bytes
-        };
+        let relative = relative_of(prefix, &name);
         let permissions = entry.attrs.permissions.unwrap_or(0);
         let kind = kind_of(permissions);
         let path = join_remote(root, &name);
         if kind == EntryKind::Symlink {
             // A symbolic link is not copied — the same rule the local side has.
+            walk.skipped_links.push(display_path(&relative));
+            walk.left_out.insert(relative);
             continue;
         }
         if kind == EntryKind::Directory {
@@ -1691,6 +1727,7 @@ mod tests {
     //! where the names are the input.
 
     use super::*;
+    use emuterra_transfer::compare::Side;
 
     /// The destination that **holds the source** is the one that is refused.
     ///
@@ -2173,5 +2210,108 @@ mod tests {
             std::fs::read(destination.join("keep.txt")).unwrap(),
             b"kept"
         );
+    }
+
+    /// A source link is left out of the copy, so what the destination holds
+    /// at and under its path is not "only on the destination".
+    #[test]
+    fn delete_leaves_what_the_source_holds_as_a_link() {
+        let scratch = Scratch::new("left-out-link");
+        let source = scratch.0.join("source");
+        let destination = scratch.0.join("destination");
+        let elsewhere = scratch.0.join("elsewhere");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        make_dir_link(&elsewhere, &source.join("data"));
+        std::fs::create_dir_all(destination.join("data")).unwrap();
+        std::fs::write(destination.join("data").join("own.txt"), b"own").unwrap();
+        std::fs::write(destination.join("database"), b"stale").unwrap();
+
+        let mut sync = Sync::new(ChecksumAlgo::Blake3);
+        let report = sync
+            .run(
+                &Folder::Local(source),
+                &Folder::Local(destination.clone()),
+                &SyncOptions {
+                    delete: true,
+                    ..SyncOptions::default()
+                },
+            )
+            .unwrap();
+
+        assert!(destination.join("data").join("own.txt").exists());
+        assert!(!destination.join("database").exists(), "{report:?}");
+        assert_eq!(report.skipped_links, vec!["data".to_string()]);
+    }
+
+    /// Where the destination does not tell names apart by case, a path the
+    /// source holds in another case is the same file and is not removed.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn delete_keeps_a_file_that_differs_from_the_source_only_by_case() {
+        let scratch = Scratch::new("case-only");
+        let source = scratch.0.join("source");
+        let destination = scratch.0.join("destination");
+        std::fs::create_dir_all(source.join("Docs")).unwrap();
+        std::fs::write(source.join("Readme"), b"new readme").unwrap();
+        std::fs::write(source.join("Docs").join("A.txt"), b"new a").unwrap();
+        std::fs::create_dir_all(destination.join("docs")).unwrap();
+        std::fs::write(destination.join("readme"), b"old").unwrap();
+        std::fs::write(destination.join("docs").join("a.txt"), b"old").unwrap();
+        std::fs::write(destination.join("docs").join("extra.txt"), b"stale").unwrap();
+
+        let mut sync = Sync::new(ChecksumAlgo::Blake3);
+        let report = sync
+            .run(
+                &Folder::Local(source),
+                &Folder::Local(destination.clone()),
+                &SyncOptions {
+                    delete: true,
+                    ..SyncOptions::default()
+                },
+            )
+            .unwrap();
+
+        assert_eq!(
+            std::fs::read(destination.join("Readme")).ok().as_deref(),
+            Some(&b"new readme"[..]),
+            "{report:?}"
+        );
+        assert_eq!(
+            std::fs::read(destination.join("Docs").join("A.txt"))
+                .ok()
+                .as_deref(),
+            Some(&b"new a"[..]),
+            "{report:?}"
+        );
+        assert!(!destination.join("docs").join("extra.txt").exists());
+        assert!(report.failures.is_empty(), "{report:?}");
+    }
+
+    /// A name the walk refused is held by the source all the same: neither it
+    /// nor what lies below it is removed. Not every file system can hold such
+    /// a name, so the walk is written by hand.
+    #[test]
+    fn removals_at_and_below_a_refused_name_are_withheld() {
+        let mut source = Walk::default();
+        source.left_out.insert(b"docs/..\\up".to_vec());
+        let removal = |path: &[u8]| RemovalAction {
+            path: path.to_vec(),
+            kind: EntryKind::File,
+            side: Side::Right,
+        };
+        for folds_case in [false, true] {
+            let mut removals = vec![
+                removal(b"docs/..\\up"),
+                removal(b"docs/..\\up/below"),
+                removal(b"docs/..\\upper"),
+                removal(b"docs/stale"),
+            ];
+            keep_what_the_source_holds(&mut removals, &source, folds_case);
+            assert_eq!(
+                removals,
+                vec![removal(b"docs/..\\upper"), removal(b"docs/stale")]
+            );
+        }
     }
 }

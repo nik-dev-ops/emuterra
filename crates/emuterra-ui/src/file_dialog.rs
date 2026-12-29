@@ -890,6 +890,28 @@ pub trait FilePicker: Send + Sync {
 
     /// The files the person chose for an **open**.
     fn pick_open(&self, request: PickRequest) -> PickHandle;
+
+    /// Whether asking puts the operating system's dialog on the screen.
+    fn opens_system_dialog(&self) -> bool {
+        false
+    }
+}
+
+/// A picker that shows nothing, and says why.
+///
+/// The **default** in the window: only the program installs [`OsPicker`], so a
+/// window nobody wired up cannot put a dialog on the screen.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoPicker;
+
+impl FilePicker for NoPicker {
+    fn pick_save(&self, _request: PickRequest) -> PickHandle {
+        on_worker(|| Err(PickerError::NoPicker))
+    }
+
+    fn pick_open(&self, _request: PickRequest) -> PickHandle {
+        on_worker(|| Err(PickerError::NoPicker))
+    }
 }
 
 /// The **OS's own** picker: the shell's dialog, asked on a worker thread.
@@ -903,6 +925,10 @@ impl FilePicker for OsPicker {
 
     fn pick_open(&self, request: PickRequest) -> PickHandle {
         pick_open_async(request)
+    }
+
+    fn opens_system_dialog(&self) -> bool {
+        true
     }
 }
 

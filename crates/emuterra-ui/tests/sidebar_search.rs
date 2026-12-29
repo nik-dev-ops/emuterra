@@ -404,3 +404,282 @@ fn state_of(app: &TerminalApp) -> emuterra_ui::chrome::ChromeState<'_> {
         transfer_line: None,
     }
 }
+
+/// The matched letters are what the person is checking, so they read at the
+/// text level on the mark behind them: in every theme, on the selected row and
+/// in the muted words after the name.
+#[test]
+fn a_matched_letter_reads_on_its_mark_in_every_theme() {
+    for theme in emuterra_session::themes::names() {
+        for scale in [1.0f32, 1.5, 2.0] {
+            for (query, selected) in [
+                ("192", None),
+                ("192", Some(0)),
+                ("web", None),
+                ("web", Some(0)),
+            ] {
+                let mut settings = emuterra_session::Settings::default();
+                settings.set("ui.theme", theme).expect("a shipped theme");
+                let mut cfg = ChromeConfig::from_settings(&settings);
+                cfg.scale = scale;
+                let mut app = an_app();
+                app.focus_search_box();
+                type_text(&mut app, query);
+                app.refresh_hits(SIZE);
+                let l = layout(SIZE, &cfg);
+                let mut state = state_of(&app);
+                state.selected_row = selected;
+                let painted = chrome::paint(
+                    &a_font(),
+                    &mut emuterra_ui::icons::no_icons(),
+                    &l,
+                    &cfg,
+                    &state,
+                    &app.hit_map(),
+                );
+                let marks: Vec<_> = painted
+                    .rects
+                    .iter()
+                    .filter(|r| r.color == cfg.accent_muted && r.y >= l.sidebar.y)
+                    .collect();
+                assert!(!marks.is_empty(), "{theme}: {query} is marked");
+                for mark in marks {
+                    // The last label drawn over the mark is the one that is seen.
+                    let over = painted
+                        .labels
+                        .iter()
+                        .rfind(|t| (t.y - mark.y).abs() < 0.5 && t.x < mark.x + mark.w * 0.5)
+                        .expect("a label over the mark");
+                    let ratio = emuterra_ui::look::contrast_ratio(over.color, mark.color);
+                    assert!(
+                        ratio >= 4.5,
+                        "{theme} at {scale}, selected {selected:?}: {:?} is {ratio:.2}:1",
+                        over.text
+                    );
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The save offer after a connect from the box
+// ---------------------------------------------------------------------------
+
+type Targets = std::sync::Arc<std::sync::Mutex<Vec<emuterra_ui::connect::ConnectTarget>>>;
+
+/// An app whose connects succeed, and the targets they were asked for.
+fn a_connecting_app() -> (TerminalApp, Targets) {
+    let seen: Targets = Default::default();
+    let log = std::sync::Arc::clone(&seen);
+    let app = an_app().on_open_session(move |target, _bridge| {
+        log.lock().unwrap().push(target.clone());
+        Ok(emuterra_ui::session::Session::placeholder(80, 24))
+    });
+    (app, seen)
+}
+
+/// Collects until the window has `panes` panes.
+fn collect_until(app: &mut TerminalApp, panes: usize) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app.pane_count() < panes {
+        assert!(std::time::Instant::now() < deadline, "no session arrived");
+        app.collect_opened();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn search_connect(app: &mut TerminalApp, text: &str) {
+    let panes = app.pane_count() + 1;
+    app.focus_search_box();
+    type_text(app, text);
+    app.filter_press(key(KeyCode::Enter));
+    collect_until(app, panes);
+}
+
+fn offers_to_save(app: &TerminalApp) -> bool {
+    app.modal_buttons()
+        .iter()
+        .any(|(_, _, key)| key == emuterra_ui::typed_ssh_offer::SAVE_OFFER)
+}
+
+fn answer_not_now(app: &mut TerminalApp) {
+    let ordinal = app
+        .modal_buttons()
+        .into_iter()
+        .find(|(_, _, key)| key == emuterra_ui::typed_ssh_offer::NOT_NOW)
+        .expect("the offer has its Not now")
+        .0;
+    app.modal_button_press(ordinal);
+}
+
+#[test]
+fn a_connect_to_an_unsaved_target_offers_to_save_it_once() {
+    let (mut app, _seen) = a_connecting_app();
+    search_connect(&mut app, "deploy@198.51.100.9");
+    assert!(offers_to_save(&app), "no offer after the connect");
+    answer_not_now(&mut app);
+    search_connect(&mut app, "deploy@198.51.100.9");
+    assert!(!offers_to_save(&app), "asked a second time");
+}
+
+#[test]
+fn an_ssh_command_in_the_box_connects_as_it_would_in_a_shell() {
+    let (mut app, seen) = a_connecting_app();
+    search_connect(&mut app, "ssh deploy@198.51.100.9 -p 2222 -J 192.0.2.9");
+    let target = seen.lock().unwrap()[0].clone();
+    assert_eq!(target.name, "deploy@198.51.100.9:2222");
+    assert_eq!(
+        target.command_line,
+        vec![("ProxyJump".to_string(), "192.0.2.9".to_string())]
+    );
+    assert!(offers_to_save(&app));
+}
+
+#[test]
+fn a_saved_host_is_not_offered() {
+    let (mut app, _seen) = a_connecting_app();
+    search_connect(&mut app, "db-1");
+    assert!(!offers_to_save(&app));
+    search_connect(&mut app, "ssh db-1");
+    assert!(!offers_to_save(&app));
+}
+
+#[test]
+fn the_offer_waits_for_another_panel_to_close() {
+    let (mut app, _seen) = a_connecting_app();
+    app.focus_search_box();
+    type_text(&mut app, "deploy@198.51.100.9");
+    app.filter_press(key(KeyCode::Enter));
+    assert!(app.open_connect_dialog());
+    collect_until(&mut app, 2);
+    assert!(app.connect_dialog_is_open(), "the offer took the panel");
+    app.close_modal();
+    app.collect_opened();
+    assert!(offers_to_save(&app));
+}
+
+// ---------------------------------------------------------------------------
+// The keyboard moves through the matches
+// ---------------------------------------------------------------------------
+
+fn press(app: &mut TerminalApp, code: KeyCode) {
+    assert!(app.filter_press(key(code)));
+}
+
+#[test]
+fn down_and_enter_open_the_second_match() {
+    let (mut app, seen) = a_connecting_app();
+    app.focus_search_box();
+    type_text(&mut app, "web");
+    assert_eq!(app.search_choice(), Some(0));
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Down);
+    assert_eq!(app.search_choice(), Some(1), "the last match holds");
+    press(&mut app, KeyCode::Up);
+    press(&mut app, KeyCode::Down);
+    assert_eq!(app.filter_field().value(), "web", "the field is untouched");
+    press(&mut app, KeyCode::Enter);
+    collect_until(&mut app, 2);
+    assert_eq!(seen.lock().unwrap()[0].name, "st-web");
+    assert_eq!(app.search_choice(), None, "the search is over");
+}
+
+#[test]
+fn typing_starts_again_at_the_first_match() {
+    let mut app = an_app();
+    app.focus_search_box();
+    type_text(&mut app, "we");
+    press(&mut app, KeyCode::Down);
+    type_text(&mut app, "b");
+    assert_eq!(app.search_choice(), Some(0));
+}
+
+#[test]
+fn the_chosen_match_is_scrolled_into_view_a_page_at_a_time() {
+    let rows = (0..100)
+        .map(|n| chrome::TreeRow {
+            depth: 0,
+            label: format!("node-{n:03}"),
+            kind: chrome::RowKind::Session,
+            connected: false,
+            icon: None,
+            badges: Vec::new(),
+            tags: Vec::new(),
+        })
+        .collect();
+    let mut app = an_app().with_tree(rows, "emuterra");
+    app.set_window_size(SIZE);
+    app.focus_search_box();
+    type_text(&mut app, "node");
+    press(&mut app, KeyCode::PageDown);
+    let page = app.search_choice().expect("a choice");
+    assert!(page > 1, "a page is more than a row: {page}");
+    for _ in 0..10 {
+        press(&mut app, KeyCode::PageDown);
+    }
+    assert_eq!(app.search_choice(), Some(app.tree().len() - 1));
+    assert!(app.tree_scroll() > 0.0, "the row is on screen");
+    press(&mut app, KeyCode::PageUp);
+    assert_eq!(app.search_choice(), Some(app.tree().len() - 1 - page));
+}
+
+#[test]
+fn saving_after_the_connect_stores_the_host_and_dials_nothing() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let bookmarks = dir.path().join("bookmarks.toml");
+    let (app, seen) = a_connecting_app();
+    let mut app = app.with_host_source(emuterra_ui::host_details_dialog::HostSource {
+        ssh_config: dir.path().join("config"),
+        bookmarks: bookmarks.clone(),
+        settings_path: Some(dir.path().join("settings.toml")),
+        store: std::sync::Arc::new(emuterra_secrets::MemoryStore::new()),
+        agent: None,
+        reveal_s: 30,
+        clipboard_clear_s: 60,
+        clock: std::sync::Arc::new(emuterra_ui::host_details_dialog::TestClock::new()),
+    });
+    search_connect(&mut app, "deploy@198.51.100.9");
+    let panes = app.pane_count();
+    press_named(&mut app, emuterra_ui::typed_ssh_offer::SAVE_OFFER);
+    let foot: Vec<String> = app.modal_buttons().into_iter().map(|b| b.2).collect();
+    assert!(app.connect_dialog_is_open());
+    assert!(
+        !app.modal_lines().join("\n").contains("Connect"),
+        "the form still offers to connect: {:?}",
+        app.modal_lines()
+    );
+    assert!(foot
+        .iter()
+        .any(|key| key == emuterra_ui::connect_dialog::CONNECT));
+
+    press_named(&mut app, emuterra_ui::connect_dialog::CONNECT);
+    for _ in 0..5 {
+        app.collect_opened();
+    }
+    assert_eq!(seen.lock().unwrap().len(), 1, "saving dialled again");
+    assert_eq!(app.pane_count(), panes);
+    let saved =
+        emuterra_session::bookmarks::BookmarkStore::with_settings(bookmarks, dir.path().join("s"))
+            .load()
+            .expect("the bookmarks");
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].hostname, "198.51.100.9");
+    assert!(
+        app.tab_titles()
+            .iter()
+            .any(|tab| tab.title == saved[0].name),
+        "the tab did not take the saved name: {:?}",
+        app.tab_titles()
+    );
+}
+
+fn press_named(app: &mut TerminalApp, wanted: &str) {
+    let ordinal = app
+        .modal_buttons()
+        .into_iter()
+        .find(|(_, _, key)| key == wanted)
+        .unwrap_or_else(|| panic!("no `{wanted}` button"))
+        .0;
+    app.modal_button_press(ordinal);
+}

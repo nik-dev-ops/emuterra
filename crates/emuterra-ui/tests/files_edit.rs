@@ -18,7 +18,9 @@
 
 use emuterra_session::Settings;
 use emuterra_ui::app::TerminalApp;
+use emuterra_ui::chrome::RowAction;
 use emuterra_ui::file_pane::{Entry, EntryKind};
+use emuterra_ui::transfer_queue::QueueState;
 
 /// An application with the real settings and the real font.
 fn an_app(settings: Settings) -> TerminalApp {
@@ -894,4 +896,728 @@ fn a_drag_over_the_local_pane_marks_the_local_pane() {
         preview.contains("emuterra-test"),
         "the label names the local folder the file comes into: {preview}"
     );
+}
+
+/// An edit goes to the host of the pane it was asked from, whichever host was
+/// edited on first.
+#[test]
+fn an_edit_reaches_the_host_of_its_own_pane() {
+    use crate::two_hosts::{a_window, an_editor, files_row, wait_until, Host};
+
+    let temp = tempfile::tempdir().expect("temp");
+    let alpha = Host::serve("alpha", &["a.conf"]);
+    let beta = Host::serve("beta", &["a.conf"]);
+    let mut settings = Settings::default();
+    let editor = an_editor(temp.path());
+    settings
+        .set("sftp.editor", &editor.to_string_lossy())
+        .expect("the key");
+    settings.set("sftp.edit_poll_ms", "200").expect("the key");
+    let mut app = a_window(settings, &temp.path().join("cache"));
+
+    alpha.connect(&mut app);
+    let row = files_row(&mut app, "alpha", "a.conf");
+    app.files_double_click(row);
+    wait_until(&mut app, "the first edit did not reach alpha", |_| {
+        alpha.read("a.conf").contains("edited")
+    });
+    let after_the_first = alpha.read("a.conf");
+
+    beta.connect(&mut app);
+    let row = files_row(&mut app, "beta", "a.conf");
+    app.files_double_click(row);
+    wait_until(&mut app, "the second edit did not finish", |_| {
+        beta.read("a.conf").contains("edited") || alpha.read("a.conf") != after_the_first
+    });
+    assert_eq!(alpha.read("a.conf"), after_the_first, "alpha was written");
+    assert!(
+        beta.read("a.conf").starts_with("beta"),
+        "beta: its own file"
+    );
+    assert!(beta.read("a.conf").contains("edited"));
+}
+
+/// Closing the pane ends its edit: the last change still reaches the server.
+#[test]
+fn closing_the_pane_saves_its_edit_once_more() {
+    use crate::two_hosts::{a_window, an_editor, files_row, wait_until, Host};
+
+    let temp = tempfile::tempdir().expect("temp");
+    let alpha = Host::serve("alpha", &["a.conf"]);
+    let mut settings = Settings::default();
+    let editor = an_editor(temp.path());
+    settings
+        .set("sftp.editor", &editor.to_string_lossy())
+        .expect("the key");
+    // Longer than the test: only the end of the edit can save.
+    settings.set("sftp.edit_poll_ms", "60000").expect("the key");
+    let mut app = a_window(settings, &temp.path().join("cache"));
+
+    alpha.connect(&mut app);
+    let pane = app.active_pane_index().expect("the session's pane");
+    let row = files_row(&mut app, "alpha", "a.conf");
+    app.files_double_click(row);
+    wait_until(&mut app, "the editor did not get the copy", |app| {
+        app.note().contains("private copy")
+    });
+    wait_until(&mut app, "the editor did not save", |_| {
+        std::fs::read_dir(temp.path().join("cache")).is_ok_and(|mut copies| {
+            copies.any(|dir| {
+                std::fs::read_to_string(dir.expect("entry").path().join("a.conf"))
+                    .is_ok_and(|text| text.contains("edited"))
+            })
+        })
+    });
+    app.close_pane(pane);
+    wait_until(&mut app, "the change did not reach the server", |_| {
+        alpha.read("a.conf").contains("edited")
+    });
+}
+
+/// A double click that downloads never replaces a local file unasked, and the
+/// finished file is in the local pane.
+#[test]
+fn a_double_click_download_asks_before_replacing_a_local_file() {
+    use crate::two_hosts::{a_window, files_row, wait_until, Host};
+
+    let temp = tempfile::tempdir().expect("temp");
+    let local = temp.path().join("local");
+    std::fs::create_dir_all(&local).expect("local");
+    std::fs::write(local.join("dump.bin"), b"mine").expect("the local file");
+    let alpha = Host::serve("alpha", &["dump.bin", "other.bin"]);
+    let settings = settings_with("sftp.double_click_action", "download");
+    let mut app = a_window(settings, &temp.path().join("cache"));
+
+    alpha.connect(&mut app);
+    let row = files_row(&mut app, "alpha", "dump.bin");
+    app.files_tab_mut().expect("the page").local_path = local.clone();
+    app.files_double_click(row);
+    wait_until(&mut app, "no question and no answer", |app| {
+        app.modal_is_open() || std::fs::read(local.join("dump.bin")).is_ok_and(|b| b != b"mine")
+    });
+    assert_eq!(
+        std::fs::read(local.join("dump.bin")).expect("the local file"),
+        b"mine",
+        "replaced without an answer"
+    );
+
+    app.close_modal();
+    let row = files_row(&mut app, "alpha", "other.bin");
+    app.files_double_click(row);
+    wait_until(
+        &mut app,
+        "the download did not land in the local pane",
+        |app| {
+            app.files_tab_mut().is_some_and(|tab| {
+                tab.local
+                    .rows()
+                    .iter()
+                    .any(|row| row.entry.name == "other.bin")
+            })
+        },
+    );
+    assert!(
+        !app.note().contains("being fetched"),
+        "still said: {:?}",
+        app.note()
+    );
+}
+
+/// A window for the retry tests: its own journal, no conflict questions.
+fn retry_window(scratch: &std::path::Path) -> TerminalApp {
+    let mut settings = Settings::default();
+    for (key, value) in [
+        ("sftp.copy_mode", "overwrite".to_string()),
+        ("transfer.verify", "length".to_string()),
+        (
+            "transfer.journal_path",
+            scratch
+                .join("transfers.json")
+                .to_string_lossy()
+                .into_owned(),
+        ),
+    ] {
+        settings.set(key, &value).expect("the key");
+    }
+    crate::two_hosts::a_window(settings, &scratch.join("cache"))
+}
+
+/// The row of the upload of `source` in `state`, once it is there.
+fn row_of(app: &mut TerminalApp, source: &std::path::Path, state: QueueState) -> u64 {
+    let source = source.to_string_lossy().into_owned();
+    let find = move |app: &mut TerminalApp| {
+        app.files_tab_mut().and_then(|tab| {
+            tab.queue
+                .rows()
+                .iter()
+                .find(|row| {
+                    row.state == state
+                        && row
+                            .details
+                            .as_ref()
+                            .is_some_and(|details| details.source == source)
+                })
+                .map(|row| row.id)
+        })
+    };
+    crate::two_hosts::wait_until(app, "the row did not reach its state", |app| {
+        find(app).is_some()
+    });
+    find(app).expect("the row")
+}
+
+/// *Retry* repeats the transfer on the host of its row, with that row's own
+/// files, whichever session is showing and whatever was queued since.
+#[test]
+fn retry_goes_to_the_host_and_the_files_of_its_row() {
+    use crate::two_hosts::Host;
+
+    let temp = tempfile::tempdir().expect("temp");
+    let alpha = Host::serve("alpha", &[]);
+    let beta = Host::serve("beta", &[]);
+    let local: Vec<_> = ["one", "two"]
+        .iter()
+        .map(|folder| {
+            let path = temp.path().join(folder).join("app.conf");
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+            std::fs::write(&path, format!("{folder}\n")).expect("the file");
+            path
+        })
+        .collect();
+    // A file stands where each folder should be, so both uploads fail.
+    for folder in ["one", "two"] {
+        std::fs::write(alpha.file(folder), "in the way").expect("in the way");
+        std::fs::create_dir(beta.file(folder)).expect("the folder");
+    }
+    let mut app = retry_window(temp.path());
+
+    alpha.connect(&mut app);
+    for (path, folder) in local.iter().zip(["one", "two"]) {
+        assert!(
+            app.enqueue_upload_for_test(&path.to_string_lossy(), &format!("/{folder}/app.conf"))
+        );
+    }
+    let first = row_of(&mut app, &local[0], QueueState::Failed);
+    row_of(&mut app, &local[1], QueueState::Failed);
+    for folder in ["one", "two"] {
+        std::fs::remove_file(alpha.file(folder)).expect("out of the way");
+        std::fs::create_dir(alpha.file(folder)).expect("the folder");
+    }
+
+    beta.connect(&mut app);
+    app.files_row_action(first, RowAction::Retry);
+    crate::two_hosts::wait_until(&mut app, "the retry did not arrive", |_| {
+        alpha.file("one/app.conf").is_file()
+            || beta.file("one/app.conf").exists()
+            || beta.file("two/app.conf").exists()
+    });
+    assert!(
+        !beta.file("one/app.conf").exists(),
+        "sent to the host on the screen"
+    );
+    assert_eq!(alpha.read("one/app.conf"), "one\n");
+    assert!(!alpha.file("two/app.conf").exists(), "another row's files");
+}
+
+/// A row whose session has closed says so and sends nothing; the same host
+/// connected again takes it over.
+#[test]
+fn retry_waits_for_a_session_of_its_own_host() {
+    use crate::two_hosts::Host;
+
+    let temp = tempfile::tempdir().expect("temp");
+    let alpha = Host::serve("alpha", &[]);
+    let beta = Host::serve("beta", &[]);
+    let local = temp.path().join("app.conf");
+    std::fs::write(&local, "mine\n").expect("the file");
+    std::fs::write(alpha.file("sub"), "in the way").expect("in the way");
+    std::fs::create_dir(beta.file("sub")).expect("the folder");
+    let mut app = retry_window(temp.path());
+
+    alpha.connect(&mut app);
+    let pane = app.active_pane_index().expect("alpha's pane");
+    assert!(app.enqueue_upload_for_test(&local.to_string_lossy(), "/sub/app.conf"));
+    let row = row_of(&mut app, &local, QueueState::Failed);
+    std::fs::remove_file(alpha.file("sub")).expect("out of the way");
+    std::fs::create_dir(alpha.file("sub")).expect("the folder");
+    beta.connect(&mut app);
+    app.close_pane(pane);
+
+    app.files_row_action(row, RowAction::Retry);
+    let gone = emuterra_session::tr!("transfer-queue.retry-session-gone", "host" => "alpha");
+    assert_eq!(app.note(), gone);
+    let kept = app.files_tab_mut().and_then(|tab| {
+        tab.queue
+            .rows()
+            .iter()
+            .find(|kept| kept.id == row)
+            .map(|kept| (kept.state, kept.note.clone()))
+    });
+    let (state, note) = kept.expect("the row stays");
+    assert!(state.is_finished());
+    assert_eq!(note, Some(gone));
+    assert!(!beta.file("sub/app.conf").exists());
+
+    alpha.connect(&mut app);
+    beta.connect(&mut app);
+    app.files_row_action(row, RowAction::Retry);
+    crate::two_hosts::wait_until(&mut app, "the retry did not arrive", |_| {
+        alpha.file("sub/app.conf").is_file() || beta.file("sub/app.conf").exists()
+    });
+    assert!(!beta.file("sub/app.conf").exists());
+    assert_eq!(alpha.read("sub/app.conf"), "mine\n");
+}
+
+/// A row's own button acts on that row, whatever offer is chosen in the bar.
+#[test]
+fn a_row_button_is_not_taken_by_a_chosen_offer() {
+    let temp = tempfile::tempdir().expect("temp");
+    let mut app = retry_window(temp.path());
+    app.open_files_tab();
+    let tab = app.files_tab_mut().expect("the page");
+    let row = tab.enqueue_ids(vec![emuterra_ui::transfer_queue::PlannedTransfer {
+        source: "/a".to_string(),
+        destination: "/b".to_string(),
+        is_folder: false,
+        files: None,
+    }])[0];
+    tab.queue.rows_mut()[0].state = QueueState::Paused;
+    tab.offer_tasks = vec![emuterra_transfer::journal::JournalTask::new(
+        "offered",
+        "nowhere",
+        "tester@127.0.0.1:9",
+    )];
+    assert!(tab.select_resume_offer(0));
+    app.files_row_action(row, RowAction::Resume);
+    let state = app.files_tab_mut().expect("the page").queue.rows()[0].state;
+    assert_eq!(state, QueueState::Queued);
+}
+
+/// The local pane shows `folder` with the cursor on `name`; F6 is pressed and
+/// the question is up.
+fn ask_to_move(app: &mut TerminalApp, folder: &std::path::Path, name: &str) {
+    use emuterra_ui::transfer_queue::PaneSide;
+    app.files_read_local(folder.to_path_buf());
+    let wanted = name.to_string();
+    let shown = folder.to_path_buf();
+    crate::two_hosts::wait_until(app, "the local listing", |app| {
+        app.files_tab_mut().is_some_and(|tab| {
+            tab.local_path == shown && tab.local.rows().iter().any(|row| row.entry.name == wanted)
+        })
+    });
+    let tab = app.files_tab_mut().expect("the page");
+    let at = tab
+        .local
+        .rows()
+        .iter()
+        .position(|row| row.entry.name == name)
+        .expect("the row");
+    tab.local.move_cursor(i64::MIN / 2);
+    tab.local.move_cursor(at as i64);
+    tab.focus = PaneSide::Local;
+    app.files_button(emuterra_ui::transfer_queue::MOVE);
+    assert!(app.modal_is_open(), "the move asks: {:?}", app.note());
+}
+
+fn answer(app: &mut TerminalApp, key: &str) {
+    let button = app
+        .modal_buttons()
+        .iter()
+        .find(|button| button.2 == key)
+        .map(|button| button.0)
+        .unwrap_or_else(|| panic!("no button {key}: {:?}", app.modal_buttons()));
+    app.modal_button_press(button);
+}
+
+/// Lets the window run for a while.
+fn settle(app: &mut TerminalApp) {
+    for _ in 0..50 {
+        app.tick();
+        app.collect_queue_events();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// A window on one host, the Files page open with its listing there.
+fn move_window(
+    scratch: &std::path::Path,
+    copy_mode: &str,
+    host: &crate::two_hosts::Host,
+) -> TerminalApp {
+    let mut settings = Settings::default();
+    for (key, value) in [
+        ("sftp.copy_mode", copy_mode.to_string()),
+        (
+            "transfer.journal_path",
+            scratch
+                .join("transfers.json")
+                .to_string_lossy()
+                .into_owned(),
+        ),
+    ] {
+        settings.set(key, &value).expect("the key");
+    }
+    let mut app = crate::two_hosts::a_window(settings, &scratch.join("cache"));
+    host.connect(&mut app);
+    crate::two_hosts::files_row(&mut app, host.name, host.name);
+    app
+}
+
+/// A folder of more files than the queue keeps finished rows for is moved
+/// whole, and a second move beside it is followed too.
+#[test]
+fn a_large_folder_and_a_second_move_both_finish() {
+    use crate::two_hosts::{wait_until, Host};
+
+    let temp = tempfile::tempdir().expect("temp");
+    let alpha = Host::serve("alpha", &[]);
+    let local = temp.path().join("local");
+    let album = local.join("album");
+    std::fs::create_dir_all(&album).expect("folder");
+    for index in 0..150 {
+        std::fs::write(album.join(format!("{index}.txt")), "x").expect("file");
+    }
+    std::fs::write(local.join("note.txt"), "note").expect("file");
+    let mut app = move_window(temp.path(), "overwrite", &alpha);
+
+    ask_to_move(&mut app, &local, "album");
+    answer(&mut app, emuterra_ui::transfer_confirm::GO);
+    ask_to_move(&mut app, &local, "note.txt");
+    answer(&mut app, emuterra_ui::transfer_confirm::GO);
+    let note = local.join("note.txt");
+    wait_until(&mut app, "the originals stayed", |_| {
+        !album.exists() && !note.exists()
+    });
+    assert_eq!(alpha.read("note.txt"), "note\n".trim_end());
+    let arrived = std::fs::read_dir(alpha.file("album"))
+        .expect("there")
+        .count();
+    assert_eq!(arrived, 150);
+}
+
+/// An entry the copy leaves out keeps the whole original, and is named.
+#[test]
+fn a_move_keeps_a_folder_it_could_not_copy_whole() {
+    use crate::two_hosts::{wait_until, Host};
+
+    let temp = tempfile::tempdir().expect("temp");
+    let alpha = Host::serve("alpha", &[]);
+    let local = temp.path().join("local");
+    let album = local.join("album");
+    let elsewhere = temp.path().join("elsewhere");
+    std::fs::create_dir_all(&album).expect("folder");
+    std::fs::create_dir_all(&elsewhere).expect("folder");
+    std::fs::write(album.join("a.txt"), "a").expect("file");
+    let link = album.join("linked");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&elsewhere, &link).expect("a link");
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&elsewhere)
+            .output()
+            .expect("mklink");
+        assert!(made.status.success(), "{made:?}");
+    }
+    let mut app = move_window(temp.path(), "overwrite", &alpha);
+
+    ask_to_move(&mut app, &local, "album");
+    answer(&mut app, emuterra_ui::transfer_confirm::GO);
+    let shown = "linked was not copied";
+    wait_until(&mut app, "nothing said about the link", |app| {
+        app.note().contains(shown)
+    });
+    assert!(
+        album.join("a.txt").is_file(),
+        "part of the original is gone"
+    );
+    assert!(std::fs::symlink_metadata(&link).is_ok());
+}
+
+/// An older finished row of the same name, or a skipped file, never counts as
+/// the move's own copy.
+#[test]
+fn a_move_follows_its_own_rows() {
+    use crate::two_hosts::{wait_until, Host};
+    use emuterra_ui::conflict_dialog::SKIP;
+
+    let temp = tempfile::tempdir().expect("temp");
+    let alpha = Host::serve("alpha", &[]);
+    let local = temp.path().join("local");
+    std::fs::create_dir_all(&local).expect("folder");
+    let note = local.join("note.txt");
+    std::fs::write(&note, "old").expect("file");
+    let mut app = move_window(temp.path(), "prompt", &alpha);
+    assert!(app.enqueue_upload_for_test(&note.to_string_lossy(), "/note.txt"));
+    row_of(&mut app, &note, QueueState::Done);
+    std::fs::write(&note, "new").expect("file");
+    app.sftp_refresh();
+    wait_until(&mut app, "the upload is not listed", |app| {
+        app.files_tab_mut()
+            .is_some_and(|tab| tab.destination_remote().holds("note.txt"))
+    });
+
+    ask_to_move(&mut app, &local, "note.txt");
+    answer(&mut app, emuterra_ui::transfer_confirm::GO);
+    // The conflict question waits, and the older row is done.
+    settle(&mut app);
+    assert!(note.is_file(), "removed before it was copied");
+    answer(&mut app, SKIP);
+    settle(&mut app);
+    assert!(note.is_file(), "removed after Skip");
+    assert_eq!(alpha.read("note.txt"), "old");
+}
+
+/// A question answered after its pane closed sends nothing to the other host.
+#[test]
+fn a_transfer_question_dies_with_its_pane() {
+    use crate::two_hosts::{files_row, Host};
+
+    let temp = tempfile::tempdir().expect("temp");
+    let alpha = Host::serve("alpha", &[]);
+    let beta = Host::serve("beta", &[]);
+    let local = temp.path().join("local");
+    std::fs::create_dir_all(&local).expect("folder");
+    std::fs::write(local.join("note.txt"), "mine").expect("file");
+    let mut app = move_window(temp.path(), "overwrite", &alpha);
+    let pane = app.active_pane_index().expect("alpha's pane");
+
+    ask_to_move(&mut app, &local, "note.txt");
+    beta.connect(&mut app);
+    files_row(&mut app, "beta", "beta");
+    app.close_pane(pane);
+    answer(&mut app, emuterra_ui::transfer_confirm::GO);
+    assert_eq!(
+        app.note(),
+        emuterra_session::tr!("transfer-confirm.session-gone")
+    );
+    settle(&mut app);
+    assert!(!beta.file("note.txt").exists(), "sent to the other host");
+    assert!(local.join("note.txt").is_file());
+}
+
+/// A move from the server removes the originals on that server.
+#[test]
+fn a_move_from_the_server_removes_the_originals_there() {
+    use crate::two_hosts::{wait_until, Host};
+    use emuterra_ui::transfer_queue::PaneSide;
+
+    let temp = tempfile::tempdir().expect("temp");
+    let alpha = Host::serve("alpha", &["note.txt"]);
+    let local = temp.path().join("local");
+    std::fs::create_dir_all(&local).expect("folder");
+    let mut app = move_window(temp.path(), "overwrite", &alpha);
+    app.files_read_local(local.clone());
+    let shown = local.clone();
+    wait_until(&mut app, "the local listing", |app| {
+        app.files_tab_mut()
+            .is_some_and(|tab| tab.local_path == shown)
+    });
+    let row = crate::two_hosts::files_row(&mut app, "alpha", "note.txt");
+    let tab = app.files_tab_mut().expect("the page");
+    tab.remote.move_cursor(i64::MIN / 2);
+    tab.remote.move_cursor(row as i64);
+    tab.focus = PaneSide::Remote;
+    app.files_button(emuterra_ui::transfer_queue::MOVE);
+    answer(&mut app, emuterra_ui::transfer_confirm::GO);
+    wait_until(&mut app, "the original stayed", |_| {
+        !alpha.file("note.txt").exists()
+    });
+    assert_eq!(
+        std::fs::read_to_string(local.join("note.txt")).expect("arrived"),
+        "alpha\n"
+    );
+}
+
+/// "Close the session" when the queue is done closes the session that did the
+/// work, not the one on the screen.
+#[test]
+fn when_done_closes_the_session_that_did_the_work() {
+    use crate::two_hosts::{wait_until, Host};
+
+    let temp = tempfile::tempdir().expect("temp");
+    let alpha = Host::serve("alpha", &[]);
+    let beta = Host::serve("beta", &[]);
+    let local = temp.path().join("note.txt");
+    std::fs::write(&local, "x").expect("file");
+    let mut settings = Settings::default();
+    for (key, value) in [
+        ("transfer.when_done", "close_session".to_string()),
+        (
+            "transfer.journal_path",
+            temp.path()
+                .join("transfers.json")
+                .to_string_lossy()
+                .into_owned(),
+        ),
+    ] {
+        settings.set(key, &value).expect("the key");
+    }
+    let mut app = crate::two_hosts::a_window(settings, &temp.path().join("cache"));
+    alpha.connect(&mut app);
+    let first = app
+        .pane_id(app.active_pane_index().expect("pane"))
+        .expect("id");
+    assert!(app.enqueue_upload_for_test(&local.to_string_lossy(), "/note.txt"));
+    // The queue is seen running before the person moves to the other tab.
+    app.tick();
+    beta.connect(&mut app);
+    let second = app
+        .pane_id(app.active_pane_index().expect("pane"))
+        .expect("id");
+    wait_until(&mut app, "no session was closed", |app| {
+        let open: Vec<_> = (0..4).filter_map(|index| app.pane_id(index)).collect();
+        !open.contains(&first) || !open.contains(&second)
+    });
+    let open: Vec<_> = (0..4).filter_map(|index| app.pane_id(index)).collect();
+    assert!(
+        open.contains(&second),
+        "the session on the screen was closed"
+    );
+}
+
+/// A dialog of the operating system that answers when the test says so.
+#[derive(Default)]
+struct HeldPicker(std::sync::Mutex<Option<std::sync::mpsc::Sender<std::path::PathBuf>>>);
+
+impl HeldPicker {
+    fn choose(&self, path: &std::path::Path) {
+        let waiting = self.0.lock().expect("the dialog").take();
+        let waiting = waiting.expect("a dialog is up");
+        waiting.send(path.to_path_buf()).expect("the dialog waits");
+    }
+
+    fn ask(&self) -> emuterra_ui::file_dialog::PickHandle {
+        let (answer, chosen) = std::sync::mpsc::channel::<std::path::PathBuf>();
+        *self.0.lock().expect("the dialog") = Some(answer);
+        emuterra_ui::file_dialog::on_worker(move || {
+            Ok(chosen
+                .recv()
+                .map_or(emuterra_ui::file_dialog::Pick::Cancelled, |path| {
+                    emuterra_ui::file_dialog::Pick::Chosen(vec![path])
+                }))
+        })
+    }
+}
+
+impl emuterra_ui::file_dialog::FilePicker for HeldPicker {
+    fn pick_save(
+        &self,
+        _request: emuterra_ui::file_dialog::PickRequest,
+    ) -> emuterra_ui::file_dialog::PickHandle {
+        self.ask()
+    }
+
+    fn pick_open(
+        &self,
+        _request: emuterra_ui::file_dialog::PickRequest,
+    ) -> emuterra_ui::file_dialog::PickHandle {
+        self.ask()
+    }
+}
+
+/// What the person chose in a dialog goes over the connection the dialog was
+/// opened for, and nowhere when that pane has connected to another host.
+#[test]
+fn a_picker_answer_does_not_follow_a_pane_to_another_host() {
+    use crate::two_hosts::{a_window, files_row, wait_until, Host};
+
+    let temp = tempfile::tempdir().expect("temp");
+    let folder = temp.path().join("up");
+    std::fs::create_dir_all(&folder).expect("the folder");
+    std::fs::write(folder.join("new.txt"), b"new").expect("the file");
+    let alpha = Host::serve("alpha", &[]);
+    let beta = Host::serve("beta", &[]);
+    let gamma = Host::serve("gamma", &[]);
+    let picker = std::sync::Arc::new(HeldPicker::default());
+    let settings = settings_with("sftp.confirm_transfer", "false");
+    let mut app = a_window(settings, &temp.path().join("cache")).with_file_picker(picker.clone());
+    beta.connect(&mut app);
+    alpha.connect(&mut app);
+    files_row(&mut app, "alpha", "alpha");
+
+    app.files_upload_folder_with_picker();
+    app.active_session_mut()
+        .expect("alpha's pane")
+        .replace_connection(gamma.session())
+        .expect("the pane connects again");
+    picker.choose(&folder);
+    wait_until(&mut app, "the answer was not taken", |app| {
+        app.tick_file_pick() || app.note() == emuterra_session::tr!("sftp-picker.session-gone")
+    });
+
+    assert_eq!(
+        app.note(),
+        emuterra_session::tr!("sftp-picker.session-gone")
+    );
+    assert!(app.sftp_planned_transfers().is_empty());
+    for host in [&alpha, &beta, &gamma] {
+        assert!(!host.file("up").exists(), "{} was written", host.name);
+    }
+}
+
+/// A conflict question asked over one connection is not answered over the
+/// next one of the same pane.
+#[test]
+fn a_conflict_answer_does_not_follow_a_pane_that_connected_again() {
+    use crate::two_hosts::{a_window, files_row, wait_until, Host};
+    use emuterra_ui::file_pane::Entry;
+
+    let temp = tempfile::tempdir().expect("temp");
+    let local = temp.path().join("local");
+    std::fs::create_dir_all(&local).expect("local");
+    std::fs::write(local.join("a.conf"), b"mine").expect("the local file");
+    let alpha = Host::serve("alpha", &["a.conf"]);
+    let gamma = Host::serve("gamma", &["a.conf"]);
+    let settings = settings_with("sftp.confirm_transfer", "false");
+    let mut app = a_window(settings, &temp.path().join("cache"));
+    alpha.connect(&mut app);
+    files_row(&mut app, "alpha", "a.conf");
+    {
+        let tab = app.files_tab_mut().expect("the page");
+        tab.local_path = local.clone();
+        tab.local
+            .set_entries(vec![Entry::file("a.conf").with_size(4)]);
+        tab.local.move_cursor(0);
+    }
+    app.files_copy();
+    wait_until(&mut app, "no conflict question", |app| app.modal_is_open());
+
+    app.active_session_mut()
+        .expect("alpha's pane")
+        .replace_connection(gamma.session())
+        .expect("the pane connects again");
+    let replace = app
+        .modal_buttons()
+        .into_iter()
+        .find(|(_, _, key)| key == emuterra_ui::conflict_dialog::REPLACE)
+        .expect("the question has Replace")
+        .0;
+    app.modal_button_press(replace);
+
+    assert_eq!(
+        app.note(),
+        emuterra_session::tr!("transfer-queue.session-gone")
+    );
+    let rows = app.files_tab().expect("the page").queue.rows();
+    assert!(rows
+        .iter()
+        .all(|row| row.state == emuterra_ui::transfer_queue::QueueState::Cancelled));
+    assert_eq!(gamma.read("a.conf"), "gamma\n");
+    assert_eq!(alpha.read("a.conf"), "alpha\n");
+}
+
+/// A window with no folder for edit copies says so and writes none.
+#[test]
+fn an_edit_without_a_cache_is_refused_with_a_sentence() {
+    use crate::two_hosts::{a_window, files_row, Host};
+
+    let alpha = Host::serve("alpha", &["a.conf"]);
+    let mut app = a_window(Settings::default(), std::path::Path::new(""));
+    alpha.connect(&mut app);
+    let row = files_row(&mut app, "alpha", "a.conf");
+    app.files_double_click(row);
+    assert_eq!(app.note(), emuterra_session::tr!("edit.no-cache"));
 }

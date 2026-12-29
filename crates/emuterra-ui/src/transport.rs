@@ -95,6 +95,12 @@ pub trait Transport: Send {
     /// The program's exit, or `Ok(None)` while it runs.
     fn child_status(&mut self) -> io::Result<Option<TransportExit>>;
 
+    /// The status the far program **ended with**, when it said one. A lost
+    /// link says none.
+    fn exit_status(&self) -> Option<u32> {
+        None
+    }
+
     /// Whether a local PTY currently has echo disabled. Remote and serial
     /// transports cannot answer this safely.
     fn echo_is_off(&self) -> Option<bool> {
@@ -124,6 +130,12 @@ pub trait Transport: Send {
     /// treated as a remote host — which is why this is a question about the
     /// transport and not a setting the caller passes in and can get wrong.
     fn is_remote(&self) -> bool;
+
+    /// Whether the host draws the screen again after a resize, from a buffer
+    /// that holds only the screen (the Windows console).
+    fn host_repaints(&self) -> bool {
+        false
+    }
 
     /// **Opens the session's device again** — the person's *Reconnect*.
     ///
@@ -219,6 +231,11 @@ impl PtyTransport {
 }
 
 impl Transport for PtyTransport {
+    fn host_repaints(&self) -> bool {
+        // A local pty on Windows is a ConPTY.
+        cfg!(windows)
+    }
+
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.pair.master.read(buf)
     }
@@ -340,6 +357,10 @@ impl Transport for SshTransport {
     /// finished. The driver catches its own panic and reports it here.
     fn fault(&mut self) -> Option<String> {
         self.session.fault().map(str::to_string)
+    }
+
+    fn exit_status(&self) -> Option<u32> {
+        self.session.exit_status()
     }
 
     /// An SSH channel is another machine by definition.

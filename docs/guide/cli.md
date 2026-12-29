@@ -34,6 +34,8 @@ A flag wins over its environment variable, and the variable wins over the defaul
 
 An SSH connection attempt gives up after `ssh.connect_timeout_ms` (15000). `--timeout` overrides it for one command.
 
+Every command that connects uses this limit, `ssh.max_auth_attempts` and the host's legacy algorithms setting, also through a jump host. A jump host gets legacy algorithms only by its own setting.
+
 An open connection sends a keepalive every `ssh.keepalive_interval_secs` (30; `0` turns it off). It closes after `ssh.keepalive_retries` (3) unanswered probes.
 
 ## Exit codes

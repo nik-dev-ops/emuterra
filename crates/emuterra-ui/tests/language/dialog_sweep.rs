@@ -1380,6 +1380,7 @@ fn audit_panels() -> Vec<(&'static str, Modal)> {
             operation: emuterra_core::key_scope::Operation::Install,
             folder: Some("PROD".into()),
             default_target: emuterra_core::key_scope::KeyTarget::Own,
+            key_type: Default::default(),
         }),
     );
     add(

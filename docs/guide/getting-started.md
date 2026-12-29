@@ -87,7 +87,9 @@ Type an address in the sidebar search box and press `Enter`:
 deploy@192.0.2.10:2222
 ```
 
-The box accepts a bookmark name, a config alias, or `user@host`, `user@host:port` or `host:port`, in that order. Include the user when the server expects a particular one. Anything else is refused and nothing is dialled.
+The box accepts a bookmark name, a config alias, `user@host`, `user@host:port` or `host:port`, or an `ssh` command such as `ssh deploy@192.0.2.10 -p 2222`. `user@web-1` opens the saved host `web-1` as that user. Include the user when the server expects a particular one. Anything else is refused and nothing is dialled.
+
+The arrow and page keys move through the matches, and `Enter` opens the chosen one. For a host that is not saved, Emuterra [offers to save it](new-session.md#save-a-connection-you-typed).
 
 ### The first time you connect: the window asks about the host key
 

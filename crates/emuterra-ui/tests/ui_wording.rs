@@ -348,3 +348,130 @@ fn a_caption_never_ends_with_a_full_stop() {
         }
     }
 }
+
+/// Each message of both catalogues: its language, key and whole value.
+fn catalogue_messages() -> Vec<(&'static str, String, String)> {
+    let mut out: Vec<(&'static str, String, String)> = Vec::new();
+    for (language, text) in [
+        ("en", include_str!("../../../assets/i18n/en.ftl")),
+        ("sr-Latn", include_str!("../../../assets/i18n/sr-Latn.ftl")),
+    ] {
+        for line in text.lines().filter(|line| !line.starts_with('#')) {
+            if line.starts_with([' ', '\t', '}']) {
+                if let Some(last) = out.last_mut() {
+                    last.2.push('\n');
+                    last.2.push_str(line);
+                }
+            } else if let Some((key, value)) = line.split_once('=') {
+                out.push((language, key.trim().to_string(), value.trim().to_string()));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn the_product_name_is_never_declined() {
+    let declined = |value: &str| {
+        value.to_lowercase().split("emuterra").skip(1).any(|after| {
+            let mut after = after.chars();
+            match after.next() {
+                Some('-') => {
+                    // A case ending: `-u`, `-a`, `-om`.
+                    let ending: String = after.take_while(|c| c.is_alphabetic()).collect();
+                    matches!(ending.as_str(), "u" | "a" | "e" | "i" | "om")
+                }
+                Some(c) => c.is_alphabetic(),
+                None => false,
+            }
+        })
+    };
+    let wrong: Vec<String> = catalogue_messages()
+        .into_iter()
+        .filter(|(_, _, value)| declined(value))
+        .map(|(language, key, value)| format!("{language} {key} = {value}"))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn every_empty_state_starts_with_a_capital() {
+    let wrong: Vec<String> = catalogue_messages()
+        .into_iter()
+        .filter(|(_, key, value)| {
+            key.starts_with("empty-states.") && value.chars().next().is_some_and(char::is_lowercase)
+        })
+        .map(|(language, key, value)| format!("{language} {key} = {value}"))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The Edit session window of a host with a 60-character name: the title is
+/// one line that starts with the goal and the name, and the whole name is
+/// also the first line of the sheet, painted uncut.
+#[test]
+fn a_long_session_name_is_whole_on_the_edit_session_window() {
+    use emuterra_ui::chrome;
+
+    let _lock = one_at_a_time();
+    let alias = "production-frontend-web-server-number-one-in-the-east-region";
+    assert_eq!(alias.len(), 60);
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let config = dir.path().join("config");
+    std::fs::write(&config, format!("Host {alias}\n  HostName 192.0.2.5\n")).expect("config");
+    let check = |title_start: &str| {
+        let settings = emuterra_session::Settings::default();
+        let font = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/fonts/mono-test.ttf"
+        ))
+        .expect("the bundled font");
+        let face = emuterra_termgpu::atlas::load_font(&font).expect("the font loads");
+        let cfg = chrome::ChromeConfig::from_settings(&settings);
+        let mut app = emuterra_ui::TerminalApp::with_session(
+            "hosts",
+            emuterra_ui::session::Session::placeholder(80, 24),
+            emuterra_termgpu::RenderMetrics::for_test(),
+            emuterra_termgpu::Faces::single(face),
+            emuterra_ui::app::Bindings::from_settings(&settings).expect("the bindings"),
+            0,
+            cfg.clone(),
+        )
+        .with_host_source(emuterra_ui::host_details_dialog::HostSource {
+            ssh_config: config.clone(),
+            bookmarks: dir.path().join("bookmarks.toml"),
+            settings_path: None,
+            store: std::sync::Arc::new(emuterra_secrets::MemoryStore::new()),
+            agent: None,
+            reveal_s: 30,
+            clipboard_clear_s: 60,
+            clock: std::sync::Arc::new(emuterra_ui::host_details_dialog::TestClock::new()),
+        });
+        app.set_window_size((1169, 635));
+        assert!(app.open_host_details(alias), "{}", app.note());
+        let title = app.modal_title().to_string();
+        assert!(title.starts_with(title_start), "{title}");
+        assert!(title.ends_with(alias), "{title}");
+        assert!(!title.contains('\n'), "{title}");
+        // The name's own line: there on the sheet, and narrower than the
+        // panel it is drawn in, so nothing of it is cut.
+        assert!(
+            app.modal_rows().iter().any(
+                |row| matches!(row, emuterra_ui::modal::ModalRow::Text(text) if text == alias)
+            ),
+            "the sheet does not name its host"
+        );
+        let face = emuterra_termgpu::atlas::load_font(&font).expect("the font loads");
+        let m = chrome::Measurer::new(&face, cfg.font_px);
+        let l = chrome::layout((1169, 635), &cfg);
+        let geo = chrome::modal_geometry(&l, &cfg, &m, &title, app.modal_rows(), 0, None);
+        assert!(
+            m.width(alias) < geo.band.w - 32.0 * cfg.scale,
+            "{} does not fit {}",
+            m.width(alias),
+            geo.band.w
+        );
+    };
+    check("Edit session — production");
+    in_serbian(|| check("Izmena sesije — production"));
+}

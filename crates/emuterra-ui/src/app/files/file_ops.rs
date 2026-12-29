@@ -1,3 +1,4 @@
+use super::edit;
 use super::*;
 
 impl TerminalApp {
@@ -283,9 +284,29 @@ impl TerminalApp {
 impl TerminalApp {
     /// Puts a **file-operation panel** up.
     pub(crate) fn open_file_ops(&mut self, op: crate::file_ops_dialog::FileOp) {
-        let Some(panel) = self.file_ops_panel(&op) else {
+        let Some(mut panel) = self.file_ops_panel(&op) else {
             return;
         };
+        // The dialog is about the folder on screen **now**: it keeps that
+        // host, and names it, however the window changes before the answer.
+        let owner = if op.is_remote() {
+            self.browser_connection()
+        } else {
+            None
+        };
+        if let Some(host) = owner
+            .as_ref()
+            .and_then(|owner| self.connection_index(owner))
+            .and_then(|index| self.panes.get(index))
+            .filter(|pane| pane.session.is_remote())
+            .map(|pane| pane.tab.title.clone())
+        {
+            panel.rows.insert(
+                0,
+                crate::modal::ModalRow::Text(tr!("file-ops.on-host", "host" => host.as_str())),
+            );
+        }
+        self.file_ops_owner = owner;
         self.file_ops = Some(op);
         self.open_modal(panel, crate::icons::dialog_icon("dialog.file-ops"));
     }
@@ -349,6 +370,7 @@ impl TerminalApp {
         let Some(op) = self.file_ops.clone() else {
             return false;
         };
+        let owner = self.file_ops_owner.clone();
         match button {
             crate::file_ops_dialog::CANCEL => {
                 self.close_file_ops();
@@ -374,7 +396,9 @@ impl TerminalApp {
                             let old_path =
                                 crate::file_ops_dialog::join_remote(&directory, &current);
                             self.close_file_ops();
-                            self.ask_worker(|worker| worker.rename(&old_path, &new_path));
+                            self.ask_worker(owner.as_ref(), |worker| {
+                                worker.rename(&old_path, &new_path)
+                            });
                         }
                     }
                     Err(reason) => {
@@ -411,7 +435,7 @@ impl TerminalApp {
                     Ok(new_path) => {
                         let old_path = crate::file_ops_dialog::join_remote(&directory, &current);
                         self.close_file_ops();
-                        self.ask_worker(|worker| worker.copy(&old_path, &new_path));
+                        self.ask_worker(owner.as_ref(), |worker| worker.copy(&old_path, &new_path));
                     }
                     Err(reason) => {
                         self.note = reason.to_string();
@@ -435,8 +459,10 @@ impl TerminalApp {
                         .map(|(_, _, _, names)| names)
                         .unwrap_or_default()
                 } else if self.file_ops_from_sftp {
-                    self.sftp
+                    owner
                         .as_ref()
+                        .and_then(|owner| self.sftp_stash.get(&owner.pane))
+                        .or(self.sftp.as_ref())
                         .map(crate::sftp_pane::SftpPane::names)
                         .unwrap_or_default()
                 } else {
@@ -456,9 +482,9 @@ impl TerminalApp {
                                 self.files_read_local(path);
                             }
                         } else if file {
-                            self.ask_worker(|worker| worker.create_file(&path));
+                            self.ask_worker(owner.as_ref(), |worker| worker.create_file(&path));
                         } else {
-                            self.ask_worker(|worker| worker.mkdir(&path));
+                            self.ask_worker(owner.as_ref(), |worker| worker.mkdir(&path));
                         }
                     }
                     Err(reason) => {
@@ -473,28 +499,20 @@ impl TerminalApp {
                 };
                 self.close_file_ops();
                 if local {
-                    // The **local** removal is this machine's own: a file is
-                    // unlinked and a directory is removed with its contents.
-                    for target in targets {
-                        let path = std::path::PathBuf::from(&target.path);
-                        let done = if target.directory {
-                            std::fs::remove_dir_all(&path)
-                        } else {
-                            std::fs::remove_file(&path)
-                        };
-                        if let Err(why) = done {
-                            self.note =
-                                tr!("file-ops.local-delete-failed", "why" => &why.to_string());
-                        }
-                    }
-                    // The **local** pane is re-read: the entry is gone and the
-                    // list must say so.
-                    if let Some(path) = self.files.as_ref().map(|tab| tab.local_path.clone()) {
-                        self.files_read_local(path);
+                    // This machine's removal runs on the local files worker: a
+                    // large folder or a network share takes long.
+                    let paths = targets
+                        .iter()
+                        .map(|target| std::path::PathBuf::from(&target.path))
+                        .collect();
+                    if !self.local_files.remove(paths) {
+                        self.note = tr!("status.local-files-gone");
                     }
                 } else {
                     for target in targets {
-                        self.ask_worker(|worker| worker.remove(&target.path, target.directory));
+                        self.ask_worker(owner.as_ref(), |worker| {
+                            worker.remove(&target.path, target.directory)
+                        });
                     }
                 }
                 true
@@ -515,7 +533,9 @@ impl TerminalApp {
                     return true;
                 }
                 self.close_file_ops();
-                self.ask_worker(|worker| worker.set_permissions(&path, state.mode()));
+                self.ask_worker(owner.as_ref(), |worker| {
+                    worker.set_permissions(&path, state.mode())
+                });
                 true
             }
             crate::file_ops_dialog::FILTER => {
@@ -547,6 +567,7 @@ impl TerminalApp {
     /// panel — with its queue — is where the person goes back to.
     pub(crate) fn close_file_ops(&mut self) {
         self.file_ops = None;
+        self.file_ops_owner = None;
         self.file_ops_stat = None;
         let from_sftp = std::mem::take(&mut self.file_ops_from_sftp);
         self.close_modal();
@@ -577,15 +598,31 @@ impl TerminalApp {
         self.file_ops = Some(crate::file_ops_dialog::FileOp::Chmod { path, state });
     }
 
-    /// Asks the **worker** to do something, and says whether it accepted.
+    /// Asks the worker of the browser that belongs to `owner` to do
+    /// something, and says whether it accepted. A session that is gone is
+    /// said, and nothing is done; no other host's browser takes its place.
     pub(crate) fn ask_worker(
         &mut self,
+        owner: Option<&edit::Connection>,
         ask: impl FnOnce(&mut crate::sftp_worker::SftpWorker) -> bool,
     ) -> bool {
-        let Some(pane) = self.sftp.as_mut() else {
-            return false;
+        let pane = match owner {
+            // No session at all: the browser a caller gave the window.
+            None => self.sftp.as_mut(),
+            Some(owner) => {
+                if self.connection_index(owner).is_none() {
+                    self.note = tr!("file-ops.session-gone");
+                    return false;
+                }
+                if self.sftp_owner == Some(owner.pane) {
+                    self.sftp.as_mut()
+                } else {
+                    self.sftp_stash.get_mut(&owner.pane)
+                }
+            }
         };
-        let Some(worker) = pane.worker_mut() else {
+        let Some(worker) = pane.and_then(|pane| pane.worker_mut()) else {
+            self.note = tr!("file-ops.no-remote");
             return false;
         };
         ask(worker)

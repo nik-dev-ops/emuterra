@@ -305,20 +305,9 @@ fn the_defaults_are_the_schema_s_own_and_the_shell_s() {
         emuterra_session::defaults::spec_for("ssh.keygen_type").map(|s| s.default),
         "the kind of key comes from the schema"
     );
-    // The **file** is `~/.ssh/id_<type>` — the shell's default too, and the
-    // two live in one place.
-    assert!(
-        defaults
-            .path
-            .ends_with(&format!("id_{}", defaults.key_type)),
-        "the file is the ssh directory's own name: {}",
-        defaults.path
-    );
-    assert!(
-        defaults.path.contains(".ssh"),
-        "the file is in the ssh directory: {}",
-        defaults.path
-    );
+    // The file is the person's `~/.ssh/id_<type>`, which only a window that
+    // was told where their directories are fills in.
+    assert_eq!(defaults.path, "");
 }
 
 // ---------------------------------------------------------------------------

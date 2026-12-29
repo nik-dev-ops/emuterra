@@ -535,3 +535,35 @@ fn a_row_names_the_host_its_problem_belongs_to() {
         "the block's host is named: {rows:?}"
     );
 }
+
+/// More findings than the page holds: walking to the last one draws it, and a
+/// click answers for the row that is drawn under it.
+#[test]
+fn a_long_list_of_findings_scrolls_to_the_chosen_one() {
+    const WINDOW: (u32, u32) = (900, 600);
+    let dir = tempfile::tempdir().unwrap();
+    // Each finding names its own directive, early enough not to be cut.
+    let lines: String = (0..100).map(|i| format!("  Z{i:03} yes\n")).collect();
+    let body = format!("Host web-1\n{lines}");
+    let mut app = an_app(&write(dir.path(), "config", &body));
+    app.set_window_size(WINDOW);
+    assert!(app.open_diagnostics_page());
+    for _ in 0..100 {
+        app.diagnostics_page_press(named(winit::keyboard::NamedKey::ArrowDown));
+    }
+    let model = app.diagnostics_page_model().expect("the page");
+    let chosen = model.selected.expect("a chosen finding");
+    assert!(chosen >= 99, "{chosen}");
+    let drawn_at = |app: &mut TerminalApp, finding: usize| {
+        let start = format!("unknown directive `Z{finding:03}`");
+        app.paint_frame(WINDOW)
+            .labels
+            .iter()
+            .find(|label| label.text.starts_with(&start))
+            .map(|label| (label.x + 1.0, label.y + 1.0))
+    };
+    assert!(drawn_at(&mut app, 99).is_some(), "not drawn");
+    let above = drawn_at(&mut app, 98).expect("the one before it is drawn");
+    app.click_at(above.0, above.1);
+    assert_eq!(app.diagnostics_page_model().unwrap().selected, Some(98));
+}

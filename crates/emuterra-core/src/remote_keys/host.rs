@@ -158,6 +158,7 @@ pub fn session_key_is_exact(session: &SyncSession, keys: &[LocalKey]) -> bool {
 /// Proves a key works by logging in with only that key.
 pub struct Prover {
     resolved: ResolvedHost,
+    legacy_algorithms: bool,
     verifier: Arc<VerifierFactory>,
     keys: Vec<LocalKey>,
 }
@@ -183,7 +184,10 @@ impl SecondConnection for Prover {
             Box::new(emuterra_sshcore::NoPassword),
             (self.verifier)(&only),
             None,
-            ConnectOptions::default(),
+            ConnectOptions {
+                legacy_algorithms: self.legacy_algorithms,
+                ..Default::default()
+            },
         ) {
             Ok(session) => {
                 drop(session);
@@ -207,6 +211,9 @@ pub struct ConnectInput {
     pub verifier: Arc<VerifierFactory>,
     /// Where this machine's keys are (`~/.ssh`).
     pub key_dir: PathBuf,
+    /// Whether the host is offered the legacy algorithms
+    /// ([`crate::connect::LegacyRule`]).
+    pub legacy_algorithms: bool,
 }
 
 /// An open connection to one host.
@@ -226,6 +233,7 @@ impl Connection {
             passphrases,
             verifier,
             key_dir,
+            legacy_algorithms,
         } = input;
         let session = connect_exec(
             &resolved,
@@ -234,6 +242,7 @@ impl Connection {
             None,
             ConnectOptions {
                 passphrases,
+                legacy_algorithms,
                 ..Default::default()
             },
         )
@@ -252,6 +261,7 @@ impl Connection {
             session,
             prover: Prover {
                 resolved,
+                legacy_algorithms,
                 verifier,
                 keys,
             },

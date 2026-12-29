@@ -1062,6 +1062,21 @@ pub enum FileOp {
 }
 
 impl FileOp {
+    /// Whether the operation is on a server.
+    pub fn is_remote(&self) -> bool {
+        match self {
+            FileOp::Rename { local, .. }
+            | FileOp::Move { local, .. }
+            | FileOp::NewFolder { local, .. }
+            | FileOp::Delete { local, .. } => !local,
+            FileOp::Duplicate { .. } | FileOp::NewFile { .. } | FileOp::Chmod { .. } => true,
+            // Read or set on screen; nothing is sent after the dialog opens.
+            FileOp::Properties { .. } | FileOp::Filter { .. } => false,
+        }
+    }
+}
+
+impl FileOp {
     /// The **name** of the operation, as a person reads it.
     ///
     /// The words are the **catalogue's**, because a person reads them.

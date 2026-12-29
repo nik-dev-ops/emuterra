@@ -589,7 +589,7 @@ pub fn session_with(ctx: &Ctx, args: &SshArgs, seams: &mut Seams) -> SshResult {
 
     let window = seams.screen.size().unwrap_or((80, 24));
     let provider = Arc::new(
-        CliProvider::new(seams, &settings)
+        CliProvider::new(seams, &settings, ctx.bookmarks_path.clone())
             .with_explicit_identity(args.identity_file.is_some())
             .with_timeout_override(ctx.timeout),
     );
@@ -653,6 +653,7 @@ pub fn session_with(ctx: &Ctx, args: &SshArgs, seams: &mut Seams) -> SshResult {
             source.kbdint,
             ConnectOptions {
                 passphrases: source.passphrases,
+                legacy_algorithms: provider.legacy_algorithms(&target, &prepared.host),
                 missing_identity_is_fatal: args.identity_file.is_some(),
                 ..Default::default()
             },
@@ -866,7 +867,7 @@ fn run_a_command(
     if wants_pty {
         let window = seams.screen.size().unwrap_or((80, 24));
         let provider = Arc::new(
-            CliProvider::new(seams, settings)
+            CliProvider::new(seams, settings, ctx.bookmarks_path.clone())
                 .with_explicit_identity(args.identity_file.is_some())
                 .with_timeout_override(ctx.timeout),
         );
@@ -905,6 +906,7 @@ fn run_a_command(
                 hop.kbdint,
                 ConnectOptions {
                     passphrases: hop.passphrases,
+                    legacy_algorithms: provider.legacy_algorithms(target, &prepared.host),
                     max_auth_attempts: provider.max_auth_attempts(),
                     missing_identity_is_fatal: args.identity_file.is_some(),
                     ..Default::default()
@@ -927,7 +929,7 @@ fn run_a_command(
     }
 
     let provider = Arc::new(
-        CliProvider::new(seams, settings)
+        CliProvider::new(seams, settings, ctx.bookmarks_path.clone())
             .with_explicit_identity(args.identity_file.is_some())
             .with_timeout_override(ctx.timeout),
     );
@@ -963,6 +965,7 @@ fn run_a_command(
             hop.kbdint,
             ConnectOptions {
                 passphrases: hop.passphrases,
+                legacy_algorithms: provider.legacy_algorithms(target, &prepared.host),
                 max_auth_attempts: provider.max_auth_attempts(),
                 missing_identity_is_fatal: args.identity_file.is_some(),
                 ..Default::default()
@@ -1338,6 +1341,8 @@ struct CliProvider {
     password_input_is_terminal: bool,
     notes: Arc<Mutex<dyn FnMut(String) + Send>>,
     store_known_hosts: bool,
+    /// Who is offered the legacy algorithms.
+    legacy: emuterra_core::connect::LegacyRule,
     max_auth_attempts: u8,
     /// `ssh.connect_timeout_ms`, or the global `--timeout`.
     connect_timeout: std::time::Duration,
@@ -1346,7 +1351,11 @@ struct CliProvider {
 }
 
 impl CliProvider {
-    fn new(seams: &Seams, settings: &emuterra_session::Settings) -> Self {
+    fn new(
+        seams: &Seams,
+        settings: &emuterra_session::Settings,
+        bookmarks: Option<std::path::PathBuf>,
+    ) -> Self {
         Self {
             store: Arc::clone(&seams.store),
             decider: Arc::clone(&seams.decider),
@@ -1364,6 +1373,7 @@ impl CliProvider {
             password_input_is_terminal: seams.password_input_is_terminal,
             notes: Arc::clone(&seams.notes),
             store_known_hosts: settings.bool_or_default("ssh.store_known_hosts"),
+            legacy: emuterra_core::connect::LegacyRule::from_settings(settings, bookmarks),
             max_auth_attempts: emuterra_core::connect::max_auth_attempts_from_settings(settings),
             connect_timeout: emuterra_core::connect::connect_timeout_from_settings(settings),
             identity_is_explicit: false,
@@ -1373,7 +1383,7 @@ impl CliProvider {
     /// The global `--timeout` (milliseconds) replaces the setting.
     fn with_timeout_override(mut self, timeout_ms: Option<u64>) -> Self {
         if let Some(milliseconds) = timeout_ms {
-            self.connect_timeout = std::time::Duration::from_millis(milliseconds.max(1));
+            self.connect_timeout = emuterra_core::connect::flag_timeout(milliseconds);
         }
         self
     }
@@ -1400,6 +1410,10 @@ impl Read for SharedReader {
 }
 
 impl TargetProvider for CliProvider {
+    fn legacy_algorithms(&self, target: &ConnectTarget, _resolved: &ResolvedHost) -> bool {
+        self.legacy.allows(&target.name)
+    }
+
     fn missing_identity_is_fatal(&self) -> bool {
         self.identity_is_explicit
     }

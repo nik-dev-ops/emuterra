@@ -89,6 +89,8 @@ Before a transfer, a confirmation form shows the destination folder and the tran
 
 **Don't ask again** turns off `sftp.confirm_transfer`; turn it back on in **Settings**. With the form off, a download goes to `sftp.download_dir`, or the system's Save dialog asks when that is empty. A move always shows the form.
 
+A move removes an original only after all of it has arrived and was verified as your settings ask. If anything was skipped, cancelled, failed or left out (a symbolic link, a name that cannot be written, a level too deep), or a file changed after it was copied, the whole original stays and the message names the entries. Closing the session or the window keeps the originals too.
+
 ### Listing messages
 
 | Message | Meaning |
@@ -113,7 +115,8 @@ In SCP mode the pane shows an `SCP` badge. File operations run as shell commands
 
 Limits:
 
-- Files transfer one at a time, through a temporary part file.
+- Files transfer one at a time, through a temporary part file. A transfer that fails or is cancelled removes its part file.
+- A transfer that stops moving for `transfer.timeout.stall_ms` fails.
 - No resume. A paused or retried file starts again from the beginning.
 - Only the size is verified; `remote-hash`, `local` and `full` verification are unavailable.
 - No free-space check, and no `ln`, `readlink` or `df`.
@@ -172,7 +175,7 @@ The command bar at the bottom offers **Rename**, **Edit**, **Copy**, **Move**, *
 
 A dialog shows both files with size and date. Choose **Keep both** (default), **Replace**, **Replace if newer**, **Resume** (only for a shorter file on SFTP), **Skip** or **Cancel**, optionally for all remaining files. `Enter` never replaces.
 
-`sftp.copy_mode` sets the default: `prompt`, `overwrite`, `skip`, `rename`, `newer` (replace only if the source is newer) or `resume` (continue a shorter file).
+`sftp.copy_mode` sets the default: `prompt`, `overwrite`, `skip`, `rename`, `newer` (replace only if the source is newer) or `resume` (continue a shorter file). When a whole folder is copied with any choice other than replacing, and the folder at the destination cannot be listed completely, the folder is not copied, the reason is shown, and the transfer counts as failed (`emt` exits with the transfer-failed code).
 
 A folder copied onto a folder with the same name is merged: new files are added, existing files follow your conflict choice, and nothing on the target is removed.
 
@@ -182,8 +185,8 @@ Columns are **Operation**, **Source**, **Destination**, **Transferred**, **Speed
 
 | Control | Effect |
 |---|---|
-| **Pause**, **Resume**, `Space` | Pause or resume the chosen transfer |
-| **Cancel**, `Delete` | Stop it and remove the partial file. An SCP upload leaves its partial file on the server. |
+| **Pause**, **Resume**, `Space` | Pause or resume the chosen transfer; bytes stop at once |
+| **Cancel**, `Delete` | Stop it at once and remove the partial file, on the server too while it can be reached |
 | **Retry**, **Details**, **Remove** | For a failed row; **Details** copies the reason |
 | **Restart** | Start a cancelled transfer again |
 | **Cancel all** | Stop every transfer in the queue; press it twice |
@@ -193,9 +196,11 @@ Columns are **Operation**, **Source**, **Destination**, **Transferred**, **Speed
 | **When done** | Nothing, close the session, or notify (`transfer.when_done`) |
 | **Clear finished** | Remove done and cancelled rows |
 
+**Retry** and **Restart** repeat the same source and destination on the same host, whichever session is showing. If that session is closed, the row says so and nothing is sent; connect to the host again and retry.
+
 `Alt+Q` moves the keyboard to the queue.
 
-- Closing the panel keeps the queue. Closing a session tab, or losing its connection, cancels that session's transfers.
+- Closing the panel keeps the queue. Closing a session tab, or losing its connection, cancels that session's transfers. The close and quit questions say how many transfers will be cancelled, and they are asked for unfinished transfers even when `general.confirm_close_with_sessions` is off.
 - Several files transfer at once (`transfer.parallel_files`, 3). On a good link this can grow to `transfer.max_files` (4). All hosts together are limited to `transfer.global_max_files` (8) and `transfer.max_memory_mb`.
 - Hosts transfer independently.
 - Unfinished transfers are journaled. If Emuterra is closed unexpectedly, the Files tab offers them under **Can be resumed**; nothing restarts without your choice. See also `emt transfer ls` and `emt transfer resume`.
@@ -222,11 +227,13 @@ Select a file in the remote pane and choose **Edit**.
 1. Emuterra downloads a private copy into its cache folder (folder mode `0700` on Linux).
 2. It opens the copy in `sftp.editor` (a program path), or the system's default application if empty.
 3. Each save is uploaded with an atomic replace. Emuterra checks for saves every `sftp.edit_poll_ms` milliseconds.
-4. The copy is removed when the edit ends.
+4. The copy is removed when the edit ends: when the editor closes, or when the tab or the window closes, after one last save. A copy with a change that did not reach the server is never removed: the message names its path, and a failed save is tried again while the edit is open. Several files can be open at once. **Edit** on a file that is already open fetches it again when the copy has no unsaved change, and opens the copy again.
 
-If the file changed on the server since you opened it, your save is not uploaded. Choose **Overwrite**, **Save as…** (a new name beside the file) or **Discard**.
+If the file changed on the server since you opened it, your save is not uploaded. Choose **Overwrite**, **Save as…** (a new name beside the file; the default), **Discard** or **Cancel**. **Cancel** writes nothing: the edit stays open and your change stays in the private copy.
 
-Double-click in the Files tab's remote pane follows `sftp.double_click_action`: `download` fetches into the local folder and `ask` asks whether to edit or download. With `preview`, the default, a text file opens for editing and any other file is downloaded. Double-clicking a local file opens it in its default application.
+A copy whose change is not on the server when the edit ends, after **Cancel** or a failed save, is kept, and the message names its path. If Emuterra was killed during an edit, the next start says how many copies are left and where; it never deletes them.
+
+Double-click in the Files tab's remote pane follows `sftp.double_click_action`: `download` fetches into the local folder through the transfer queue, which asks before it replaces a file, and `ask` asks whether to edit or download. With `preview`, the default, a text file opens for editing and any other file is downloaded. Double-clicking a local file opens it in its default application.
 
 There is no built-in editor.
 
@@ -235,8 +242,10 @@ There is no built-in editor.
 Press `F9` or choose **Synchronize…**. The sync is one way: the local folder to the remote pane's folder, or to a folder you type when there is no remote side.
 
 1. Choose **Compare** to see the plan: `+` copy, `-` remove, `!` type mismatch (reported, never changed).
-2. To remove files that exist only on the destination, tick **Remove the files that are only on the destination**. It is off every time, and ticking it updates the plan.
+2. To remove files that exist only on the destination, tick **Remove the files that are only on the destination**. It is off every time, and ticking it updates the plan. Removal keeps what the source holds as a symbolic link. On a disk that ignores letter case, it also keeps a file whose name differs only by case.
 3. Choose **Run**. It is unavailable until a plan is shown.
+
+The panel names the host and stays on it: switching tabs does not move the sync to another server. Delete, rename and the other file dialogs do the same.
 
 **Compare as text…** shows a line diff of a file pair, up to `sftp.diff_text_max_kb` (1024 KiB). A missing source folder is an error and nothing is written. Two-way sync and server-to-server sync are not supported. The command line equivalents are `emt sync` and `emt diff`.
 
@@ -266,6 +275,7 @@ emt sftp web-1 get /srv/log/a.log .
 - Names containing a separator, `..` or nothing are refused with a reason; the rest of the folder is still copied. Names that are not UTF-8 are kept unchanged.
 - A remote link to a file is followed. A link to a folder is skipped, unless `sftp.follow_symlinks = true`; loops are detected. Local symbolic links inside a copied folder are skipped.
 - Folders deeper than `transfer.max_depth` (64) are refused.
+- A folder that cannot be read completely is reported as failed.
 - `transfer.verify` is `off`, `length` (default), `remote-hash`, `local` or `full`. `full` reads the file back. A file written through a part file never replaces the destination if it fails verification. The command exits with code 6.
 - `sftp.transfer_mode = ascii` converts line endings, so sizes differ and the transfer cannot resume.
 

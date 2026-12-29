@@ -352,6 +352,16 @@ fn a_window(fixture: &Fixture, calls: Arc<AtomicUsize>) -> TerminalApp {
     )
 }
 
+/// Settings without the offer to save a typed target, which these tests are
+/// not about.
+fn without_save_offer() -> emuterra_session::Settings {
+    let mut settings = emuterra_session::Settings::default();
+    settings
+        .set("ssh.offer_save_typed", "false")
+        .expect("the key is in the schema");
+    settings
+}
+
 /// The same window, writing its remembered passwords through **another store**.
 ///
 /// The store is a parameter because the fault this is for is the store's: a vault
@@ -379,7 +389,8 @@ fn a_window_writing_to(
         emuterra_ui::app::Bindings::from_settings(&settings).expect("the bindings parse"),
         0,
         emuterra_ui::chrome::ChromeConfig::from_settings(&settings),
-    );
+    )
+    .with_settings(&without_save_offer());
     let config = fixture.config.clone();
     let passwords = emuterra_ui::connect::PasswordSetup {
         store: Arc::clone(&store),

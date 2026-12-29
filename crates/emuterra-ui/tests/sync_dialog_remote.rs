@@ -538,3 +538,74 @@ fn a_remote_text_diff_above_the_bound_is_refused_not_fatal() {
         "the worker is still answering: {plan:?}"
     );
 }
+
+/// The sync runs on the host whose folder is in the panel, not on the one the
+/// first sync was opened on.
+#[test]
+fn a_sync_runs_on_the_host_in_the_panel() {
+    use crate::two_hosts::{a_window, files_row, wait_until, Host};
+    use emuterra_ui::sync_dialog::{CANCEL, COMPARE, DESTINATION, RUN, SOURCE};
+
+    let temp = tempfile::tempdir().expect("temp");
+    let source = temp.path().join("source");
+    std::fs::create_dir_all(&source).expect("source");
+    std::fs::write(source.join("new.txt"), b"new\n").expect("a file to sync");
+    let alpha = Host::serve("alpha", &["a.conf"]);
+    let beta = Host::serve("beta", &["a.conf"]);
+    let mut app = a_window(Settings::default(), &temp.path().join("cache"));
+    let values = vec![
+        (SOURCE.to_string(), source.to_string_lossy().into_owned()),
+        (DESTINATION.to_string(), ".".to_string()),
+    ];
+
+    alpha.connect(&mut app);
+    files_row(&mut app, "alpha", "a.conf");
+    app.files_sync();
+    app.sync_button(CANCEL, &values);
+
+    beta.connect(&mut app);
+    files_row(&mut app, "beta", "a.conf");
+    app.files_sync();
+    assert!(
+        app.modal_lines().iter().any(|line| line.contains("beta")),
+        "the panel names the host: {:?}",
+        app.modal_lines()
+    );
+    app.sync_button(COMPARE, &values);
+    wait_until(&mut app, "the plan did not arrive", |app| {
+        app.note().contains('1')
+    });
+    app.sync_button(RUN, &values);
+    wait_until(&mut app, "the file did not arrive", |_| {
+        beta.file("new.txt").exists() || alpha.file("new.txt").exists()
+    });
+    assert!(!alpha.file("new.txt").exists(), "alpha was written");
+}
+
+/// A session that is gone when *Compare* is pressed is said, and no other host
+/// takes its place.
+#[test]
+fn a_sync_whose_session_is_gone_says_so() {
+    use crate::two_hosts::{a_window, files_row, Host};
+    use emuterra_ui::sync_dialog::{COMPARE, DESTINATION, SOURCE};
+
+    let temp = tempfile::tempdir().expect("temp");
+    let alpha = Host::serve("alpha", &["a.conf"]);
+    let mut app = a_window(Settings::default(), &temp.path().join("cache"));
+    alpha.connect(&mut app);
+    let pane = app.active_pane_index().expect("the session's pane");
+    files_row(&mut app, "alpha", "a.conf");
+    app.files_sync();
+    app.close_pane(pane);
+    app.sync_button(
+        COMPARE,
+        &[
+            (
+                SOURCE.to_string(),
+                temp.path().to_string_lossy().into_owned(),
+            ),
+            (DESTINATION.to_string(), ".".to_string()),
+        ],
+    );
+    assert!(app.note().contains("gone"), "{:?}", app.note());
+}

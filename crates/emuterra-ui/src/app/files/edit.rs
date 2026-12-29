@@ -1,80 +1,123 @@
 use super::*;
 
 impl TerminalApp {
-    /// Starts the **edit worker** — over the session's own connection.
-    ///
-    /// The worker is started **once**: a second edit reuses the one that is
-    /// there, because dropping a worker that is in the middle of a fetch
-    /// would make the window **wait** for the network.
-    ///
-    /// `false` when the session has no remote side — there is then nothing to
-    /// edit, and the window says so.
-    pub(crate) fn start_edit_worker(&mut self) -> bool {
-        self.start_edit_worker_on(None)
+    /// Makes the private copies of edited files under `directory` — a test's
+    /// own, so that nothing is written to this machine's cache.
+    #[doc(hidden)]
+    pub fn set_edit_cache_dir(&mut self, directory: std::path::PathBuf) {
+        self.edit_cache = directory;
     }
 
-    /// Starts the **edit worker** over a session the caller names.
-    ///
-    /// ## Why the session is an argument
-    ///
-    /// Because the answer of a file dialog is late: the *Open* of a remote
-    /// file fetches it over the session the browser was showing when the
-    /// dialog was asked, and not over whichever tab became active while the
-    /// person chose the destination. `None` is the window's own rule — the
-    /// active pane — for the flows that are not delayed.
-    pub(crate) fn start_edit_worker_on(&mut self, pane: Option<usize>) -> bool {
-        if self.edit_worker.is_some() {
-            return true;
+    /// The pane at `index` and the connection it has now.
+    pub(crate) fn connection_of(&self, index: usize) -> Option<Connection> {
+        let pane = self.panes.get(index)?;
+        Some(Connection {
+            pane: pane.id,
+            channels: pane
+                .session
+                .sync_channels()
+                .map(|channels| std::sync::Arc::downgrade(&channels)),
+        })
+    }
+
+    /// The pane whose folder the remote list shows — the one an operation on
+    /// that list is asked from.
+    pub(crate) fn browser_connection(&self) -> Option<Connection> {
+        let index = self
+            .sftp_owner
+            .and_then(|owner| self.panes.iter().position(|pane| pane.id == owner))
+            .or_else(|| self.active_pane_index())?;
+        self.connection_of(index)
+    }
+
+    /// Where the pane of `connection` is now; `None` when the pane is closed,
+    /// has lost its connection or has connected again since.
+    pub(crate) fn connection_index(&self, connection: &Connection) -> Option<usize> {
+        let index = self
+            .panes
+            .iter()
+            .position(|pane| pane.id == connection.pane)?;
+        let pane = &self.panes[index];
+        let same = match (&connection.channels, pane.session.sync_channels()) {
+            (Some(then), Some(now)) => then.ptr_eq(&std::sync::Arc::downgrade(&now)),
+            (None, None) => true,
+            _ => false,
+        };
+        (same && pane.tab.connected).then_some(index)
+    }
+
+    /// Hands `request` to the edit worker of `connection`, starting one when
+    /// that connection has none. `false`, with the reason on the strip, when
+    /// there is no remote side to ask.
+    pub(crate) fn ask_edit_worker(
+        &mut self,
+        connection: Option<Connection>,
+        request: crate::edit_worker::EditRequest,
+    ) -> bool {
+        let Some(connection) = connection else {
+            self.note = tr!("edit.no-remote");
+            return false;
+        };
+        let Some(index) = self.connection_index(&connection) else {
+            self.note = tr!("edit.session-gone");
+            return false;
+        };
+        let mine = |handle: &EditHandle| {
+            handle.connection.as_ref().is_some_and(|theirs| {
+                theirs.pane == connection.pane
+                    && match (&theirs.channels, &connection.channels) {
+                        (Some(a), Some(b)) => a.ptr_eq(b),
+                        (a, b) => a.is_none() && b.is_none(),
+                    }
+            })
+        };
+        if let Some(handle) = self.edit_workers.iter_mut().find(|handle| mine(handle)) {
+            if handle.worker.send(request.clone()) {
+                return true;
+            }
+            // Its channel could not be opened: a new one is tried.
+            handle.connection = None;
         }
-        let Some(index) = pane.or_else(|| self.active_pane_index()) else {
+        let Some(pane) = self.panes.get(index) else {
             return false;
         };
         // **SCP mode** has no SFTP channel: this feature needs one, and the
         // strip says so instead of failing later with the refusal.
-        if self
-            .panes
-            .get(index)
-            .is_some_and(|target| target.session.is_scp())
-        {
+        if pane.session.is_scp() {
             self.note = tr!("status.scp-needs-sftp");
             return false;
         }
-        let Some(channels) = self
-            .panes
-            .get(index)
-            .and_then(|target| target.session.sync_channels())
-        else {
+        let Some(channels) = pane.session.sync_channels() else {
+            self.note = tr!("edit.no-remote");
             return false;
         };
-        let subsystem = self.settings.bool_or_default("ssh.sftp_subsystem");
-        let settings = self.settings.clone();
-        let edit = emuterra_core::edit::EditSettings::from_settings(&settings);
-        // The **name** the worker answers under: the browser's alias for the
-        // session showing, and the pane's own tab title for a session named
-        // by the caller — the two are the host's name, and a fetch that
-        // arrives under another host's name would be a lie in the panel.
-        let alias = match pane {
-            Some(_) => self
-                .panes
-                .get(index)
-                .map(|target| target.tab.title.clone())
-                .unwrap_or_else(|| "session".to_string()),
-            None => self
-                .sftp
-                .as_ref()
-                .and_then(|browser| browser.alias())
-                .unwrap_or("session")
-                .to_string(),
-        };
-        self.edit_worker = Some(crate::edit_worker::EditWorker::start(
+        if self.edit_cache.as_os_str().is_empty() {
+            self.note = tr!("edit.no-cache");
+            return false;
+        }
+        let host = pane.tab.title.clone();
+        let edit = emuterra_core::edit::EditSettings::from_settings(&self.settings);
+        let worker = crate::edit_worker::EditWorker::start(
             channels,
-            subsystem,
-            settings,
-            alias,
-            edit.editor,
-            edit.poll_ms,
-        ));
-        true
+            self.settings.bool_or_default("ssh.sftp_subsystem"),
+            self.settings.clone(),
+            host.clone(),
+            edit,
+            self.edit_cache.clone(),
+            self.file_opener.clone(),
+        );
+        let asked = worker.send(request);
+        self.edit_next_id += 1;
+        self.edit_workers.push(EditHandle {
+            id: self.edit_next_id,
+            connection: Some(connection),
+            host,
+            worker,
+        });
+        if !asked {
+            self.note = tr!("edit.no-remote");
+        }
+        asked
     }
 
     /// The Files tab's list was **activated** — a double click or `Enter`.
@@ -148,21 +191,16 @@ impl TerminalApp {
 
     /// Starts the edit of a file on the server.
     pub(crate) fn files_edit_start(&mut self, path: String) {
-        if !self.start_edit_worker() {
-            self.note = tr!("edit.no-remote");
-            return;
+        let connection = self.browser_connection();
+        self.edit_start_on(connection, path);
+    }
+
+    /// Starts the edit of `path` on the host of `connection`.
+    fn edit_start_on(&mut self, connection: Option<Connection>, path: String) {
+        let request = crate::edit_worker::EditRequest::Edit { remote: path };
+        if self.ask_edit_worker(connection, request) {
+            self.note = tr!("edit.started");
         }
-        let asked = self.edit_worker.as_ref().is_some_and(|worker| {
-            worker.send(crate::edit_worker::EditRequest::Edit {
-                remote: path.clone(),
-            })
-        });
-        if !asked {
-            self.note = tr!("edit.no-remote");
-            return;
-        }
-        self.edit_target = Some(path);
-        self.note = tr!("edit.started");
     }
 
     /// A **double click** on a row of the Files tab's remote pane.
@@ -221,39 +259,54 @@ impl TerminalApp {
         }
     }
 
-    /// **Downloads** a file from the server into the local pane's folder.
+    /// **Downloads** a file from the server into the local pane's folder —
+    /// through the transfer queue, which asks before it replaces anything.
     pub(crate) fn files_download(&mut self, path: String) {
-        if !self.start_edit_worker() {
+        let connection = self.browser_connection();
+        self.download_on(connection, path);
+    }
+
+    /// Downloads `path` from the host of `connection`.
+    fn download_on(&mut self, connection: Option<Connection>, path: String) {
+        let Some(connection) = connection else {
             self.note = tr!("edit.no-remote");
             return;
-        }
+        };
+        let Some(index) = self.connection_index(&connection) else {
+            self.note = tr!("edit.session-gone");
+            return;
+        };
         // The destination is the **local pane's** folder, and the pane is
         // built when it is not open: a double click in the SFTP side tab must
-        // not need the Files tab to have been opened first. A local folder
-        // that cannot be read still has a path, and the transfer says what
-        // went wrong.
+        // not need the Files tab to have been opened first.
         self.ensure_files_tab();
-        let name = path.rsplit('/').next().unwrap_or("file").to_string();
-        let Some(local) = self.files.as_ref().map(|tab| tab.local_path.join(&name)) else {
+        let Some(folder) = self
+            .files
+            .as_ref()
+            .map(|tab| tab.local_path.to_string_lossy().into_owned())
+        else {
             self.note = tr!("edit.no-local");
             return;
         };
-        let asked = self.edit_worker.as_ref().is_some_and(|worker| {
-            worker.send(crate::edit_worker::EditRequest::Fetch {
-                remote: path,
-                local,
-            })
-        });
-        if !asked {
-            self.note = tr!("edit.no-remote");
-            return;
+        let name = path.rsplit('/').next().unwrap_or("file").to_string();
+        // The name is the server's: it becomes one component of the folder.
+        match emuterra_core::copy::destination_path(&folder, &name) {
+            Ok(chosen) => {
+                let item = SftpDownloadItem {
+                    remote: path,
+                    name,
+                    is_folder: false,
+                };
+                self.queue_the_download(vec![item], chosen.into(), Some(index));
+            }
+            Err(reason) => self.note = reason.to_string(),
         }
-        self.note = tr!("edit.downloading");
     }
 
     /// **Asks** what to do with the file the person double-clicked.
     pub(crate) fn files_ask(&mut self, path: String) {
         self.edit_panel = Some(EditPanel::Ask { path });
+        self.edit_ask_owner = self.browser_connection();
         let panel = crate::modal::Modal::new(
             tr!("edit.ask.title"),
             vec![
@@ -288,12 +341,23 @@ impl TerminalApp {
     /// the window: the default button is a fact about the panel, and a
     /// panel that cannot be opened on its own cannot be claimed about.
     pub fn files_edit_conflict(&mut self, path: String) {
+        self.show_edit_conflict(path, None);
+    }
+
+    /// The conflict panel, naming the file and the host it is on.
+    fn show_edit_conflict(&mut self, path: String, host: Option<&str>) {
         let name = path.rsplit('/').next().unwrap_or("file").to_string();
         self.edit_panel = Some(EditPanel::Conflict { path: path.clone() });
         let panel = crate::modal::Modal::new(
             tr!("edit.conflict.title"),
             vec![
                 crate::modal::ModalRow::Text(tr!("edit.conflict.text")),
+                crate::modal::ModalRow::Text(match host {
+                    Some(host) => {
+                        tr!("edit.conflict.file", "path" => path.as_str(), "host" => host)
+                    }
+                    None => path.clone(),
+                }),
                 crate::modal::ModalRow::Input {
                     key: crate::file_ops_dialog::NAME.to_string(),
                     label: tr!("edit.conflict.label"),
@@ -353,7 +417,8 @@ impl TerminalApp {
         match (button, panel) {
             (EDIT_OPEN, EditPanel::Ask { path }) => {
                 self.close_edit_panel();
-                self.files_edit_start(path);
+                let connection = self.edit_ask_owner.take();
+                self.edit_start_on(connection, path);
                 true
             }
             (EDIT_DOWNLOAD, EditPanel::Ask { path }) => {
@@ -365,24 +430,25 @@ impl TerminalApp {
                     // the same dialog as its *Download…* row.
                     self.open_sftp_open_download(path, name);
                 } else {
-                    self.files_download(path);
+                    let connection = self.edit_ask_owner.take();
+                    self.download_on(connection, path);
                 }
                 true
             }
-            (EDIT_OVERWRITE, EditPanel::Conflict { .. }) => {
+            (EDIT_OVERWRITE, EditPanel::Conflict { path }) => {
                 self.close_edit_panel();
-                self.edit_answer(emuterra_core::edit::ConflictChoice::Overwrite);
+                self.edit_answer(path, emuterra_core::edit::ConflictChoice::Overwrite);
                 true
             }
-            (EDIT_SAVE_AS, EditPanel::Conflict { .. }) => {
+            (EDIT_SAVE_AS, EditPanel::Conflict { path }) => {
                 let name = value_of(values, crate::file_ops_dialog::NAME).to_string();
                 self.close_edit_panel();
-                self.edit_answer(emuterra_core::edit::ConflictChoice::SaveAs(name));
+                self.edit_answer(path, emuterra_core::edit::ConflictChoice::SaveAs(name));
                 true
             }
-            (EDIT_DISCARD, EditPanel::Conflict { .. }) => {
+            (EDIT_DISCARD, EditPanel::Conflict { path }) => {
                 self.close_edit_panel();
-                self.edit_answer(emuterra_core::edit::ConflictChoice::Discard);
+                self.edit_answer(path, emuterra_core::edit::ConflictChoice::Discard);
                 true
             }
             (crate::file_ops_dialog::CANCEL, _) => {
@@ -394,66 +460,146 @@ impl TerminalApp {
     }
 
     /// Sends the **answer** to the conflict to the worker.
-    pub(crate) fn edit_answer(&mut self, choice: emuterra_core::edit::ConflictChoice) {
+    pub(crate) fn edit_answer(
+        &mut self,
+        remote: String,
+        choice: emuterra_core::edit::ConflictChoice,
+    ) {
+        let asking = self.edit_asking.take();
         let asked = self
-            .edit_worker
-            .as_ref()
-            .is_some_and(|worker| worker.send(crate::edit_worker::EditRequest::Resolve { choice }));
+            .edit_workers
+            .iter()
+            .find(|handle| Some(handle.id) == asking)
+            .is_some_and(|handle| {
+                handle
+                    .worker
+                    .send(crate::edit_worker::EditRequest::Resolve { remote, choice })
+            });
         if !asked {
             self.note = tr!("edit.no-remote");
         }
     }
 }
 impl TerminalApp {
-    /// Takes the **answers** the edit worker has given, and applies them.
+    /// Takes the **answers** the edit workers have given, and applies them.
     ///
     /// The drain is **not** a wait: the answers that have arrived are applied,
     /// and the ones that have not are waited for on the **next** frame.
     pub fn collect_edit_events(&mut self) -> bool {
-        let Some(worker) = self.edit_worker.as_mut() else {
-            return false;
-        };
-        let events = worker.drain();
-        if events.is_empty() {
-            return false;
+        let mut changed = self.end_stale_edit_workers();
+        let mut events = Vec::new();
+        for handle in &mut self.edit_workers {
+            for event in handle.worker.drain() {
+                events.push((handle.id, handle.connection.is_some(), event));
+            }
         }
-        for event in events {
-            match event {
-                crate::edit_worker::EditEvent::Fetched { remote, local } => {
-                    // The browser's **Open** outcome: the file the download
-                    // dialog confirmed is opened with the window's own opener,
-                    // and every other fetch keeps the download's own sentence.
-                    if !self.sftp_open_fetched(&local) {
-                        self.note = tr!("edit.downloading");
-                    }
-                    let _ = remote;
-                }
-                crate::edit_worker::EditEvent::Editing { remote, .. } => {
-                    self.note = tr!("edit.started");
-                    self.edit_target = Some(remote);
-                }
-                crate::edit_worker::EditEvent::Uploaded { remote } => {
-                    self.note = tr!("edit.uploaded", "path" => &remote);
-                }
-                crate::edit_worker::EditEvent::SavedAs { path, .. } => {
-                    self.note = tr!("edit.saved-as", "path" => &path);
-                }
-                crate::edit_worker::EditEvent::Discarded { remote } => {
-                    self.note = tr!("edit.discarded", "path" => &remote);
-                }
-                crate::edit_worker::EditEvent::Conflict { remote } => {
-                    self.files_edit_conflict(remote);
-                }
-                crate::edit_worker::EditEvent::Finished { remote } => {
-                    self.note = tr!("edit.finished", "path" => &remote);
-                    self.edit_target = None;
-                }
-                crate::edit_worker::EditEvent::Failed { reason } => {
-                    self.note = tr!("edit.failed", "reason" => &reason);
+        self.edit_workers.retain(|handle| !handle.worker.is_over());
+        changed |= !events.is_empty();
+        for (id, live, event) in events {
+            self.edit_event(id, live, event);
+        }
+        // One question at a time, and never over another panel.
+        if self.modal.is_none() {
+            while let Some((id, path)) = self.edit_conflicts.pop_front() {
+                let Some(host) = self
+                    .edit_workers
+                    .iter()
+                    .find(|handle| handle.id == id && handle.connection.is_some())
+                    .map(|handle| handle.host.clone())
+                else {
+                    continue;
+                };
+                self.edit_asking = Some(id);
+                self.show_edit_conflict(path, Some(&host));
+                changed = true;
+                break;
+            }
+        }
+        changed
+    }
+
+    /// Ends the workers of panes that are closed, have lost their connection
+    /// or have connected again. Their questions go with them.
+    fn end_stale_edit_workers(&mut self) -> bool {
+        let stale: Vec<u64> = self
+            .edit_workers
+            .iter()
+            .filter(|handle| {
+                handle
+                    .connection
+                    .as_ref()
+                    .is_some_and(|connection| self.connection_index(connection).is_none())
+            })
+            .map(|handle| handle.id)
+            .collect();
+        for id in &stale {
+            if let Some(handle) = self.edit_workers.iter_mut().find(|h| h.id == *id) {
+                handle.connection = None;
+                handle.worker.end();
+            }
+            self.edit_conflicts.retain(|(asked, _)| asked != id);
+            if self.edit_asking == Some(*id) {
+                self.edit_asking = None;
+                if matches!(self.edit_panel, Some(EditPanel::Conflict { .. })) {
+                    self.close_edit_panel();
                 }
             }
         }
-        true
+        !stale.is_empty()
+    }
+
+    /// One answer of the worker `id`.
+    fn edit_event(&mut self, id: u64, live: bool, event: crate::edit_worker::EditEvent) {
+        match event {
+            crate::edit_worker::EditEvent::Fetched { local, .. } => {
+                // The browser's **Open** outcome: the file the download
+                // dialog confirmed is opened with the window's own opener,
+                // and every other fetch says where the file is.
+                if !self.sftp_open_fetched(&local) {
+                    let shown = local.display().to_string();
+                    self.note = tr!("edit.downloaded", "path" => &shown);
+                }
+            }
+            crate::edit_worker::EditEvent::Editing { .. } => {
+                self.note = tr!("edit.started");
+            }
+            crate::edit_worker::EditEvent::Uploaded { remote } => {
+                self.note = tr!("edit.uploaded", "path" => &remote);
+            }
+            crate::edit_worker::EditEvent::SavedAs { path, .. } => {
+                self.note = tr!("edit.saved-as", "path" => &path);
+            }
+            crate::edit_worker::EditEvent::Discarded { remote } => {
+                self.note = tr!("edit.discarded", "path" => &remote);
+            }
+            crate::edit_worker::EditEvent::Conflict { remote } => {
+                if live {
+                    let question = (id, remote);
+                    if !self.edit_conflicts.contains(&question) {
+                        self.edit_conflicts.push_back(question);
+                    }
+                }
+            }
+            crate::edit_worker::EditEvent::Finished { remote } => {
+                self.note = tr!("edit.finished", "path" => &remote);
+            }
+            crate::edit_worker::EditEvent::SaveFailed { copy, reason } => {
+                let copy = copy.display().to_string();
+                self.note = tr!("edit.save-failed", "reason" => &reason, "path" => &copy);
+            }
+            crate::edit_worker::EditEvent::Kept { remote, copy } => {
+                let copy = copy.display().to_string();
+                self.note = tr!("edit.kept", "remote" => &remote, "path" => &copy);
+                self.remember_failure(crate::status_details::StatusEvent::new(
+                    crate::status_details::StatusEventKind::FileOperation,
+                    None,
+                    self.note.clone(),
+                ));
+            }
+            crate::edit_worker::EditEvent::Failed { reason } => {
+                self.note = tr!("edit.failed", "reason" => &reason);
+            }
+        }
     }
 
     /// Asks the server for the attributes of the entry under the cursor.
@@ -483,6 +629,28 @@ impl TerminalApp {
 }
 
 // ── The edit of a remote file ───────────────────────────
+
+/// The pane an operation was asked from and the connection it had then. A
+/// pane that connects again has a new one.
+#[derive(Debug, Clone)]
+pub(crate) struct Connection {
+    /// The pane.
+    pub(crate) pane: crate::pane_tree::PaneId,
+    /// Its connection; `None` for a pane with no remote side.
+    channels: Option<std::sync::Weak<emuterra_sshcore::sync_session::SessionChannels>>,
+}
+
+/// The edit worker of one connection.
+pub(crate) struct EditHandle {
+    /// What the worker's questions are known by.
+    id: u64,
+    /// The connection it serves; `None` once it has been told to end.
+    connection: Option<Connection>,
+    /// The host, as a question names it.
+    host: String,
+    /// The worker.
+    worker: crate::edit_worker::EditWorker,
+}
 
 /// The **panel** the edit is asking.
 ///

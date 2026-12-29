@@ -22,6 +22,8 @@ pub(crate) fn typed_ssh_initial(
         proxy_jump: command.jump.clone().unwrap_or_default(),
         name: command.host.clone(),
         save: true,
+        // The offer follows a connect that succeeded.
+        connected: true,
         ..Default::default()
     }
 }
@@ -217,29 +219,7 @@ impl TerminalApp {
         };
         let cursor_row = grid.viewport_row_text(grid.cursor().row);
         let succeeded = crate::typed_ssh_offer::remote_shell_prompt(&cursor_row);
-        let host_key = parsed.host.to_ascii_lowercase();
-        if !emuterra_session::typed_ssh::offer_is_allowed(
-            succeeded,
-            self.bookmark_store()
-                .and_then(|s| s.load().ok())
-                .is_some_and(|all| {
-                    all.iter().any(|b| {
-                        (b.hostname.eq_ignore_ascii_case(&parsed.host)
-                            || b.alias
-                                .as_deref()
-                                .is_some_and(|a| a.eq_ignore_ascii_case(&parsed.host)))
-                            && (parsed.user.as_deref().unwrap_or("").is_empty()
-                                || b.user
-                                    .eq_ignore_ascii_case(parsed.user.as_deref().unwrap_or("")))
-                            && parsed.port.unwrap_or(22) == b.port
-                    })
-                }),
-            self.settings
-                .get_list("ssh.typed_ssh_never_hosts")
-                .is_some_and(|hosts| hosts.iter().any(|h| h.eq_ignore_ascii_case(&parsed.host)))
-                || self.typed_ssh_offered.contains(&host_key),
-            true,
-        ) {
+        if !self.may_offer_to_save(&parsed, succeeded) {
             self.typed_ssh_password = None;
             return false;
         }
@@ -263,6 +243,56 @@ impl TerminalApp {
         }) {
             self.typed_ssh_password = None;
         }
+        // The shell running `ssh` is not the host's session: it keeps its name.
+        self.offered_session = None;
+        self.ask_to_save(parsed);
+        true
+    }
+
+    /// Whether a connect to this target may be offered for saving: the offer
+    /// is on, and the host is neither saved nor already answered for.
+    fn may_offer_to_save(
+        &self,
+        parsed: &emuterra_session::typed_ssh::ParsedSshCommand,
+        succeeded: bool,
+    ) -> bool {
+        let user = parsed.user.as_deref().unwrap_or("");
+        let bookmarked = self
+            .bookmark_store()
+            .and_then(|s| s.load().ok())
+            .is_some_and(|all| {
+                all.iter().any(|b| {
+                    (b.hostname.eq_ignore_ascii_case(&parsed.host)
+                        || b.alias
+                            .as_deref()
+                            .is_some_and(|a| a.eq_ignore_ascii_case(&parsed.host)))
+                        && (user.is_empty() || b.user.eq_ignore_ascii_case(user))
+                        && parsed.port.unwrap_or(22) == b.port
+                })
+            });
+        // A listed host named by its alias alone is saved, wherever it is from.
+        let listed = user.is_empty()
+            && parsed.port.is_none()
+            && self
+                .host_facts
+                .iter()
+                .any(|f| f.alias.eq_ignore_ascii_case(&parsed.host));
+        let suppressed = self
+            .settings
+            .get_list("ssh.typed_ssh_never_hosts")
+            .is_some_and(|hosts| hosts.iter().any(|h| h.eq_ignore_ascii_case(&parsed.host)))
+            || self
+                .typed_ssh_offered
+                .contains(&parsed.host.to_ascii_lowercase());
+        emuterra_session::typed_ssh::offer_is_allowed(
+            succeeded,
+            bookmarked || listed,
+            suppressed,
+            self.settings.bool_or_default("ssh.offer_save_typed"),
+        )
+    }
+
+    fn ask_to_save(&mut self, parsed: emuterra_session::typed_ssh::ParsedSshCommand) {
         let label = parsed
             .user
             .as_deref()
@@ -273,6 +303,23 @@ impl TerminalApp {
             crate::typed_ssh_offer::offer_modal(&label, self.typed_ssh_password.is_some()),
             crate::icons::dialog_icon("dialog.typed-ssh"),
         );
+    }
+
+    /// Raises the save offer of a search connect, once no other panel is open.
+    pub(crate) fn raise_waiting_save_offer(&mut self) -> bool {
+        if self.modal_is_open() || self.typed_ssh_pending.is_some() {
+            return false;
+        }
+        let Some((parsed, pane)) = self.save_offer_ready.take() else {
+            return false;
+        };
+        if !self.may_offer_to_save(&parsed, true) {
+            return false;
+        }
+        // No password was captured for a connect the window made itself.
+        self.typed_ssh_password = None;
+        self.offered_session = pane.map(|pane| (pane, parsed.clone()));
+        self.ask_to_save(parsed);
         true
     }
 
@@ -408,6 +455,7 @@ impl TerminalApp {
                 .filter(|value| !value.is_empty()),
             legacy: Some(value_of(crate::connect_dialog::LEGACY) == "true"),
             editing: self.connect_editing.is_some(),
+            connected: false,
         };
         let rebuilt = crate::connect_dialog::modal_with(&self.connect_defaults, &initial);
         let Some(modal) = self.modal.as_mut() else {
@@ -462,10 +510,10 @@ impl TerminalApp {
                 ],
             )
             .with_filter(tr!("connect-dialog.all-files"), &["*"]);
-        let ssh_dir = emuterra_session::paths::Paths::resolve()
-            .ssh_config_file()
-            .parent()
-            .map(|p| p.to_path_buf());
+        let ssh_dir = self
+            .state_paths
+            .as_ref()
+            .and_then(|paths| paths.ssh_config_file().parent().map(|p| p.to_path_buf()));
         if let Some(dir) = ssh_dir.filter(|d| d.is_dir()) {
             request = request.in_folder(dir);
         }
@@ -558,10 +606,16 @@ impl TerminalApp {
     /// did not get one should be told before the window starts a handshake.
     pub(crate) fn connect_dialog_submit(&mut self, values: Vec<(String, String)>) {
         let defaults = self.connect_defaults.clone();
+        // A form with no *Save as bookmark* box that edits no host is the one
+        // the save offer opened over a session that is already there.
+        let stores_only = self.connect_editing.is_none()
+            && !values
+                .iter()
+                .any(|(key, _)| key == crate::connect_dialog::SAVE);
         let request = match crate::connect_dialog::read(&values, &defaults) {
             // An **edit** always saves: its form has no *Save as bookmark* box.
             Ok(mut request) => {
-                if self.connect_editing.is_some() {
+                if self.connect_editing.is_some() || stores_only {
                     request.save = true;
                 }
                 request
@@ -598,6 +652,15 @@ impl TerminalApp {
                 Some(name) => tr!("status.bookmark-saved", "name" => &name.to_string()),
                 None => tr!("status.bookmark-alias-saved", "alias" => &alias.to_string()),
             };
+            return;
+        }
+
+        if stores_only {
+            self.close_modal();
+            if let Some(name) = saved {
+                self.give_the_session_its_name(&request, &name);
+                self.note = tr!("status.bookmark-saved", "name" => &name.to_string());
+            }
             return;
         }
 
@@ -642,6 +705,34 @@ impl TerminalApp {
     }
 
     // --- the tree's own menu ---------------------
+
+    /// The session the offer was made for takes the saved host's name, so the
+    /// tab, a reconnect and a restored layout are the bookmark's. A form that
+    /// was changed to name another target leaves the session as it is.
+    fn give_the_session_its_name(
+        &mut self,
+        request: &crate::connect_dialog::ConnectRequest,
+        name: &str,
+    ) {
+        let Some((id, offered)) = self.offered_session.take() else {
+            return;
+        };
+        let same = offered.host.eq_ignore_ascii_case(&request.host)
+            && offered.port.unwrap_or(22) == request.port;
+        let Some(index) = self.pane_index_of(id).filter(|_| same) else {
+            return;
+        };
+        let target = self.target_for(name).ok();
+        if let Some(pane) = self.panes.get_mut(index) {
+            pane.tab.title = name.to_string();
+            pane.origin = emuterra_session::layout::PaneOrigin::host(name.to_string());
+            if target.is_some() {
+                pane.target = target;
+            }
+        }
+        self.mark_open_rows();
+        self.note_layout_change();
+    }
 
     /// Stores a captured password only after the typed SSH form was explicitly saved,
     /// and only for the target whose prompt took it.
@@ -791,6 +882,7 @@ impl TerminalApp {
             auth_mode: None,
             legacy: None,
             editing: true,
+            connected: false,
         };
         self.connect_editing = Some(alias.clone());
         let modal = crate::connect_dialog::modal_with(&self.connect_defaults, &initial);

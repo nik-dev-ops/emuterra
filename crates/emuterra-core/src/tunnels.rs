@@ -64,7 +64,8 @@ use crate::chain::Hop;
 use crate::connect::{open_raw_connection, open_raw_connection_over, ConnectError, ConnectOptions};
 use crate::password::PasswordSaveReport;
 use crate::target::{
-    prepare_target, ConfigForwards, ConnectTarget, Prepared, TargetProvider, TargetResolver,
+    hop_legacy_algorithms, prepare_target, ConfigForwards, ConnectTarget, Prepared, TargetProvider,
+    TargetResolver,
 };
 
 // ---------------------------------------------------------------------------
@@ -422,13 +423,18 @@ impl Drop for HostLease {
     }
 }
 
+/// A host's place in the registry: its connection, once there is one.
+type Slot = Arc<tokio::sync::Mutex<std::sync::Weak<SharedHost>>>;
+
 /// The registry: the map from a host to its connection.
 struct Registry {
     runtime: Runtime,
     resolver: Arc<dyn TargetResolver>,
     provider: Arc<dyn TargetProvider>,
     max_depth: usize,
-    hosts: tokio::sync::Mutex<HashMap<HostKey, std::sync::Weak<SharedHost>>>,
+    /// One lock per host, so a connect holds back the callers of its own host
+    /// only. The map's lock is held for the look-up alone.
+    hosts: std::sync::Mutex<HashMap<HostKey, Slot>>,
     /// What was done with the passwords of the tunnels' connections.
     ///
     /// ## Why the registry keeps them
@@ -478,13 +484,40 @@ impl Registry {
         .map_err(|error| TunnelFailure::permanent(error.to_string()))?;
         let key = HostKey::of_chain(&prepared.chain);
 
-        let mut hosts = self.hosts.lock().await;
-        if let Some(existing) = hosts.get(&key).and_then(std::sync::Weak::upgrade) {
+        let slot = Arc::clone(self.slots().entry(key.clone()).or_default());
+        let mut connected = slot.lock().await;
+        if let Some(existing) = connected.upgrade() {
             return Ok((key, HostLease::new(existing)));
         }
-        let shared = self.open(target, &prepared).await?;
-        hosts.insert(key.clone(), Arc::downgrade(&shared));
-        Ok((key, HostLease::new(shared)))
+        match self.open(target, &prepared).await {
+            Ok(shared) => {
+                *connected = Arc::downgrade(&shared);
+                Ok((key, HostLease::new(shared)))
+            }
+            Err(failure) => {
+                drop(connected);
+                self.discard(&key, slot);
+                Err(failure)
+            }
+        }
+    }
+
+    fn slots(&self) -> std::sync::MutexGuard<'_, HashMap<HostKey, Slot>> {
+        self.hosts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Removes the entry of a connect that failed, unless another caller is
+    /// waiting on it.
+    fn discard(&self, key: &HostKey, slot: Slot) {
+        let mut hosts = self.slots();
+        // Two owners: the map and this caller.
+        if Arc::strong_count(&slot) == 2
+            && hosts.get(key).is_some_and(|kept| Arc::ptr_eq(kept, &slot))
+        {
+            hosts.remove(key);
+        }
     }
 
     /// Opens the connection of a prepared target — through its chain when it
@@ -515,7 +548,12 @@ impl Registry {
                 agent_forward: parts.agent_forward,
                 agent_add: parts.agent_add,
                 add_keys: parts.add_keys,
-                legacy_algorithms: self.provider.legacy_algorithms(target, hop),
+                legacy_algorithms: hop_legacy_algorithms(
+                    self.provider.as_ref(),
+                    target,
+                    hop,
+                    index == last,
+                ),
                 // The provider is the front end's: the window continues past a
                 // config key that is not on the disk, the CLI does not. A tunnel
                 // opens the host's connection by the host's own rule.
@@ -595,9 +633,12 @@ impl Registry {
     }
 
     /// Forgets a host's connection — the next tunnel to it dials again.
-    async fn forget(&self, key: &HostKey) {
-        let mut hosts = self.hosts.lock().await;
-        hosts.remove(key);
+    fn forget(&self, key: &HostKey) {
+        let mut hosts = self.slots();
+        // A slot that is being dialled stays: that connection is a new one.
+        if hosts.get(key).is_some_and(|slot| slot.try_lock().is_ok()) {
+            hosts.remove(key);
+        }
     }
 }
 
@@ -641,7 +682,7 @@ impl HostConnections {
                 resolver,
                 provider,
                 max_depth: crate::chain::default_jump_max_depth(),
-                hosts: tokio::sync::Mutex::new(HashMap::new()),
+                hosts: std::sync::Mutex::new(HashMap::new()),
                 reports: std::sync::Mutex::new(Vec::new()),
             }),
         })
@@ -692,7 +733,7 @@ impl HostConnections {
             Ok(Ok(session)) => Ok(session),
             Ok(Err(error)) => {
                 if is_a_dropped_connection(&error) {
-                    self.registry.forget(&key).await;
+                    self.registry.forget(&key);
                 }
                 Err(TunnelFailure::transient(error.to_string()))
             }
@@ -765,9 +806,17 @@ impl HostConnections {
 
     /// How many hosts are connected.
     pub async fn hosts(&self) -> usize {
-        let mut hosts = self.registry.hosts.lock().await;
-        hosts.retain(|_, host| host.strong_count() > 0);
-        hosts.len()
+        let mut hosts = self.registry.slots();
+        let mut connected = 0;
+        hosts.retain(|_, slot| {
+            let Ok(host) = slot.try_lock() else {
+                return true;
+            };
+            let live = host.strong_count() > 0;
+            connected += usize::from(live);
+            live || Arc::strong_count(slot) > 1
+        });
+        connected
     }
 
     /// Forgets a host's connection — the next tunnel to it dials again.
@@ -776,7 +825,7 @@ impl HostConnections {
     /// is not a connection the next tunnel may use, and a registry that kept
     /// it would hand every later tunnel a dead connection.
     pub async fn forget(&self, key: &HostKey) {
-        self.registry.forget(key).await;
+        self.registry.forget(key);
     }
 
     /// Runs a task on the runtime **the connections live on**.
@@ -852,7 +901,7 @@ impl SshOpener {
             Ok(Ok(stream)) => Ok(SshChannel::with_lease(stream, Arc::new(shared))),
             Ok(Err(error)) => {
                 if is_a_dropped_connection(&error) {
-                    self.registry.forget(&key).await;
+                    self.registry.forget(&key);
                     *self.lease.lock().await = None;
                 }
                 Err(TunnelFailure::transient(error.to_string()))

@@ -205,6 +205,8 @@ pub struct SyncPanel {
     remote: Option<RemoteEnd>,
     /// The algorithm the checksums are taken with.
     algo: ChecksumAlgo,
+    /// The host the server's folder is on, as the panel names it.
+    host: Option<String>,
     /// Whether the content is compared and not only the size and the time.
     checksum: bool,
     /// The plan as it is shown — `None` before the first comparison.
@@ -233,6 +235,7 @@ impl SyncPanel {
             destination: destination.into(),
             remote: None,
             algo,
+            host: None,
             checksum,
             plan: None,
             shown: false,
@@ -261,6 +264,7 @@ impl SyncPanel {
             destination: destination.into(),
             remote: Some(remote),
             algo,
+            host: None,
             checksum,
             plan: None,
             shown: false,
@@ -269,6 +273,12 @@ impl SyncPanel {
         };
         panel.rebuild();
         panel
+    }
+
+    /// Names the host of the server's folder.
+    pub fn set_host(&mut self, host: String) {
+        self.host = Some(host);
+        self.rebuild();
     }
 
     /// Which of the two folders is **on the server** — `None` when both are
@@ -544,6 +554,12 @@ impl SyncPanel {
                 field: Field::with_text(&self.destination),
             },
         ];
+        if let Some(host) = &self.host {
+            rows.insert(
+                0,
+                ModalRow::Text(tr!("file-ops.on-host", "host" => host.as_str())),
+            );
+        }
         let items = match &self.plan {
             Some(plan) => plan_items(plan),
             None => Vec::new(),
@@ -567,11 +583,23 @@ impl SyncPanel {
             label: tr!("sync-panel.delete-extras"),
             selected: self.delete,
         });
+        // **Run** is the action the panel exists for: the sync itself. A plan
+        // that removes files wears the danger look.
+        let removes = self.delete
+            && self
+                .plan
+                .as_ref()
+                .is_some_and(|plan| !plan.removals.is_empty());
+        let run = ModalButton::new(RUN, tr!("sync-panel.run"));
+        let run = if removes {
+            run.destructive_primary()
+        } else {
+            run.primary()
+        };
         rows.push(ModalRow::Buttons {
             buttons: vec![
                 ModalButton::new(COMPARE, tr!("sync-panel.compare")),
-                // **Run** is the action the panel exists for: the sync itself.
-                ModalButton::new(RUN, tr!("sync-panel.run")).primary(),
+                run,
                 ModalButton::new(COMPARE_TEXT, tr!("sync-panel.compare-text")),
                 ModalButton::new(CANCEL, tr!("button-cancel")),
             ],

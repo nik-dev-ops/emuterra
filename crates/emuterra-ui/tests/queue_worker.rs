@@ -174,6 +174,7 @@ impl Seen {
                 reason,
             } => self.refused.push((planned, name, reason)),
             QueueEvent::Failed { reason } => self.failed = Some(reason),
+            QueueEvent::Moved { .. } => {}
             QueueEvent::Idle => self.idle = true,
             QueueEvent::JournalActionFinished { id, target } => {
                 self.journal_actions.push((id, target))
@@ -1143,12 +1144,14 @@ impl SshFixture {
         names
     }
 
-    /// How many bytes the served tree holds.
+    /// How many bytes the served tree holds. Each file is asked on its own:
+    /// Windows updates the size in
+    /// a directory listing late for a file that is still open.
     fn served_size(&self) -> u64 {
         std::fs::read_dir(self.root.join(SERVED))
             .expect("the served folder")
             .filter_map(|entry| entry.ok())
-            .filter_map(|entry| entry.metadata().ok())
+            .filter_map(|entry| std::fs::metadata(entry.path()).ok())
             .map(|meta| meta.len())
             .sum()
     }
@@ -1212,6 +1215,7 @@ fn a_window_with(config: &Path, settings: &Settings, browser: bool) -> TerminalA
         "/../../assets/fonts/mono-test.ttf"
     ))
     .expect("the bundled font");
+    let rows = crate::list_rows_lock();
     let app = TerminalApp::with_session(
         "emuterra",
         Session::spawn_local(80, 24).expect("a local shell"),
@@ -1227,6 +1231,7 @@ fn a_window_with(config: &Path, settings: &Settings, browser: bool) -> TerminalA
     // The queue's durable identity resolves the store key against the
     // **same** configuration the window's connector dials from (F2).
     .with_ssh_config_path(config.display().to_string());
+    drop(rows);
     let config = config.to_path_buf();
     let passwords = emuterra_ui::connect::PasswordSetup {
         store: Arc::new(emuterra_secrets::MemoryStore::new()),
@@ -1348,6 +1353,24 @@ fn wait_until_running(app: &mut TerminalApp, name: &str) -> QueueRow {
     }
 }
 
+/// Waits until the served folder holds no part file of a transfer.
+fn wait_for_no_part_file(fixture: &SshFixture) {
+    let deadline = Instant::now() + ARRIVAL;
+    loop {
+        let parts: Vec<String> = std::fs::read_dir(fixture.root.join(SERVED))
+            .expect("the served folder")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains("emuterra-part"))
+            .collect();
+        if parts.is_empty() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "part files stayed: {parts:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Waits for both witnesses that an upload has started: the window's queue
 /// event and the delayed server's first file write. The server-side size
 /// change is the progress event for this WAN fixture; the deadline only
@@ -1462,6 +1485,7 @@ fn closing_the_tab_stops_the_worker_that_session_owned() {
 
     // And **no task is left running**: the bytes stopped where they were,
     // the row does not move again, and the engine's part file is gone.
+    wait_for_no_part_file(&fixture);
     let served = fixture.served_size();
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(
@@ -2115,6 +2139,41 @@ fn cancel_all_stops_both_hosts() {
         fast_before,
         "no byte moves on the fast host after *Cancel all*"
     );
+}
+
+/// *Pause* stops a chunk that is moving, not only the chunks after it, and
+/// *Resume* finishes the file with the same content.
+#[test]
+fn pause_stops_a_chunk_in_flight_and_resume_completes_the_file() {
+    let journal_dir = tempfile::tempdir().expect("a private journal directory");
+    let settings = two_host_settings(journal_dir.path());
+    let (mut app, fixtures) = slow_connected(&settings);
+    let bytes = bytes_of(512 * 1024);
+    let local = fixtures.slow.local("paused.bin", &bytes);
+    let before = fixtures.slow.served_size();
+    queue_an_upload(&mut app, &local, &format!("/{SERVED}"));
+    wait_until_running_on_server(&mut app, &fixtures.slow, "paused.bin", before);
+
+    app.files_button(emuterra_ui::transfer_queue::PAUSE_ALL);
+    // The requests that were already sent are answered first.
+    std::thread::sleep(Duration::from_millis(300));
+    let at_pause = fixtures.slow.served_size();
+    std::thread::sleep(Duration::from_millis(300));
+    app.collect_queue_events();
+    assert_eq!(
+        fixtures.slow.served_size(),
+        at_pause,
+        "no byte moves after *Pause*"
+    );
+    assert!(at_pause < bytes.len() as u64, "the chunk was cut short");
+    assert_eq!(queue_row(&app, "paused.bin").state, QueueState::Paused);
+
+    app.files_button(emuterra_ui::transfer_queue::RESUME_ALL);
+    let row = wait_until_finished(&mut app, "paused.bin");
+    assert_eq!(row.state, QueueState::Done, "{row:?}");
+    let landed = std::fs::read(fixtures.slow.root.join(SERVED).join("paused.bin"))
+        .expect("the uploaded file");
+    assert!(landed == bytes, "the content differs after a resume");
 }
 
 /// A slow upload reports bytes in its row while its current chunk is moving.

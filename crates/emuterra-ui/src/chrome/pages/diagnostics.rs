@@ -204,7 +204,7 @@ pub(crate) fn diagnostics_page_hits(view: &DiagnosticsPageView<'_>) -> Vec<Spot>
     let mut hits: Vec<Spot> = Vec::new();
     for (index, band) in layout.lines.iter().enumerate() {
         hits.push(Spot {
-            hit: Hit::DiagnosticsRow(index),
+            hit: Hit::DiagnosticsRow(layout.scroll + index),
             band: *band,
         });
     }

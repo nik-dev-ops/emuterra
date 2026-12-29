@@ -141,6 +141,19 @@ emt known-hosts add web --accept-fingerprint SHA256:…
 
 `rm` takes a host or alias and keeps the rest of the file. Global files are written only with `--file`. `add` fetches the key and writes it only if it matches the fingerprint you give; no credentials are sent. `ssh-keygen -R 192.0.2.10` also works.
 
+## Edited files that did not reach the server
+
+Emuterra keeps your copy of an edited file when the change is not on the server.
+
+| Message | What to do |
+|---|---|
+| `The save did not reach the server: <reason> Your copy is kept at <path>` | fix the reason, then save again in the editor or copy the file to the server yourself |
+| `The change is not on the server. Your copy is kept at <path>` | open the copy at that path and upload it |
+| `The last change of <file> is not on the server. Your copy is kept at <path>` | the same, after the tab or window closed |
+| `Copies of edited files are still here (N): <path> Nothing was deleted.` | shown at start, for example after the program was killed. Check the copies, then delete the ones you do not need |
+
+See [files and transfers](file-transfer.md).
+
 ## Pasting and the clipboard
 
 | Message | Meaning |

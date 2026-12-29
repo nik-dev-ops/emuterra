@@ -9,7 +9,12 @@ pub(super) enum Job {
     /// The backend has to know the task before it may do anything for it.
     Register { task: TaskId, spec: TransferSpec },
     /// The action to perform.
-    Perform { action: Action, now: Instant },
+    Perform {
+        action: Action,
+        now: Instant,
+        /// Set when the chunk is no longer wanted.
+        stop: Arc<std::sync::atomic::AtomicBool>,
+    },
 }
 
 /// What a lane says back.
@@ -121,6 +126,9 @@ where
     pub(super) journal: Option<JournalFile>,
     /// The sentences the run had to say.
     pub(super) notes: Vec<String>,
+    /// The folders that were not copied, until a report or a caller takes
+    /// them.
+    pub(super) refused_trees: Vec<RefusedTree>,
     /// The store key of the host — what the journal carries as the target.
     pub(super) target: String,
     /// The actions the engine asked for and the backend has not answered yet.
@@ -146,6 +154,8 @@ where
     /// them — it is the channel the checks on the destination travel on, so
     /// that a check does not wait behind the bytes of a file.
     pub(super) workers: Vec<Worker>,
+    /// The stop flags of the tasks, shared with whoever presses.
+    pub(super) stops: TransferStops,
     /// What the lanes say back.
     pub(super) messages: mpsc::Receiver<LaneMessage>,
     /// The handle of the lane's own end of the conversation.
@@ -166,6 +176,29 @@ where
     /// The ceiling on the bytes that move (`transfer.speed_limit_kib`), shared
     /// with the queue's other runners when the window sets it.
     pub(super) speed: Arc<emuterra_transfer::SpeedLimit>,
+}
+
+/// A lister that goes on past a folder below the root that cannot be listed.
+struct PartialLister<'a, L> {
+    backend: &'a mut L,
+    root: RemotePath,
+    unreadable: Vec<String>,
+}
+
+impl<L: emuterra_sshfs::TreeLister> emuterra_sshfs::TreeLister for PartialLister<'_, L> {
+    fn entries(
+        &mut self,
+        dir: &RemotePath,
+    ) -> Result<Vec<(Vec<u8>, emuterra_sshfs::EntryFacts)>, emuterra_sshfs::BackendError> {
+        match self.backend.entries(dir) {
+            Err(error) if *dir != self.root => {
+                self.unreadable
+                    .push(format!("the folder {dir} could not be read: {error}"));
+                Ok(Vec::new())
+            }
+            listed => listed,
+        }
+    }
 }
 
 impl<S> TransferRunner<S>
@@ -225,11 +258,13 @@ where
             verifier: state,
             journal: None,
             notes: Vec::new(),
+            refused_trees: Vec::new(),
             target: String::new(),
             pending: VecDeque::new(),
             clock: Instant::now(),
             started: Instant::now(),
             workers: Vec::new(),
+            stops: TransferStops::default(),
             messages,
             sender,
             progress_published,
@@ -309,8 +344,9 @@ where
                 while let Ok(job) = inbox.recv() {
                     match job {
                         Job::Register { task, spec } => backend.register(task, spec),
-                        Job::Perform { action, now } => {
+                        Job::Perform { action, now, stop } => {
                             let task = action_task(&action);
+                            backend.set_stop_flag(Some(stop));
                             let events = guarded_perform(task, || backend.perform(action, now));
                             let all = backend.notes();
                             let fresh: Vec<String> = all[sent.min(all.len())..].to_vec();
@@ -440,6 +476,12 @@ where
                 cancel();
             }
         })
+    }
+
+    /// Takes the stop flags from the caller, which can then stop a chunk
+    /// while this runner's thread is busy with it.
+    pub fn set_stops(&mut self, stops: TransferStops) {
+        self.stops = stops;
     }
 
     /// The runtime the backend's work runs on — **shared**.
@@ -640,6 +682,12 @@ where
         notes
     }
 
+    /// Takes the folders that were refused since the last call — what a
+    /// caller that queues and steps has to tell the person.
+    pub fn take_refused_trees(&mut self) -> Vec<RefusedTree> {
+        std::mem::take(&mut self.refused_trees)
+    }
+
     /// Moves the files of the request.
     pub fn run(&mut self, request: &TransferRequest) -> TransferReport {
         // `sftp.copy_mode = resume` on a command line: every file continues
@@ -652,6 +700,8 @@ where
                 .collect();
             return self.run_resuming(request, &resume);
         }
+        // The report speaks of this run only.
+        self.refused_trees.clear();
         self.enqueue(request);
         self.drive();
         self.report()
@@ -665,6 +715,7 @@ where
         request: &TransferRequest,
         resume: &std::collections::BTreeSet<std::path::PathBuf>,
     ) -> TransferReport {
+        self.refused_trees.clear();
         self.enqueue_resuming(request, resume);
         self.drive();
         self.report()
@@ -997,15 +1048,19 @@ where
     /// window is paused for the command line's `emt transfer ls` too,
     /// and a resume offers it.
     pub fn pause_task(&mut self, id: TaskId) -> bool {
+        self.stops.stop(id);
         let paused = self.engine.pause(id);
         if paused {
             self.write_journal(true);
+        } else {
+            self.stops.reset(id);
         }
         paused
     }
 
     /// Starts a paused task again.
     pub fn resume_task(&mut self, id: TaskId) -> bool {
+        self.stops.reset(id);
         let resumed = self.engine.resume(id);
         if resumed {
             self.write_journal(true);
@@ -1015,6 +1070,7 @@ where
 
     /// Stops a task for good.
     pub fn cancel_task(&mut self, id: TaskId) -> bool {
+        self.stops.stop(id);
         let cancelled = self.engine.cancel(id);
         if cancelled {
             self.write_journal(true);
@@ -1076,8 +1132,9 @@ where
     /// The **ids** are the ones that were there, so the caller can tell the
     /// person what the answer did.
     pub fn cancel_all_tasks(&mut self) -> Vec<TaskId> {
-        let ids: Vec<TaskId> = self.engine.snapshot().iter().map(|view| view.id).collect();
+        let ids: Vec<TaskId> = self.engine.task_ids().collect();
         let mut stopped = Vec::new();
+        self.stops.stop_all();
         for id in &ids {
             if self.engine.cancel(*id) {
                 stopped.push(*id);
@@ -1093,6 +1150,61 @@ where
     /// of.
     pub fn snapshot(&self) -> Vec<TaskView> {
         self.engine.snapshot()
+    }
+
+    /// The views of the tasks `keep` answers for; none is built for the rest.
+    pub fn snapshot_of(&self, keep: impl Fn(TaskId) -> bool) -> Vec<TaskView> {
+        self.engine.snapshot_of(keep)
+    }
+
+    /// The two paths of a task and the facts of its source.
+    pub fn task_file(&self, id: TaskId) -> Option<CopiedFile> {
+        self.specs.get(&id.0).map(|spec| CopiedFile {
+            local: spec.local.clone(),
+            remote: spec.remote.to_string(),
+            size: spec.size,
+            mtime: spec.mtime,
+        })
+    }
+
+    /// Why a finished task was not verified as asked, when it was not.
+    pub fn verification_shortfall(&self, id: TaskId) -> Option<String> {
+        let verifier = self
+            .verifier
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match verifier.reports.get(&id.0) {
+            Some(report) if report.passed && report.level == self.verify => None,
+            Some(report) => Some(
+                report
+                    .note
+                    .clone()
+                    .or_else(|| report.detail.clone())
+                    .unwrap_or_else(|| report.level.name().to_string()),
+            ),
+            None if self.verify == Verify::Off => None,
+            None => Some(Verify::Off.name().to_string()),
+        }
+    }
+
+    /// Whether the engine still holds a task.
+    pub fn has_task(&self, id: TaskId) -> bool {
+        self.engine.task_ids().any(|held| held == id)
+    }
+
+    /// The identifiers of the tasks the engine holds.
+    pub fn task_ids(&self) -> Vec<TaskId> {
+        self.engine.task_ids().collect()
+    }
+
+    /// Each task's identifier with a number that changes when its view would.
+    pub fn task_marks(&self) -> impl Iterator<Item = (TaskId, u64)> + '_ {
+        self.engine.task_marks()
+    }
+
+    /// How many task views have been built — the cost of watching the queue.
+    pub fn views_built(&self) -> u64 {
+        self.engine.views_built()
     }
 
     /// The journal of the engine's current state — the file the command line
@@ -1118,10 +1230,31 @@ where
         let mut files: Vec<TransferFile> = Vec::new();
         let mut refused: BTreeMap<PathBuf, String> = BTreeMap::new();
         let mut notes: Vec<String> = Vec::new();
+        // The folders this run has seen or made on the server.
+        let mut known: BTreeSet<Vec<u8>> = BTreeSet::new();
         for tree in &request.trees {
             match request.direction {
                 Direction::Upload => match walk_local_tree(&tree.local, self.max_depth()) {
                     Ok(local) => {
+                        // The **merge**: the files that are already under the
+                        // root on the server, asked before anything is made.
+                        // Only a rule that keeps some of them needs them.
+                        let existing = if tree.conflict == ConflictRule::Overwrite {
+                            BTreeMap::new()
+                        } else {
+                            let wanted = local.files.iter().map(|file| file.relative.as_slice());
+                            match self.remote_files_under(&tree.remote, wanted) {
+                                Ok(existing) => existing,
+                                Err(reason) => {
+                                    self.refused_trees.push(RefusedTree {
+                                        destination: tree.remote.to_string(),
+                                        reason,
+                                        source_unread: false,
+                                    });
+                                    continue;
+                                }
+                            }
+                        };
                         // The tree's **root** is made on the server **before**
                         // its files: a file cannot be written into a folder
                         // that is not there, and SFTP v3 has no "mkdir -p" —
@@ -1129,7 +1262,7 @@ where
                         // `sftp-server` refuses an `open` in a folder that is
                         // not there), so the root is made **one level at a
                         // time**.
-                        if let Err(error) = self.make_remote_folder(&tree.remote) {
+                        if let Err(error) = self.make_remote_folder(&tree.remote, &mut known) {
                             notes.push(format!(
                                 "the folder {} could not be made on the server: {error}",
                                 tree.remote
@@ -1137,7 +1270,7 @@ where
                         }
                         for directory in &local.directories {
                             let path = join_remote_path(&tree.remote, directory);
-                            if let Err(error) = self.make_remote_folder(&path) {
+                            if let Err(error) = self.make_remote_folder(&path, &mut known) {
                                 if !already_there(&error) {
                                     notes.push(format!(
                                         "the folder {path} could not be made on the server: {error}"
@@ -1145,11 +1278,6 @@ where
                                 }
                             }
                         }
-                        // The **merge**: the files that are already
-                        // under the root on the server. A root that is not
-                        // there yet has none, and the copy is an ordinary
-                        // one.
-                        let existing = self.remote_files_under(&tree.remote);
                         for file in local.files {
                             let remote = join_remote_path(&tree.remote, &file.relative);
                             // A file that is on **both** sides follows the
@@ -1174,18 +1302,46 @@ where
                             });
                         }
                         notes.extend(local.skipped);
+                        self.refuse_unread(tree.remote.to_string(), local.unreadable);
                     }
-                    Err(reason) => notes.push(reason),
+                    Err(reason) => self.refuse_unread(tree.remote.to_string(), vec![reason]),
                 },
-                Direction::Download => match self.backend.walk_tree(&tree.remote) {
-                    Ok(walk) => {
+                Direction::Download => match self.walk_source(&tree.remote) {
+                    Ok((walk, mut unreadable)) => {
                         for skipped in &walk.skipped {
-                            notes.push(format!(
+                            let sentence = format!(
                                 "{} was not copied: {}",
                                 String::from_utf8_lossy(&skipped.relative),
                                 skipped.reason
-                            ));
+                            );
+                            // A part left out for its depth or the walk's
+                            // bound is missing like one that was not readable.
+                            if skipped.reason.starts_with("the tree is deeper")
+                                || skipped.reason.starts_with("the walk stopped")
+                            {
+                                unreadable.push(sentence);
+                            } else {
+                                notes.push(sentence);
+                            }
                         }
+                        self.refuse_unread(tree.local.display().to_string(), unreadable);
+                        // The **merge**: the files that are already under the
+                        // root on this machine, asked before anything is made.
+                        let existing = if tree.conflict == ConflictRule::Overwrite {
+                            BTreeMap::new()
+                        } else {
+                            match local_files_under(&tree.local, self.max_depth()) {
+                                Ok(existing) => existing,
+                                Err(reason) => {
+                                    self.refused_trees.push(RefusedTree {
+                                        destination: tree.local.display().to_string(),
+                                        reason,
+                                        source_unread: false,
+                                    });
+                                    continue;
+                                }
+                            }
+                        };
                         // The tree's **root** is made **before** its files: a
                         // file cannot be written into a folder that is not
                         // there, and a **flat** folder — one that holds files
@@ -1213,11 +1369,6 @@ where
                                 )),
                             }
                         }
-                        // The **merge**: the files that are already
-                        // under the root on this machine. A root that is not
-                        // there yet has none, and the copy is an ordinary
-                        // one.
-                        let existing = local_files_under(&tree.local, self.max_depth());
                         for file in &walk.files {
                             let local = match local_path_of(&tree.local, &file.relative) {
                                 Ok(path) => path,
@@ -1253,14 +1404,45 @@ where
                             });
                         }
                     }
-                    Err(error) => notes.push(format!(
-                        "the folder {} could not be walked: {error}",
-                        tree.remote
-                    )),
+                    Err(error) => self.refuse_unread(
+                        tree.local.display().to_string(),
+                        vec![format!(
+                            "the folder {} could not be read: {error}",
+                            tree.remote
+                        )],
+                    ),
                 },
             }
         }
         (files, refused, notes)
+    }
+
+    /// Records that the copy to `destination` lacks what `unreadable` names.
+    fn refuse_unread(&mut self, destination: String, unreadable: Vec<String>) {
+        if !unreadable.is_empty() {
+            self.refused_trees.push(RefusedTree {
+                destination,
+                reason: unreadable.join("; "),
+                source_unread: true,
+            });
+        }
+    }
+
+    /// Walks a tree on the server. A folder below `root` that cannot be
+    /// listed is named in the second value and the rest is still walked.
+    fn walk_source(
+        &mut self,
+        root: &RemotePath,
+    ) -> Result<(emuterra_sshfs::Tree, Vec<String>), emuterra_sshfs::BackendError> {
+        let follow = self.settings.bool_or_default("sftp.follow_symlinks");
+        let depth = self.max_depth();
+        let mut lister = PartialLister {
+            backend: &mut self.backend,
+            root: root.clone(),
+            unreadable: Vec::new(),
+        };
+        let walk = emuterra_sshfs::walk_tree(&mut lister, root, follow, depth)?;
+        Ok((walk, lister.unreadable))
     }
 
     /// The depth a copied tree may be — `transfer.max_depth`.
@@ -1276,7 +1458,14 @@ where
     /// at a time**, and a folder that is **already there** is not a fault
     /// (SFTP v3 has no code for it, so the server's own sentence is the
     /// signal — the rule `already_there` states).
-    pub(super) fn make_remote_folder(&mut self, path: &RemotePath) -> Result<(), SftpError> {
+    ///
+    /// `known` holds the folders already seen or made; they are not asked
+    /// about again, and every folder found or made here joins it.
+    pub(super) fn make_remote_folder(
+        &mut self,
+        path: &RemotePath,
+        known: &mut BTreeSet<Vec<u8>>,
+    ) -> Result<(), SftpError> {
         let bytes = path.as_bytes();
         let mut prefix: Vec<u8> = Vec::new();
         if bytes.first() == Some(&b'/') {
@@ -1297,14 +1486,23 @@ where
             // any other failure. So the folder is asked about first, and a
             // failed `mkdir` is forgiven only when a `stat` then shows a
             // directory.
+            if known.contains(&prefix) {
+                continue;
+            }
             if self.remote_is_directory(&current) {
+                known.insert(prefix.clone());
                 continue;
             }
             if let Err(error) = self.mkdir_remote(&current, &Attrs::empty()) {
-                if !already_there(&error) && !self.remote_is_directory(&current) {
+                let there = self.remote_is_directory(&current);
+                if !already_there(&error) && !there {
                     return Err(error);
                 }
+                if !there {
+                    continue;
+                }
             }
+            known.insert(prefix.clone());
         }
         Ok(())
     }
@@ -1324,16 +1522,56 @@ where
     ///
     /// The key is the path **below** the root, so it is the same key the
     /// walk of the source uses and the two are compared without a path
-    /// being built twice. A root that is not there — or a server that will
-    /// not say — has no files, and the copy is an ordinary one.
-    pub(super) fn remote_files_under(&mut self, root: &RemotePath) -> BTreeMap<Vec<u8>, u64> {
-        let mut files: BTreeMap<Vec<u8>, u64> = BTreeMap::new();
-        if let Ok(walk) = self.backend.walk_tree(root) {
-            for file in walk.files {
-                files.insert(file.relative, file.mtime);
+    /// being built twice. A root that is not there has no files. It is an
+    /// error when the root cannot be walked, or when the walk left out
+    /// something that one of the `wanted` paths would be written to or through.
+    pub(super) fn remote_files_under<'a>(
+        &mut self,
+        root: &RemotePath,
+        wanted: impl Iterator<Item = &'a [u8]>,
+    ) -> Result<BTreeMap<Vec<u8>, u64>, String> {
+        let walk = match self.backend.walk_tree(root) {
+            Ok(walk) => walk,
+            Err(error) => {
+                return match self.stat_remote_result(root) {
+                    Err(SftpError::Status {
+                        code: emuterra_sshfs::StatusCode::NoSuchFile,
+                        ..
+                    }) => Ok(BTreeMap::new()),
+                    _ => Err(error.to_string()),
+                }
+            }
+        };
+        let left_out: BTreeMap<&[u8], &str> = walk
+            .skipped
+            .iter()
+            .map(|skipped| (skipped.relative.as_slice(), skipped.reason.as_str()))
+            .collect();
+        // A walk that ran out of its budget has dropped more than it names.
+        if let Some(reason) = left_out
+            .values()
+            .find(|reason| reason.starts_with("the walk stopped"))
+        {
+            return Err((*reason).to_string());
+        }
+        for path in wanted {
+            let ends = (0..path.len())
+                .filter(|at| path[*at] == b'/')
+                .chain([path.len()]);
+            for end in ends {
+                if let Some(reason) = left_out.get(&path[..end]) {
+                    return Err(format!(
+                        "{}: {reason}",
+                        String::from_utf8_lossy(&path[..end])
+                    ));
+                }
             }
         }
-        files
+        Ok(walk
+            .files
+            .into_iter()
+            .map(|file| (file.relative, file.mtime))
+            .collect())
     }
 
     /// Puts the tasks of a **journal** back into the queue and moves them.
@@ -1370,6 +1608,7 @@ where
             // starts again — but this is not a start: the person asked for
             // this transfer to be run, so it is run.
             if task.state == JournalState::Paused {
+                self.stops.reset(*id);
                 self.engine.resume(*id);
             }
             let Some(task) = journal.task(journal_id) else {
@@ -1588,6 +1827,7 @@ where
             // There is no lane: the runner's own channel does the work — it is
             // slower and not wrong.
             self.register(task, None);
+            self.backend.set_stop_flag(Some(self.stops.flag(task)));
             let events = self.backend.perform(action, self.clock);
             // The synchronous backend can report partial bytes through the
             // shared message channel while `perform` is running. Apply them
@@ -1595,9 +1835,7 @@ where
             // chunk, or those useful updates would arrive stale.
             self.collect_lanes();
             self.clock += Duration::from_millis(1);
-            for event in events {
-                self.pending.extend(self.engine.handle(event, self.clock));
-            }
+            self.take_events(events);
             return;
         };
         self.register(task, Some(channel));
@@ -1605,6 +1843,7 @@ where
             .send(Job::Perform {
                 action,
                 now: self.clock,
+                stop: self.stops.flag(task),
             })
             .is_ok()
         {
@@ -1621,12 +1860,11 @@ where
             // the same dead lane would fail the task again and emit the same
             // cleanup — a loop. The part file stays as a killed run leaves
             // it, for a resume to find.
-            let stopped = self.engine.snapshot().iter().any(|view| {
-                view.id == task
-                    && matches!(
-                        view.state,
-                        FileState::Failed { .. } | FileState::Done { .. } | FileState::Cancelled
-                    )
+            let stopped = self.engine.task(task).is_some_and(|view| {
+                matches!(
+                    view.state,
+                    FileState::Failed { .. } | FileState::Done { .. } | FileState::Cancelled
+                )
             });
             if !stopped {
                 let error = emuterra_transfer::engine::TransferError::Permanent(format!(
@@ -1699,11 +1937,24 @@ where
             LaneMessage::Events { events, notes } => {
                 self.outstanding = self.outstanding.saturating_sub(1);
                 self.notes.extend(notes);
-                for event in events {
-                    self.pending.extend(self.engine.handle(event, self.clock));
-                }
+                self.take_events(events);
                 self.clock += Duration::from_millis(1);
             }
+        }
+    }
+
+    /// Gives the answers of one action to the engine.
+    ///
+    /// An action may have nothing to say: a stopped chunk is neither done nor
+    /// failed. The engine is still asked what comes next, because the removal
+    /// of a cancelled file's part file waits for it and nothing else may call.
+    fn take_events(&mut self, events: Vec<Event>) {
+        if events.is_empty() {
+            self.pending
+                .extend(self.engine.handle(Event::Tick, self.clock));
+        }
+        for event in events {
+            self.pending.extend(self.engine.handle(event, self.clock));
         }
     }
 
@@ -1737,26 +1988,26 @@ where
             return;
         }
         let mut events = Vec::new();
-        for view in self.engine.snapshot() {
-            let name = self.name_of(view.id);
-            let done = view.done;
-            let total = view.size;
-            let entry = self.reported.entry(view.id.0).or_insert((false, 0));
-            if !entry.0 {
-                entry.0 = true;
-                entry.1 = done;
-                events.push(Progress::Started { name, total });
-                continue;
+        for (id, done, total) in self.engine.progress_of_tasks() {
+            match self.reported.get_mut(&id.0) {
+                None => {
+                    self.reported.insert(id.0, (true, done));
+                    events.push((id, None, total));
+                }
+                Some(entry) if entry.1 != done => {
+                    entry.1 = done;
+                    events.push((id, Some(done), total));
+                }
+                Some(_) => {}
             }
-            if done == entry.1 {
-                continue;
-            }
-            entry.1 = done;
-            events.push(Progress::Advanced { name, done, total });
         }
-        if let Some(sink) = self.progress.as_mut() {
-            for event in events {
-                sink(event);
+        for (id, done, total) in events {
+            let name = self.name_of(id);
+            if let Some(sink) = self.progress.as_mut() {
+                sink(match done {
+                    None => Progress::Started { name, total },
+                    Some(done) => Progress::Advanced { name, done, total },
+                });
             }
         }
     }
@@ -1800,11 +2051,18 @@ where
     /// The write itself; `wait` is true only for the **end of a run**, where
     /// no transfer lane is left to hold, so the record may wait for the lock.
     pub(super) fn write_journal_with(&mut self, force: bool, wait: bool) {
-        if self.journal.is_none() {
+        // The record is a copy of the whole queue: it is built only when the
+        // writer will take it.
+        if !self
+            .journal
+            .as_ref()
+            .is_some_and(|writer| wait || writer.would_try(Instant::now(), force))
+        {
             return;
         }
-        self.update_phase_rates();
-        let journal = self.journal_of();
+        let views = self.engine.snapshot();
+        self.update_phase_rates(&views);
+        let journal = self.journal_from(&views);
         // A runner with **no tasks** has no record to make: it must not
         // write an empty snapshot over the hosts it does not own, because
         // the journal is now the file of every engine that shares it.
@@ -1843,10 +2101,9 @@ where
         }
     }
 
-    /// The journal of the engine's current state.
-    pub(super) fn update_phase_rates(&self) {
+    /// Samples how fast each task moves, for the journal's record.
+    pub(super) fn update_phase_rates(&self, views: &[TaskView]) {
         let now = Instant::now();
-        let views = self.engine.snapshot();
         let mut rates = self
             .phase_rates
             .lock()
@@ -1898,7 +2155,13 @@ where
         }
     }
 
+    /// The journal of the engine's current state.
     pub(super) fn journal_of(&self) -> Journal {
+        self.journal_from(&self.engine.snapshot())
+    }
+
+    /// The journal that records `views`.
+    fn journal_from(&self, views: &[TaskView]) -> Journal {
         let rates = self
             .phase_rates
             .lock()
@@ -1909,7 +2172,7 @@ where
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut journal = Journal::new();
-        for view in self.engine.snapshot() {
+        for view in views {
             let Some(info) = files.get(&view.id.0) else {
                 continue;
             };
@@ -2011,7 +2274,11 @@ where
             });
         }
         self.profile(&rows);
-        TransferReport { files: rows, notes }
+        TransferReport {
+            files: rows,
+            notes,
+            refused_trees: self.refused_trees.clone(),
+        }
     }
 
     /// The **profile** of the run — the latency and the throughput — into the

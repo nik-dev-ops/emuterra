@@ -308,6 +308,23 @@ impl FileOpener for SystemFileOpener {
     }
 }
 
+/// The operating system's own sound for the terminal bell (Windows only).
+pub fn system_bell() {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            #[link_name = "MessageBeep"]
+            fn message_beep(kind: u32) -> i32;
+        }
+        // SAFETY: MessageBeep is a process-independent Win32 API with no
+        // pointer arguments; the system chooses the configured sound.
+        unsafe {
+            message_beep(u32::MAX);
+        }
+    }
+}
+
 /// A file opener that opens nothing, and says why.
 ///
 /// The **default** in the window: a window that has not been given an opener

@@ -1762,8 +1762,12 @@ impl Terminal {
                     self.grid.save_cursor();
                     self.grid.set_alt_screen(true, true, true);
                 } else {
-                    self.grid.set_alt_screen(false, false, true);
-                    self.grid.restore_cursor();
+                    // Without the screen to leave there is nothing to restore,
+                    // and a stray reset must not send the cursor home.
+                    if self.grid.modes().alt_screen {
+                        self.grid.set_alt_screen(false, false, true);
+                        self.grid.restore_cursor();
+                    }
                 }
             }
             Mode::BracketedPaste => self.grid.modes_mut().bracketed_paste = on,

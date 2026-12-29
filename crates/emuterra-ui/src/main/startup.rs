@@ -38,6 +38,9 @@ pub(super) fn startup(args: &Args) -> Result<Startup, ExitCode> {
         paths.data = dir.clone();
         paths.cache = dir.clone();
     }
+    // The log of host keys accepted without asking; the library resolves no
+    // directory of its own.
+    emuterra_ui::prompt::install_host_key_audit(paths.host_key_audit_file());
 
     // The ssh config the window reads. It is resolved **here**, before
     // anything else, because the crash reporter needs it: a report that named
@@ -238,6 +241,7 @@ pub(super) fn start_ipc(
     mut app: emuterra_ui::app::TerminalApp,
     claim: &InstanceClaim,
     settings: &emuterra_session::Settings,
+    paths: &emuterra_session::paths::Paths,
     store: &std::sync::Arc<dyn emuterra_secrets::SecretStore>,
 ) -> emuterra_ui::app::TerminalApp {
     // The **IPC server**: the socket a second program talks to this window
@@ -276,7 +280,11 @@ pub(super) fn start_ipc(
                         // answered by the window over that socket — the
                         // same bridge, the same gate and the same
                         // confirmation panel that the stdio server uses.
-                        emuterra_ui::mcp_host::start(settings, std::sync::Arc::clone(store));
+                        emuterra_ui::mcp_host::start(
+                            settings,
+                            std::sync::Arc::clone(store),
+                            paths.ai_audit_file(settings),
+                        );
                     }
                     Err(e) => {
                         eprintln!("the IPC socket could not be opened: {e}");
@@ -361,7 +369,12 @@ pub(super) fn run_app(
         }
     });
 
-    match app.run() {
+    let outcome = app.run();
+    // An edited copy gets its last save before the process goes, for as long
+    // as a transfer may stall.
+    let stall = settings.int_or_default("transfer.timeout.stall_ms").max(0);
+    emuterra_ui::edit_worker::wait_for_ending(std::time::Duration::from_millis(stall as u64));
+    match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("the window failed: {e}");

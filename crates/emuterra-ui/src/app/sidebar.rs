@@ -500,6 +500,21 @@ impl TerminalApp {
             }
             return true;
         }
+        // `Up`, `Down` and the page keys walk the matches; the caret keys stay
+        // the field's.
+        if !k.ctrl && !k.alt && !k.shift {
+            let step = match k.code {
+                KeyCode::Up => Some((-1, false)),
+                KeyCode::Down => Some((1, false)),
+                KeyCode::PageUp => Some((-1, true)),
+                KeyCode::PageDown => Some((1, true)),
+                _ => None,
+            };
+            if let Some((step, paged)) = step {
+                self.move_search_choice(step, paged);
+                return true;
+            }
+        }
         let backspace = matches!(k.code, KeyCode::Backspace | KeyCode::Delete) && !k.ctrl && !k.alt;
         match crate::app::search_key(k) {
             crate::field::FieldEffect::Insert(c) => {
@@ -541,7 +556,9 @@ impl TerminalApp {
             // `Enter` **applies** the filter: the tree is already filtered as
             // the person types, so `Enter` is the answer "this is what I meant".
             crate::field::FieldEffect::Submit => {
+                let chosen = self.search_row;
                 self.apply_filter();
+                self.search_row = chosen;
                 if let Some(name) = self.search_enter_target() {
                     self.connect_from_search(&name);
                 }
@@ -570,6 +587,8 @@ impl TerminalApp {
         // row a person had selected may be one of the rows the filter just removed,
         // and there is then nothing to select.
         self.selected_row = None;
+        // A new needle starts again at the first match.
+        self.search_row = 0;
         self.tree = self.visible_tree();
         self.mark_open_rows();
         self.note = match self.filtered_rows.as_ref() {
@@ -614,25 +633,42 @@ impl TerminalApp {
         index == 0 && self.filtered_rows.is_some() && self.search_view.offer.is_some()
     }
 
-    /// What Enter does in the search box: the offered target, else the best
-    /// matching host. `None` when nothing is listed.
+    /// What Enter does in the search box: the chosen match, which is the
+    /// offered target or else the best matching host until the person moves. `None` when nothing is listed.
     fn search_enter_target(&self) -> Option<String> {
         self.tree
-            .iter()
-            .enumerate()
-            .find(|(_, row)| matches!(row.kind, chrome::RowKind::Session))
-            .map(|(_, row)| row.label.clone())
+            .get(self.search_row)
+            .or_else(|| self.tree.first())
+            .filter(|row| matches!(row.kind, chrome::RowKind::Session))
+            .map(|row| row.label.clone())
     }
 
     /// Connects to what Enter names, and puts the search away.
     pub(crate) fn connect_from_search(&mut self, name: &str) {
+        // What *Connect to …* offered is a target nobody saved: its parts are
+        // read before the text goes.
+        let unsaved = (self.search_view.offer.as_deref() == Some(name))
+            .then(|| crate::sidebar_filter::typed_target(self.filter.value()))
+            .flatten();
+        let mut directives = Vec::new();
+        if let Some(command) = unsaved.as_ref() {
+            if let Some(identity) = command.identity_file.clone() {
+                directives.push(("IdentityFile".to_string(), identity));
+            }
+            if let Some(jump) = command.jump.clone() {
+                directives.push(("ProxyJump".to_string(), jump));
+            }
+        }
         // The text is cleared **before** connecting, so a failed connection does not
         // leave the name behind to be pressed again.
         self.filter.clear();
         self.filter_open = false;
         self.apply_filter();
         self.focus = Focus::Terminal;
-        let _ = self.start_connecting(name.trim());
+        let started = self.start_connecting_with(name.trim(), directives);
+        if let (Ok(target), Some(command)) = (started, unsaved) {
+            self.save_offers_waiting.push((target, command));
+        }
         self.hand_keyboard_to_the_opened_session();
     }
 
@@ -1898,6 +1934,7 @@ impl TerminalApp {
             target
         });
         let name = target.name.clone();
+        let mut refused = None;
         if let Some(state) = self
             .panes
             .get_mut(index)
@@ -1907,12 +1944,17 @@ impl TerminalApp {
                 return false;
             }
             state.in_flight = true;
+            // Asked for again, by the person or the timer: retries are on
+            // until this attempt is refused or dismissed.
+            state.dismissed = false;
+            state.refused = Default::default();
+            refused = Some(std::sync::Arc::clone(&state.refused));
         }
         // The pane is remembered by its **identity**: the answer may come after
         // the panes above it have shifted, and an index that outlived the pane
         // it named would fill another terminal (CODE-A-1).
         self.pending_placeholders.push((name.clone(), id));
-        if self.start_connecting_target(target).is_err() {
+        if self.start_connecting_watched(target, refused).is_err() {
             self.pending_placeholders
                 .retain(|(waiting, pane)| waiting != &name || *pane != id);
             if let Some(state) = self
@@ -2306,5 +2348,28 @@ impl TerminalApp {
             chrome::Hit::TreeRow(i) => self.tree.get(i).map(|r| r.label.clone()),
             _ => None,
         }
+    }
+}
+impl TerminalApp {
+    /// The row of the matches that `Enter` in the search box opens, while the
+    /// box has the keyboard and lists something.
+    pub fn search_choice(&self) -> Option<usize> {
+        (self.focus == Focus::Filter && self.filtered_rows.is_some() && !self.tree.is_empty())
+            .then(|| self.search_row.min(self.tree.len() - 1))
+    }
+
+    /// Moves the chosen match by `step` rows, or by that many pages, and
+    /// scrolls it into view. The ends hold.
+    fn move_search_choice(&mut self, step: isize, paged: bool) {
+        let Some(at) = self.search_choice() else {
+            return;
+        };
+        let pitch = self.chrome.tree_row_pitch.max(1.0);
+        let height = chrome::layout(self.last_size, &self.chrome).sidebar.h;
+        let page = ((height / pitch) as isize).max(1);
+        let by = if paged { step * page } else { step };
+        let last = self.tree.len() as isize - 1;
+        self.search_row = (at as isize + by).clamp(0, last) as usize;
+        self.reveal_row(self.search_row);
     }
 }

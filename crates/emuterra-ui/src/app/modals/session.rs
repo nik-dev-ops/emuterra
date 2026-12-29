@@ -47,9 +47,17 @@ impl TerminalApp {
             .iter()
             .position(editable)
             .unwrap_or_else(|| rows.len().saturating_sub(1));
-        let mut modal = crate::modal::Modal::new(tr!("host-details-dialog.title"), rows)
-            .with_purpose(crate::modal::ModalPurpose::Host)
-            .with_focus(first);
+        // The title names the session: most sections do not show its name.
+        let title = tr!("host-details-dialog.title-for", "host" => panel.alias());
+        // The first line is the host's name, which is content however long it
+        // is, never an intro to fold into the help.
+        let mut modal = crate::modal::Modal::new_with_first_row(
+            title,
+            rows,
+            crate::modal::FirstRowKind::Question,
+        )
+        .with_purpose(crate::modal::ModalPurpose::Host)
+        .with_focus(first);
         modal.footer_status = self.sheet_footer_status();
         // Every section's rows, so the window opens as tall as the tallest one.
         modal.measure_sections = crate::session_sheet::Tab::ALL

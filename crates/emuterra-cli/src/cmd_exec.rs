@@ -349,11 +349,12 @@ pub fn output_with(ctx: &Ctx, args: &ExecArgs, seams: &mut Seams<'_>) -> ExecRes
             reuse_saved_password: settings.bool_or_default("ssh.kbdint.reuse_saved_password"),
         },
         store_known_hosts: settings.bool_or_default("ssh.store_known_hosts"),
-        connect_timeout: ctx.timeout.map_or_else(
-            || emuterra_core::connect::connect_timeout_from_settings(&settings),
-            |milliseconds| std::time::Duration::from_millis(milliseconds.max(1)),
-        ),
+        connect_timeout: emuterra_core::connect::connect_timeout(&settings, ctx.timeout),
         max_auth_attempts: emuterra_core::connect::max_auth_attempts_from_settings(&settings),
+        legacy: emuterra_core::connect::LegacyRule::from_settings(
+            &settings,
+            ctx.bookmarks_path.clone(),
+        ),
         identity_is_explicit: args.identity_file.is_some(),
         stdin_is_terminal: crate::store::stdin_is_a_terminal(),
         asker_sink: Arc::new(Mutex::new({
@@ -399,6 +400,7 @@ pub fn output_with(ctx: &Ctx, args: &ExecArgs, seams: &mut Seams<'_>) -> ExecRes
                 passphrases: hop.passphrases,
                 max_auth_attempts: provider.max_auth_attempts(),
                 connect_timeout: provider.connect_timeout(),
+                legacy_algorithms: provider.legacy_algorithms(&target, &prepared.host),
                 // Only an explicit `-i` is an instruction; the config's own is a warning.
                 missing_identity_is_fatal: args.identity_file.is_some(),
                 ..ConnectOptions::default()
@@ -441,10 +443,14 @@ pub fn output_with(ctx: &Ctx, args: &ExecArgs, seams: &mut Seams<'_>) -> ExecRes
         // the command's own connection used — the same store, the same trust
         // decision and the same **cache**, so the password is asked once.
         let provider = Arc::new(
-            crate::cmd_tunnel::TunnelProvider::new(&settings, Arc::clone(&seams.store))
-                .with_cache(Arc::clone(&cache))
-                .with_decider(Arc::clone(&seams.decider))
-                .with_timeout_override(ctx.timeout),
+            crate::cmd_tunnel::TunnelProvider::new(
+                &settings,
+                Arc::clone(&seams.store),
+                ctx.bookmarks_path.clone(),
+            )
+            .with_cache(Arc::clone(&cache))
+            .with_decider(Arc::clone(&seams.decider))
+            .with_timeout_override(ctx.timeout),
         );
         match crate::forwards::start(
             &args.host,
@@ -582,6 +588,7 @@ struct ExecProvider {
     store_known_hosts: bool,
     connect_timeout: std::time::Duration,
     max_auth_attempts: u8,
+    legacy: emuterra_core::connect::LegacyRule,
     identity_is_explicit: bool,
     stdin_is_terminal: bool,
     asker_sink: Arc<Mutex<dyn FnMut(String) + Send>>,
@@ -652,6 +659,10 @@ impl ExecProvider {
 }
 
 impl TargetProvider for ExecProvider {
+    fn legacy_algorithms(&self, target: &ConnectTarget, _resolved: &ResolvedHost) -> bool {
+        self.legacy.allows(&target.name)
+    }
+
     fn hop(&self, _target: &ConnectTarget, resolved: &ResolvedHost) -> Hop {
         self.parts(resolved)
     }

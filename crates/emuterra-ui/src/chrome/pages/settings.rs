@@ -719,13 +719,18 @@ fn paint_page_row(
             .as_ref()
             .filter(|capture| capture.key == row.key)
             .and_then(|capture| capture.pending_step());
+        // A colour nobody changed says the colour that is **drawn**, muted:
+        // the stored default is another theme's.
+        let inherited = (edited.is_none() && listening.is_none() && !row.is_modified())
+            .then(|| layout.row_colour_hex.get(index).cloned().flatten())
+            .flatten();
         let (text, edit) = match listening {
             Some(step) => (step, None),
             None => match edited {
                 Some((display, caret, selection)) => {
                     (display, Some(super::form::FieldEdit { caret, selection }))
                 }
-                None => (row.shown_value(), None),
+                None => (inherited.clone().unwrap_or_else(|| row.shown_value()), None),
             },
         };
         // A colour's **chip**: the swatch and a button — the picker's
@@ -768,7 +773,13 @@ fn paint_page_row(
         // the row-wide ring used to sit on.
         let focused_control = page.focus == crate::settings_page::PageFocus::Rows
             && page.selected_row == Some(row.key);
+        let first_label = c.labels.len();
         paint_page_control(c, m, cfg, &row_layout.control, &text, edit, focused_control);
+        if inherited.is_some() {
+            for label in &mut c.labels[first_label..] {
+                label.color = cfg.text_muted;
+            }
+        }
         if !row_layout.unit.is_empty() {
             if let Some(unit) = crate::settings_page::unit_label(row.key) {
                 push_page_label(
@@ -1212,7 +1223,7 @@ fn paint_page_colour_sheet(
     );
     c.rects.push(
         Rect::solid(marker_x, open.hue.y, marker_w, open.hue.h, cfg.text_primary)
-            .bordered(cfg.border_px.max(1.0), cfg.border),
+            .bordered(crate::look::FormTokens::from(cfg).hairline, cfg.border),
     );
     if sheet.focus == crate::settings_page::ColourFocus::Hue {
         focus_ring(c, &open.hue, cfg);
@@ -1254,7 +1265,7 @@ fn paint_page_colour_sheet(
     c.rects.push(
         Rect::solid(dot_x, dot_y, dot_w, dot_w, cfg.text_primary)
             .rounded(dot_w * 0.5)
-            .bordered(cfg.border_px.max(1.0), cfg.border),
+            .bordered(crate::look::FormTokens::from(cfg).hairline, cfg.border),
     );
     if sheet.focus == crate::settings_page::ColourFocus::Square {
         focus_ring(c, &open.square, cfg);

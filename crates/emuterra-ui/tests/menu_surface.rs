@@ -390,8 +390,8 @@ fn the_dropdown_s_row_is_the_vocabulary_s_menu_row() {
 ///
 /// It was `fill`, which is today's exact quad: no edge and no radius. The claim
 /// is read out of the painted rectangles: the panel is `surface_1`, its border is
-/// `cfg.border` at `cfg.border_px`, its radius is `cfg.corner_radius`, and the
-/// offset shadow in `sunken` is still there behind it.
+/// `cfg.border` one hairline wide, its radius is `cfg.corner_radius`, and the
+/// offset shadow is still there behind it.
 #[test]
 fn the_panel_has_a_border_and_a_corner_radius() {
     let s = settings();
@@ -447,13 +447,16 @@ fn the_panel_has_a_border_and_a_corner_radius() {
         panel.border > 0.0,
         "the panel has no border: it is the bare `fill`"
     );
-    assert_eq!(panel.border, cfg.border_px);
+    assert_eq!(
+        panel.border,
+        emuterra_ui::look::FormTokens::from(&cfg).hairline
+    );
     assert_eq!(panel.border_color, cfg.border);
     assert_eq!(
         panel.radius, cfg.corner_radius,
         "the panel has no corner radius"
     );
-    // The **shadow** is the existing offset rectangle in `sunken`, behind the
+    // The **shadow** is the existing offset rectangle, behind the
     // panel, and it is rounded like it.
     let shadow = Band {
         x: panel.x + metrics.pad / 2.0,
@@ -462,9 +465,12 @@ fn the_panel_has_a_border_and_a_corner_radius() {
         h: panel.h,
     };
     assert!(
-        painted.rects.iter().any(|r| r.color == cfg.sunken
-            && (r.x - shadow.x).abs() < 0.01
-            && (r.y - shadow.y).abs() < 0.01),
+        painted
+            .rects
+            .iter()
+            .any(|r| r.color == emuterra_ui::look::SHADOW
+                && (r.x - shadow.x).abs() < 0.01
+                && (r.y - shadow.y).abs() < 0.01),
         "the offset shadow behind the panel is gone"
     );
 }
@@ -1317,5 +1323,39 @@ fn every_context_table_row_that_has_a_free_letter_carries_it() {
             count,
             "{table:?} gives two rows the same letter: {letters:?}"
         );
+    }
+}
+
+/// A floating panel's shadow darkens the page under it in every theme, the
+/// light ones included.
+#[test]
+fn the_shadow_is_darker_than_the_page_in_every_theme() {
+    for theme in emuterra_session::themes::names() {
+        for scale in [1.0f32, 1.5, 2.0] {
+            let mut s = settings();
+            s.set("ui.theme", theme).expect("a theme");
+            let cfg = ChromeConfig::from_settings_with_scale(&s, scale);
+            let mut painted =
+                emuterra_termgpu::pipeline::Chrome::plain([0.0; 4], 10.0, 10.0, 80, 40);
+            painted.rects.clear();
+            let panel = Band {
+                x: 100.0,
+                y: 100.0,
+                w: 200.0,
+                h: 120.0,
+            };
+            chrome::paint_popup_panel(&mut painted, &cfg, &panel);
+            let shadow = painted.rects[0].color;
+            for page in [cfg.surface_0, cfg.surface_1, cfg.sunken] {
+                let a = shadow[3];
+                let lum = |c: [f32; 4]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+                let seen = lum(shadow) * a + lum(page) * (1.0 - a);
+                assert!(
+                    seen < lum(page) * 0.95,
+                    "{theme}: the shadow reads {seen:.3} over a page of {:.3}",
+                    lum(page)
+                );
+            }
+        }
     }
 }

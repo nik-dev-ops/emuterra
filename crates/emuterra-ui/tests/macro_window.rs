@@ -414,6 +414,47 @@ fn a_macro_plays_into_the_pane_it_was_recorded_in() {
     );
 }
 
+/// A pane number read from a file is another run's numbering: the macro plays
+/// into the focused pane, whatever that number names now.
+#[test]
+fn a_pane_number_read_from_a_file_selects_no_pane() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (mut app, first, second) = two_panes(dir.path());
+    let other = app.pane_id(1).expect("the second pane").0;
+    MacroStore::new(dir.path())
+        .save(&Macro::with_steps("saved", vec![Step::Keys(b"date\r".to_vec())]).in_pane(other))
+        .expect("the macro is written");
+
+    assert!(app.focus_pane(0), "the first pane is active");
+    assert!(app.play_macro("saved"), "{}", app.note());
+    app.tick();
+
+    assert_eq!(first.lock().expect("the lock").as_slice(), b"date\r");
+    assert!(
+        second.lock().expect("the lock").is_empty(),
+        "the macro typed into a pane it was not recorded in"
+    );
+}
+
+/// A copy of a macro recorded here keeps its pane.
+#[test]
+fn a_copy_of_a_recorded_macro_plays_into_the_recorded_pane() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (mut app, first, second) = two_panes(dir.path());
+    assert!(app.start_recording("where"), "the recording started");
+    app.record_bytes(b"pwd\r");
+    assert!(app.stop_recording(), "{}", app.note());
+    app.refresh_macros();
+    assert!(app.duplicate_macro(0), "{}", app.note());
+
+    assert!(app.focus_pane(0), "the first pane is active");
+    assert!(app.play_macro("where-copy"), "{}", app.note());
+    app.tick();
+
+    assert_eq!(second.lock().expect("the lock").as_slice(), b"pwd\r");
+    assert!(first.lock().expect("the lock").is_empty());
+}
+
 /// The bytes a pane's program received.
 type Written = std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
 

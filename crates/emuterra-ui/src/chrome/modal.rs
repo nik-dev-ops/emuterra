@@ -2968,24 +2968,13 @@ pub fn input_layout_in_width_popup(
         m.width(label) + MODAL_VALUE_GAP
     };
     let room = (band.x + band.w - (band.x + left).min(band.x + band.w)).max(0.0);
-    // **Every** field of a popup is the panel's **one** field width — the
-    // width of the field column — so the controls of a form stand on one
-    // straight edge.
-    //
-    // The *Port* field used to be a **number's** field (96 px, eight
-    // characters) beside three text fields of twenty-four, and the select
-    // beside them was as wide as its longest option: three controls of three
-    // widths in one column. The rule gives every field the whole
-    // column, and this is that rule.
-    //
-    // The one exception is a number field that carries a **unit** (the
-    // parallel form's timeout and the step editor's delay): the unit is
-    // drawn **beside** the field, so that field keeps
-    // the narrow width the unit stands next to — and the **caller** says so
-    // by naming the width.
-    let width = match field_w {
-        Some(width) => width.min(room),
-        None => room,
+    // Every field of a popup is as wide as the field column, so the controls of
+    // a form stand on one straight edge. A number is the exception: it takes
+    // the short field, with its unit (if it has one) beside it.
+    let width = if kind == crate::control_width::ControlKind::Number {
+        crate::design::tokens(cfg).metrics.short_field_w.min(room)
+    } else {
+        field_w.map_or(room, |width| width.min(room))
     };
     // Text, path and select controls get the popup's field column.
     // The row's minimum preferred width is not the popup's column width.
@@ -3154,18 +3143,10 @@ pub(super) fn input_layout_in_kind(
     }
 }
 
-/// The control kind of an input row of a **panel**: a number is as wide as every other
-/// value (the panel's one value column), unless it carries a unit the caller draws
-/// beside it.
+/// The control kind of an input row of a **panel**: the key's own kind. A number
+/// takes the short field, whether or not a unit stands beside it.
 pub fn popup_field_kind(key: &str) -> crate::control_width::ControlKind {
-    let kind = crate::control_width::kind_for_key(key);
-    if kind == crate::control_width::ControlKind::Number
-        && crate::control_width::dialog_unit_label(key).is_none()
-    {
-        crate::control_width::ControlKind::Text
-    } else {
-        kind
-    }
+    crate::control_width::kind_for_key(key)
 }
 
 /// The **label column** of every row of a form: for an input or a secret row, the widest

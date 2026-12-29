@@ -421,8 +421,9 @@ pub fn home_layout(
     let room = (terminal.w - card_pad * 4.0).max(0.0);
     let col = (card_max - card_pad * 2.0).min(room).max(widest.min(room));
     let action_button_w = |label: &str| (m.width(label) + cfg.units(4.0)).max(cfg.units(18.0));
-    let button_w = (cfg.small_icon_px + TAB_ICON_GAP + m.width(&texts.button) + cfg.units(10.0))
-        .min(terminal.w.max(0.0));
+    let button_w =
+        (cfg.small_icon_px + TAB_ICON_GAP * cfg.scale + m.width(&texts.button) + cfg.units(10.0))
+            .min(terminal.w.max(0.0));
     let new_w = action_button_w(&texts.new_session).min(terminal.w.max(0.0));
     let step_action_widths: Vec<f32> = texts
         .step_actions
@@ -900,6 +901,17 @@ fn middle_ellipsis(m: &Measurer<'_>, text: &str, width: f32) -> String {
     }
 }
 
+/// The accent button's look: the primary button's, with a rim in the text colour
+/// while the keyboard is on it.
+fn primary_look(i: crate::look::Interaction, cfg: &ChromeConfig) -> crate::look::Look {
+    let tokens = crate::look::FormTokens::from(cfg);
+    let look = crate::look::button_look(crate::modal::ButtonRole::Primary, i, &tokens);
+    crate::look::Look {
+        border: (i == crate::look::Interaction::Focused).then_some(cfg.text_primary),
+        ..look
+    }
+}
+
 /// Draws the Home tab's content area over the terminal band.
 ///
 /// ## Why it is drawn **over** the terminal and not instead of it
@@ -913,10 +925,9 @@ fn middle_ellipsis(m: &Measurer<'_>, text: &str, width: f32) -> String {
 ///
 /// ## The button is the only target, and it is a **button**
 ///
-/// `plate` with [`crate::look::home_start_look`], so it has a hover, a pressed and a
-/// focus look like every other control in the window — the polish bar's criterion #2 is
-/// "every interactive element", and a start page is where that is easiest to forget.
-/// Its target comes from the map, like every other button's.
+/// The primary button's look is [`crate::look::button_look`]'s, so it has a hover and a
+/// pressed look like every other button in the window. Its target comes from the map,
+/// like every other button's.
 pub(super) fn paint_home(
     m: &Measurer,
     c: &mut Chrome,
@@ -970,17 +981,12 @@ pub(super) fn paint_home(
         px: m.px,
     });
     let interaction = crate::look::interaction_of(&spot.hit, state, true);
-    let look = crate::look::Look {
-        fill: Some(cfg.accent),
-        border: (interaction == crate::look::Interaction::Focused).then_some(cfg.text_primary),
-        text: cfg.text_on_accent,
-        edge: crate::look::Edge::None,
-    };
+    let look = primary_look(interaction, cfg);
     plate_with_radius_and_width(c, &spot.band, &look, cfg, cfg.corner_radius.max(12.0), 2.0);
     let icon_text = ">_";
     let icon_w = m.width(icon_text);
     let label_w = m.width(&texts.button);
-    let pair_gap = TAB_ICON_GAP;
+    let pair_gap = TAB_ICON_GAP * cfg.scale;
     let pair_x = spot.band.x + (spot.band.w - icon_w - pair_gap - label_w).max(0.0) * 0.5;
     c.labels.push(Label {
         x: pair_x,
@@ -1098,15 +1104,19 @@ pub(super) fn paint_home(
         if let Some(clear) = map.home_recent_clear.as_ref() {
             let look =
                 crate::look::surface_for(crate::look::interaction_of(&clear.hit, state, true), cfg);
+            plate(c, &clear.band, &look, cfg);
             c.labels.push(Label {
                 x: clear.band.x,
                 y: text_y(&clear.band, m),
                 text: texts.clear.clone(),
-                color: cfg.text_muted,
+                color: if look.fill.is_some() {
+                    look.text
+                } else {
+                    cfg.text_muted
+                },
                 face: FaceId::UI,
                 px: m.px,
             });
-            let _ = look;
         }
     }
     if texts.recent_enabled && texts.recent_items.is_empty() {
@@ -1245,13 +1255,7 @@ pub(super) fn paint_home(
 
         if pending {
             if let (Some(action), Some(_)) = (hl.step_actions.get(i), spot) {
-                let action_look = crate::look::Look {
-                    fill: Some(cfg.accent),
-                    border: (interaction == crate::look::Interaction::Focused)
-                        .then_some(cfg.text_primary),
-                    text: cfg.text_on_accent,
-                    edge: crate::look::Edge::None,
-                };
+                let action_look = primary_look(interaction, cfg);
                 plate_with_radius_and_width(
                     c,
                     action,
@@ -1275,6 +1279,12 @@ pub(super) fn paint_home(
                     .find(|s| s.hit == Hit::HomeStepSkip(step))
                 {
                     let skip_interaction = crate::look::interaction_of(&control.hit, state, true);
+                    plate(
+                        c,
+                        &control.band,
+                        &crate::look::surface_for(skip_interaction, cfg),
+                        cfg,
+                    );
                     c.labels.push(Label {
                         x: text_x(skip, m.width(&texts.step_skip)),
                         y: text_y(skip, m),
@@ -1307,6 +1317,7 @@ pub(super) fn paint_home(
     if let (Some(text), Some(spot)) = (texts.do_not_show.as_deref(), map.home_skip.as_ref()) {
         let interaction = crate::look::interaction_of(&spot.hit, state, true);
         let look = crate::look::surface_for(interaction, cfg);
+        plate(c, &spot.band, &look, cfg);
         c.labels.push(Label {
             x: spot.band.x,
             y: text_y(&spot.band, m),

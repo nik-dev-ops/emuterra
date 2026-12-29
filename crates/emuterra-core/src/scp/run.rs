@@ -272,7 +272,6 @@ fn plan_download(
 /// Moves one file and checks its size on the other side.
 pub fn run_job(
     backend: &mut ScpBackend,
-    channels: &SessionChannels,
     direction: Direction,
     job: &ScpJob,
     transfer_id: &str,
@@ -282,8 +281,8 @@ pub fn run_job(
             backend
                 .scp_upload(&job.local, &job.remote, transfer_id)
                 .map_err(|fault| fault.sentence())?;
-            let mut files = ScpFiles::over(channels.clone());
-            let seen = files
+            let seen = backend
+                .files()
                 .stat(&job.remote)
                 .map_err(|fault| format!("the size could not be checked: {}", fault.sentence()))?;
             if seen.size != job.size {

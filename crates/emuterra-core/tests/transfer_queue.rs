@@ -926,6 +926,7 @@ fn runner_over_lanes(
         )),
         settings,
         emuterra_core::scp::SftpMode::Sftp,
+        false,
     )
     .expect("the remote opens");
     let RemoteWay::Sftp { streams, .. } = way else {

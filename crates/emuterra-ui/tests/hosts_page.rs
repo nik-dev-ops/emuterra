@@ -542,7 +542,13 @@ fn lines(state: &RotationState) -> Vec<String> {
 fn the_rotation_panel_names_the_five_steps() {
     let state = state();
     let joined = lines(&state).join("\n");
-    for step in ["generate", "append", "verify", "remove-old", "point-at"] {
+    for step in [
+        "generate",
+        "append",
+        "verify",
+        "remove old key",
+        "point the host at it",
+    ] {
         assert!(
             joined.contains(step),
             "the `{step}` step is named: {joined}"
@@ -556,7 +562,7 @@ fn each_step_is_shown_as_it_happens() {
     state.record(RotationEvent::Step {
         step: Step::Generate,
         result: StepResult::Done {
-            detail: "/home/you/.ssh/web-1_ed25519_2026-10-20".to_string(),
+            detail: "/home/you/.ssh/web-1_ed25519_2026-10-20".into(),
         },
     });
     let joined = lines(&state).join("\n");
@@ -574,12 +580,12 @@ fn a_skipped_step_says_why() {
     state.record(RotationEvent::Step {
         step: Step::RemoveOld,
         result: StepResult::Skipped {
-            reason: "the old key was to be kept".to_string(),
+            reason: "the old key was to be kept".into(),
         },
     });
     let joined = lines(&state).join("\n");
     assert!(
-        joined.contains("remove-old — Skipped: the old key was to be kept."),
+        joined.contains("remove old key — Skipped: the old key was to be kept."),
         "{joined}"
     );
 }
@@ -590,17 +596,14 @@ fn a_failure_names_the_step_and_both_states() {
     state.record(RotationEvent::Finished(Box::new(Err(RotationError {
         step: Step::Verify,
         kind: RotationErrorKind::Authentication,
-        detail: "the new key did not authenticate".to_string(),
+        detail: "the new key did not authenticate".into(),
         server_state: ServerState::BothKeys,
         files_state: FilesState::NewKeyWritten,
     }))));
     let joined = lines(&state).join("\n");
     assert!(joined.contains("stopped at step 3 (verify)"), "{joined}");
     assert!(
-        joined.contains(
-            "The server: the server's authorized_keys holds both the old and the \
-                        new key"
-        ),
+        joined.contains("The server's authorized_keys holds both the old and the new key"),
         "{joined}"
     );
     assert!(
@@ -623,6 +626,7 @@ fn a_finished_rotation_names_the_new_key() {
         )),
         key_origin: emuterra_core::rotate::KeyOrigin::Generated,
         old_key_still_used_by: Vec::new(),
+        old_key_kept_for: None,
         steps: Vec::new(),
         server_state: ServerState::NewKeyOnly,
         files_state: FilesState::OldKeyRetired,
@@ -643,7 +647,7 @@ fn the_worker_reaches_the_window_through_the_channel() {
         tx.send(RotationEvent::Step {
             step: Step::Generate,
             result: StepResult::Done {
-                detail: "the new key".to_string(),
+                detail: "the new key".into(),
             },
         })
         .expect("the send");
@@ -656,6 +660,7 @@ fn the_worker_reaches_the_window_through_the_channel() {
                 retired_identity: None,
                 key_origin: emuterra_core::rotate::KeyOrigin::Generated,
                 old_key_still_used_by: Vec::new(),
+                old_key_kept_for: None,
                 steps: Vec::new(),
                 server_state: ServerState::BothKeys,
                 files_state: FilesState::NewKeyWritten,
@@ -1522,5 +1527,36 @@ fn a_filter_that_hides_every_host_says_so() {
             .iter()
             .any(|n| n.contains("No host matches the filter.")),
         "a blank table under a filter must say why: {notes:?}"
+    );
+}
+
+/// The page's filter is the shared field, and the header stands clear of it.
+#[test]
+fn the_filter_is_a_framed_field_with_a_gap_under_it() {
+    let fixture = Fixture::new();
+    let mut app = an_app_over(&fixture);
+    assert!(app.open_hosts_page(), "the page opens");
+    let cfg =
+        emuterra_ui::chrome::ChromeConfig::from_settings(&emuterra_session::Settings::default());
+    let tokens = emuterra_ui::look::FormTokens::from(&cfg);
+    let painted = app.paint_frame((1200, 800));
+    let field = painted
+        .rects
+        .iter()
+        .find(|r| {
+            r.color == tokens.field_fill
+                && r.border == tokens.hairline
+                && (r.h - tokens.button_h).abs() < 0.1
+        })
+        .expect("the filter has a field frame");
+    let below = painted
+        .labels
+        .iter()
+        .filter(|t| t.y >= field.y + field.h - 0.1)
+        .map(|t| t.y)
+        .fold(f32::MAX, f32::min);
+    assert!(
+        below >= field.y + field.h + tokens.button_gap - 0.1,
+        "the header touches the filter"
     );
 }

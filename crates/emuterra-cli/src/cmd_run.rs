@@ -348,7 +348,8 @@ pub fn output_with(ctx: &Ctx, args: &RunArgs, seams: &Seams) -> RunOutput {
     // front-end started it.
     let provider: Arc<dyn RunProvider> =
         emuterra_core::parallel::run_provider(Arc::clone(&seams.store), cache, &settings);
-    let legacy = emuterra_core::parallel::run_legacy_allowed(&settings);
+    let legacy =
+        emuterra_core::connect::LegacyRule::from_settings(&settings, ctx.bookmarks_path.clone());
     // The **jump host** is a directive of the command line, in the shape the
     // session's own `-J` gives it (`cmd_exec::command_line`, `cmd_ssh`): the
     // chain is then read by the core's one resolution and dialled by its one
@@ -360,7 +361,7 @@ pub fn output_with(ctx: &Ctx, args: &RunArgs, seams: &Seams) -> RunOutput {
     }
     let runner = match SshRunner::over_hosts(&config_path, ctx.bookmarks_path.clone(), provider) {
         Ok(runner) => runner
-            .with_legacy_algorithms(legacy)
+            .with_legacy_rule(legacy)
             .with_command_line(command_line),
         Err(error) => {
             return RunOutput::fault(format!("✗ {error}\n"), own_code(&style, EXIT_GENERAL))

@@ -32,8 +32,8 @@ use emuterra_core::transfer::Direction;
 use emuterra_session::Settings;
 use emuterra_ui::queue_worker::{QueueEvent, QueuePlan, QueueRequest, QueueWorker};
 use emuterra_ui::transfer_queue::{
-    FilesTab, PlannedTransfer, QueueDetails, QueuePhase, QueueRow, QueueState, TransferQueue,
-    PLANNED_ID_BASE, RETRY_PLANS_MAX,
+    Destination, FilesTab, PlannedTransfer, QueueDetails, QueuePhase, QueueRow, QueueState,
+    RetryPlan, TransferQueue, PLANNED_ID_BASE, RETRY_PLANS_MAX,
 };
 
 /// The server's own directory, and the runtime that serves it.
@@ -363,6 +363,20 @@ fn finished_rows_release_their_sample_maps() {
     );
 }
 
+fn plans(ids: &[u64], transfers: Vec<PlannedTransfer>) -> Vec<RetryPlan> {
+    ids.iter()
+        .zip(transfers)
+        .map(|(id, transfer)| RetryPlan {
+            id: *id,
+            direction: Direction::Upload,
+            transfer,
+            owner: None,
+            host: "alpha".to_string(),
+            destination: Destination::new("/remote"),
+        })
+        .collect()
+}
+
 /// Retry plans stay bounded and are cleared with the rows they belong to.
 #[test]
 fn retry_plans_stays_bounded() {
@@ -378,9 +392,7 @@ fn retry_plans_stays_bounded() {
         .collect();
     let ids = tab.enqueue_ids(transfers.clone());
     assert_eq!(ids.len(), count);
-    for transfer in transfers {
-        tab.remember_retry_plan(transfer.name(), Direction::Upload, transfer);
-    }
+    tab.remember_retry_plans(plans(&ids, transfers));
     assert!(
         tab.retry_plans.len() <= RETRY_PLANS_MAX,
         "retry plans grew to {} entries for {count} transfers",
@@ -408,15 +420,50 @@ fn retry_plans_stays_bounded() {
         })
         .collect();
     let ids = tab.enqueue_ids(two.clone());
-    for transfer in two {
-        tab.remember_retry_plan(transfer.name(), Direction::Upload, transfer);
-    }
+    tab.remember_retry_plans(plans(&ids, two));
     assert_eq!(tab.retry_plans.len(), 2);
     assert!(tab.queue.remove(ids[0]));
     tab.prune_retry_plans();
     assert_eq!(tab.retry_plans.len(), 1, "a forgotten row loses its plan");
     assert!(
-        tab.retry_plan_for(&format!("two-{}.bin", 1)).is_some(),
+        tab.retry_plan_for(ids[1]).is_some(),
         "the live row keeps its plan"
+    );
+}
+
+/// Merging a snapshot costs in proportion to its rows: twice the rows, about
+/// twice the time, and not four times.
+#[test]
+fn merging_a_snapshot_is_linear_in_its_rows() {
+    let cost = |count: u64| -> Duration {
+        let rows: Vec<QueueRow> = (1..=count)
+            .map(|id| QueueRow {
+                id,
+                name: "file.bin".to_string(),
+                done: 0,
+                total: 1,
+                state: QueueState::Queued,
+                ascii: false,
+                note: None,
+                host: None,
+                details: None,
+            })
+            .collect();
+        let mut queue = TransferQueue::default();
+        queue.merge(rows.clone());
+        (0..5)
+            .map(|_| {
+                let snapshot = rows.clone();
+                let started = Instant::now();
+                queue.merge(snapshot);
+                started.elapsed()
+            })
+            .min()
+            .expect("five runs")
+    };
+    let (small, large) = (cost(8_000), cost(32_000));
+    assert!(
+        large < small * 9,
+        "4x the rows took {large:?} against {small:?}"
     );
 }

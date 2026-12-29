@@ -318,6 +318,16 @@ fn ctrl(code: KeyCode) -> Key {
     }
 }
 
+/// A folder of the test's own for the local pane to start in: a window has no
+/// home folder unless the program hands it one.
+fn local_start() -> String {
+    static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| tempfile::tempdir().expect("a temporary folder"))
+        .path()
+        .to_string_lossy()
+        .into_owned()
+}
+
 impl Fixture {
     /// The window with the browser open on `/srv/log`.
     fn new() -> Fixture {
@@ -325,6 +335,9 @@ impl Fixture {
         // These tests are about the queue: the confirmation form has its own tests.
         settings
             .set("sftp.confirm_transfer", "false")
+            .expect("a schema key");
+        settings
+            .set("sftp.local_start_dir", &local_start())
             .expect("a schema key");
         let written = Arc::new(Mutex::new(Vec::new()));
         let session = SessionFrom(Recorder {

@@ -1610,6 +1610,7 @@ impl TerminalApp {
         };
         if let Some(batch) = self.key_batch.as_mut() {
             batch.run_with(row, |name, operation| {
+                let bridge = bridge.for_panel(crate::prompt::PanelOrigin::Checklist);
                 crate::rotate_dialog::start(name, operation, None, source, bridge)
             });
             let modal = batch.modal();

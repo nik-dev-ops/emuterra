@@ -114,6 +114,7 @@ fn a_files_window() -> TerminalApp {
     {
         let tab = app.files_tab_mut().expect("the Files tab");
         tab.local_path = std::path::PathBuf::from(LOCAL_PATH);
+        tab.remote_available = true;
         tab.remote_path = REMOTE_PATH.to_string();
     }
     app

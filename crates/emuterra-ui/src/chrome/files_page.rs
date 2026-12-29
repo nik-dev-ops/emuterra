@@ -1291,26 +1291,30 @@ pub fn queue_col_mins(cfg: &ChromeConfig, m: &Measurer<'_>) -> [f32; 7] {
         "unit" => "GiB"
     );
     let widest: [String; 6] = [
-        // The disclosure triangle and the longer of the two operations.
-        format!(
-            "> {}",
-            [
-                emuterra_session::tr!("transfer-queue.op-upload"),
-                emuterra_session::tr!("transfer-queue.op-download"),
-            ]
-            .into_iter()
-            .max_by(|a, b| m.width(a).total_cmp(&m.width(b)))
-            .unwrap_or_default()
-        ),
+        // The longer of the two operations; the chevron's room is added below.
+        [
+            emuterra_session::tr!("transfer-queue.op-upload"),
+            emuterra_session::tr!("transfer-queue.op-download"),
+        ]
+        .into_iter()
+        .max_by(|a, b| m.width(a).total_cmp(&m.width(b)))
+        .unwrap_or_default(),
         String::new(),
         String::new(),
         transferred,
         crate::transfer_queue::rate_text(999 * 1024 * 1024 + 900 * 1024),
-        crate::transfer_queue::eta_label(99 * 3600),
+        // The minute form is longer than the hour form in some languages.
+        [59, 59 * 60, 99 * 3600]
+            .map(crate::transfer_queue::eta_label)
+            .into_iter()
+            .max_by(|a, b| m.width(a).total_cmp(&m.width(b)))
+            .unwrap_or_default(),
     ];
     for i in [0usize, 3, 4, 5] {
         let title = m.width(&emuterra_session::tr!(QUEUE_COL_TITLES[i]));
-        let need = m.width(&widest[i]).max(title) + queue_cell_lead(cfg, i) + cfg.units(1.0);
+        let mark = if i == 0 { queue_chevron_room(cfg) } else { 0.0 };
+        let need =
+            (m.width(&widest[i]) + mark).max(title) + queue_cell_lead(cfg, i) + cfg.units(1.0);
         mins[i] = mins[i].max(need.ceil());
     }
     mins
@@ -1405,8 +1409,9 @@ pub fn queue_column_widths(
 /// The words of one queue row, as the table's cells show them. The painter
 /// and the fit-to-content measure read the same text.
 pub struct QueueCells {
-    /// The operation, with a batch's disclosure triangle in front.
     pub operation: String,
+    /// For a batch's first row, whether its files are shown under it.
+    pub disclosure: Option<bool>,
     pub source: String,
     pub destination: String,
     pub transferred: String,
@@ -1440,15 +1445,6 @@ pub fn queue_cells(
         Some(true) => emuterra_session::tr!("transfer-queue.op-upload"),
         Some(false) => emuterra_session::tr!("transfer-queue.op-download"),
         None => String::new(),
-    };
-    let triangle = if batch {
-        if page.queue_open.contains(&row.id) {
-            "v "
-        } else {
-            "> "
-        }
-    } else {
-        ""
     };
     let source = if batch {
         emuterra_session::tr!(
@@ -1488,7 +1484,8 @@ pub fn queue_cells(
         _ => String::new(),
     };
     QueueCells {
-        operation: format!("{triangle}{operation}"),
+        operation,
+        disclosure: batch.then(|| page.queue_open.contains(&row.id)),
         source,
         destination,
         transferred,
@@ -1552,6 +1549,15 @@ pub fn queue_cell_lead(cfg: &ChromeConfig, index: usize) -> f32 {
     } else {
         cfg.units(1.0)
     }
+}
+
+/// The side of a batch's chevron, and the room it takes before the words.
+fn queue_chevron_side(cfg: &ChromeConfig) -> f32 {
+    10.0 * cfg.scale
+}
+
+fn queue_chevron_room(cfg: &ChromeConfig) -> f32 {
+    queue_chevron_side(cfg) + cfg.units(0.5)
 }
 
 /// The buttons a transfer row carries in its state.
@@ -1902,9 +1908,6 @@ pub struct FilesPageLayout {
     /// Destination, Transferred, Speed, Time left, Progress, then the fixed
     /// Actions column.
     pub queue_cols: Vec<(f32, f32)>,
-    /// The width each of the seven data columns needs to show every cell
-    /// whole, for a double click on its separator.
-    pub queue_fit: Vec<f32>,
     /// The least width of each data column (numbers and headings whole).
     pub queue_mins: Vec<f32>,
     /// The indexes of the page's queue rows that are shown (a closed batch
@@ -1986,6 +1989,28 @@ pub fn files_page_columns<'a>(
         .collect()
 }
 
+/// The widest texts a column can hold, whatever the folder lists. The layout
+/// measures them, so a column keeps its width while the list scrolls.
+fn widest_forms(column: crate::sidebar_columns::Column) -> Vec<std::borrow::Cow<'static, str>> {
+    use crate::file_pane::EntryKind;
+    use crate::sidebar_columns::Column;
+    match column {
+        Column::Size => ["1023.8 B", "1023.8 KiB", "1023.8 MiB", "1023.8 GiB"]
+            .map(std::borrow::Cow::Borrowed)
+            .to_vec(),
+        Column::Modified => vec!["0000-00-00".into()],
+        Column::Type => [
+            EntryKind::Directory,
+            EntryKind::File,
+            EntryKind::Symlink,
+            EntryKind::Other,
+        ]
+        .map(|kind| file_kind_label(kind).into())
+        .to_vec(),
+        Column::Name | Column::Permissions | Column::Owner => Vec::new(),
+    }
+}
+
 /// The width a column asks for at scale 1 before the content decides, and the
 /// least it can be squeezed to.
 fn page_column_widths(column: crate::sidebar_columns::Column) -> (f32, f32) {
@@ -2023,6 +2048,50 @@ fn file_kind_label(kind: crate::file_pane::EntryKind) -> String {
         crate::file_pane::EntryKind::Other => "file-ops.kind.other",
     };
     emuterra_session::tr!(key)
+}
+
+/// The width each data column of the queue table needs to show every cell
+/// whole — what a double click on its separator asks for. It reads the whole
+/// queue, so it is not part of the layout of a frame.
+pub fn files_queue_fit(
+    cfg: &ChromeConfig,
+    m: &Measurer<'_>,
+    page: &crate::transfer_queue::FilesPage,
+) -> Vec<f32> {
+    let inner = cfg.units(1.0);
+    let mut fit: Vec<f32> = QUEUE_COL_TITLES
+        .iter()
+        .map(|key| m.width(&emuterra_session::tr!(key)) + inner)
+        .collect();
+    for row in page.queue.iter() {
+        let cells = queue_cells(page, row);
+        let texts = [
+            &cells.operation,
+            &cells.source,
+            &cells.destination,
+            &cells.transferred,
+            &cells.speed,
+            &cells.eta,
+        ];
+        for (i, text) in texts.iter().enumerate() {
+            let mut lead = queue_cell_lead(cfg, i);
+            if i == 0 && cells.disclosure.is_some() {
+                lead += queue_chevron_room(cfg);
+            }
+            fit[i] = fit[i].max(m.width(text) + lead + inner);
+        }
+        let bar = if queue_row_has_bar(row.state, cells.total) {
+            80.0 * cfg.scale
+                + queue_progress_gap(cfg)
+                + m.width("100 %")
+                + queue_progress_gap(cfg)
+                + queue_state_word_width(m)
+        } else {
+            m.width(&row.state.label())
+        };
+        fit[6] = fit[6].max(bar + inner + queue_cell_lead(cfg, 6));
+    }
+    fit
 }
 
 /// Lays the **Files page** out over the terminal band.
@@ -2210,7 +2279,11 @@ pub fn files_page_layout(
                        cols: &[crate::sidebar_columns::Column],
                        pane_w: f32|
      -> widgets::ListView {
-        let mut view = widgets::list_view(m, cfg, &files_page_columns(rows, cols));
+        let mut shaped = files_page_columns(rows, cols);
+        for (column, cells) in cols.iter().zip(&mut shaped) {
+            cells.cells.extend(widest_forms(*column));
+        }
+        let mut view = widgets::list_view(m, cfg, &shaped);
         // The **remembered** widths: a column that was wide keeps that
         // width. The remembered width is a **minimum** — the content still
         // decides when it needs more room — and the **Name** column is not
@@ -2334,8 +2407,8 @@ pub fn files_page_layout(
         let first = scroll.min(total.saturating_sub(shown));
         (first, shown.min(total))
     };
-    let (local_first, local_shown) = fit(&local_columns, page.local.len(), page.local_scroll);
-    let (remote_first, remote_shown) = fit(&remote_columns, page.remote.len(), page.remote_scroll);
+    let (local_first, local_shown) = fit(&local_columns, page.local_total, page.local_scroll);
+    let (remote_first, remote_shown) = fit(&remote_columns, page.remote_total, page.remote_scroll);
     let track = |area: Band, header_h: f32| {
         Band::at(
             area.x + area.w - bar_w,
@@ -2723,41 +2796,6 @@ pub fn files_page_layout(
         cols.push((actions_x, actions_w.min(queue.w)));
         cols
     };
-    // What each data column needs to show every cell whole (a double click
-    // on its separator).
-    let queue_fit: Vec<f32> = {
-        let inner = cfg.units(1.0);
-        let mut fit: Vec<f32> = QUEUE_COL_TITLES
-            .iter()
-            .map(|key| m.width(&emuterra_session::tr!(key)) + inner)
-            .collect();
-        for row in &page.queue {
-            let cells = queue_cells(page, row);
-            let texts = [
-                &cells.operation,
-                &cells.source,
-                &cells.destination,
-                &cells.transferred,
-                &cells.speed,
-                &cells.eta,
-            ];
-            for (i, text) in texts.iter().enumerate() {
-                let lead = queue_cell_lead(cfg, i);
-                fit[i] = fit[i].max(m.width(text) + lead + inner);
-            }
-            let bar = if queue_row_has_bar(row.state, cells.total) {
-                80.0 * cfg.scale
-                    + queue_progress_gap(cfg)
-                    + m.width("100 %")
-                    + queue_progress_gap(cfg)
-                    + queue_state_word_width(m)
-            } else {
-                m.width(&row.state.label())
-            };
-            fit[6] = fit[6].max(bar + inner + queue_cell_lead(cfg, 6));
-        }
-        fit
-    };
     FilesPageLayout {
         command_bar,
         command_buttons,
@@ -2766,7 +2804,6 @@ pub fn files_page_layout(
         grip,
         queue_header,
         queue_cols,
-        queue_fit,
         queue_mins: queue_mins.to_vec(),
         queue_visible,
         page: full,
@@ -2872,11 +2909,11 @@ pub(super) fn files_page_hits(view: &FilesPageView<'_>, cfg: &ChromeConfig) -> V
 
     let layout = view.layout;
     let mut hits: Vec<Spot> = Vec::new();
-    for (side, rows) in [
-        (PaneSide::Local, &view.page.local),
-        (PaneSide::Remote, &view.page.remote),
+    for (side, offset, rows) in [
+        (PaneSide::Local, view.page.local_offset, &view.page.local),
+        (PaneSide::Remote, view.page.remote_offset, &view.page.remote),
     ] {
-        for index in 0..rows.len() {
+        for index in offset..offset + rows.len() {
             // Only the rows **in the pane's band** are targets.
             if let Some(band) = layout.pane_row(side, index) {
                 hits.push(Spot {
@@ -2890,7 +2927,8 @@ pub(super) fn files_page_hits(view: &FilesPageView<'_>, cfg: &ChromeConfig) -> V
         (PaneSide::Local, layout.local_field),
         (PaneSide::Remote, layout.remote_field),
     ] {
-        if !band.is_empty() {
+        // Without a remote side its box is disabled, like the toolbar.
+        if !band.is_empty() && (side == PaneSide::Local || view.page.remote_available) {
             // The field's target ends where the arrow's begins: two targets
             // never share a pixel.
             let arrow = path_box_arrow(band, cfg);
@@ -3523,6 +3561,7 @@ fn paint_files_path_bars(
     let page = view.page;
     let px = m.px;
     // --- the toolbar's strip and the two path bars --------------------------
+    let no_path = Default::default();
     fill(c, &layout.local_path, cfg.surface_2);
     fill(c, &layout.remote_path, cfg.surface_2);
     for (bar, label_band, field, word_key, side, edit) in [
@@ -3563,7 +3602,9 @@ fn paint_files_path_bars(
             face: FaceId::UI,
             px,
         });
+        let disabled = side == PaneSide::Remote && !page.remote_available;
         let (path, alias) = match side {
+            _ if disabled => (&no_path, None),
             PaneSide::Local => (&page.local_path, None),
             // The **alias** in front of the remote folder: the page says
             // which host the folder is on.
@@ -3571,7 +3612,9 @@ fn paint_files_path_bars(
         };
         let side_open = page.path_menu == Some(side);
         let hot = state.hovered.as_ref() == Some(&Hit::FilesPathArrow(side));
-        let arrow_colour = if side_open {
+        let arrow_colour = if disabled {
+            crate::look::surface_for(crate::look::Interaction::Disabled, cfg).text
+        } else if side_open {
             cfg.accent
         } else if hot {
             cfg.text_primary
@@ -3648,11 +3691,16 @@ fn paint_files_panes(
             let arrow = sort
                 .filter(|(column, _)| cols.get(index).and_then(|c| c.sort()) == Some(*column))
                 .map(|(_, descending)| if descending { SORT_DOWN } else { SORT_UP });
+            // The arrow stands right after the word, so that it cannot be
+            // read as the next column's.
+            let arrow_gap = arrow.map_or(0.0, |_| cfg.units(0.5));
             let arrow_w = arrow.map_or(0.0, |mark| m.width(mark));
+            let shown = m.ellipsize(word, (band.w - arrow_w - arrow_gap).max(0.0));
+            let arrow_x = band.x + m.width(&shown) + arrow_gap;
             c.labels.push(Label {
                 x: band.x,
                 y: text_y(&band, m),
-                text: m.ellipsize(word, (band.w - arrow_w).max(0.0)),
+                text: shown,
                 // The sorted column's own heading is **not** muted: it is the
                 // column the person chose, and it should say so.
                 color: if arrow.is_some() {
@@ -3665,7 +3713,7 @@ fn paint_files_panes(
             });
             if let Some(mark) = arrow {
                 c.labels.push(Label {
-                    x: band.x + band.w - m.width(mark),
+                    x: arrow_x,
                     y: text_y(&band, m),
                     text: mark.to_string(),
                     color: cfg.text_muted,
@@ -3694,7 +3742,11 @@ fn paint_files_panes(
         // places. The **selected** row is drawn as selected and the **cursor**
         // row wears the accent — the two marks are different facts, and a
         // person has to be able to tell them apart.
-        for (index, row) in rows.iter().enumerate() {
+        let offset = match side {
+            PaneSide::Local => page.local_offset,
+            PaneSide::Remote => page.remote_offset,
+        };
+        for (index, row) in (offset..).zip(rows.iter()) {
             let Some(spot) = map
                 .files_hits
                 .iter()
@@ -4356,7 +4408,36 @@ fn paint_files_transfers(
                 px,
             });
         };
-        cell(c, 0, cells.operation.clone(), false, false);
+        match cells.disclosure {
+            Some(open) => {
+                let (x, w) = layout.queue_cols[0];
+                let lead = x + queue_cell_lead(cfg, 0);
+                let side = queue_chevron_side(cfg);
+                let text_x = lead + queue_chevron_room(cfg);
+                let room = (x + w - cfg.units(1.0)).min(reserved_x) - text_x;
+                if lead + side <= (x + w).min(reserved_x) {
+                    super::modal_draw::paint_chevron_strokes(
+                        c,
+                        lead + side * 0.5,
+                        spot.band.y + spot.band.h * 0.5,
+                        side,
+                        open,
+                        ink,
+                    );
+                }
+                if room > 0.0 {
+                    c.labels.push(Label {
+                        x: text_x,
+                        y: text_y(&spot.band, m),
+                        text: m.ellipsize(&cells.operation, room),
+                        color: ink,
+                        face: FaceId::UI,
+                        px,
+                    });
+                }
+            }
+            None => cell(c, 0, cells.operation.clone(), false, false),
+        }
         cell(c, 1, cells.source.clone(), true, false);
         cell(c, 2, cells.destination.clone(), true, false);
         cell(c, 3, cells.transferred.clone(), false, true);

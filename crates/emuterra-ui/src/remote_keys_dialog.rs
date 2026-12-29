@@ -192,6 +192,7 @@ pub fn input_factory(source: RotationSource, bridge: PromptBridge) -> Arc<InputF
                 passphrases: Some(Box::new(passphrases)),
                 verifier,
                 key_dir: key_scope::key_dir_of(&source.ssh_config),
+                legacy_algorithms: source.offers_legacy(alias),
             })
         },
     )

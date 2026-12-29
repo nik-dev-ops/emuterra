@@ -26,9 +26,9 @@ If lines of the SSH config cannot be read, a note says how many and **Diagnostic
 
 ## Search in the sidebar
 
-Type in the sidebar's search box. A plain word matches the name or address, ignoring case. The tree becomes a flat list of matches, each showing its folder. If nothing matches, it says *no host matches …*.
+Type in the sidebar's search box. A plain word matches the name or address, ignoring case. The tree becomes a flat list of matches, each showing its folder. If nothing matches, it says *no host matches …*. `Up`, `Down`, `Page Up` and `Page Down` move through the matches; `Enter` opens the chosen one, the first until you move.
 
-If you type an unsaved target (`host`, `host:port`, `user@host` or `user@host:port`), the first row is **Connect to …**. Press `Enter` or click it. A successful connect offers to save the host.
+If you type an unsaved target (`host`, `host:port`, `user@host` or `user@host:port`), the first row is **Connect to …**. Press `Enter` or click it. You can also type an `ssh` command as in a shell, for example `ssh deploy@web-1 -p 2222`. If `web-1` is a saved host, `user@web-1` connects to it as that user. After a successful connect Emuterra offers to save a host that is not saved yet; turn the offer off with `ssh.offer_save_typed`.
 
 ### The query language
 

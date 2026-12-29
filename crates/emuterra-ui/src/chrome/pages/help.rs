@@ -129,12 +129,20 @@ pub fn help_page_layout(
         (search_well.w - 2.0 * inset - icon_edge - inset).max(0.0),
         search_well.h,
     );
-    let about = Band::at(terminal.x, terminal.y + terminal.h - line, terminal.w, line);
+    // The foot line is as tall as the button it holds.
+    let foot_h = tokens.button_h.max(line);
+    let about = Band::at(
+        terminal.x,
+        terminal.y + terminal.h - foot_h,
+        terminal.w,
+        foot_h,
+    );
+    let rows_top = search.y + search.h + tokens.button_gap;
     let rows = Band::at(
         terminal.x,
-        search.y + search.h,
+        rows_top,
         terminal.w,
-        (about.y - search.y - search.h).max(0.0),
+        (about.y - rows_top).max(0.0),
     );
     // The table's **visible** lines: the page's **scroll** says which line
     // is the first one, and the band's height says how many fit.
@@ -149,6 +157,15 @@ pub fn help_page_layout(
         match *entry {
             crate::help_page::HelpLine::Row(i) => {
                 line * help_row_lines(m, &cols, view.rows.get(i)) as f32 + row_pad
+            }
+            crate::help_page::HelpLine::AboutFact(i) => {
+                let cells = about_cells(m, cfg, &view.about, rows.w);
+                let count = view.about.get(i).map_or(1, |fact| {
+                    wrap_row_text(m, &fact.label, cells.label_w)
+                        .len()
+                        .max(wrap_row_text(m, &fact.value, cells.value_w).len())
+                });
+                line * count.max(1) as f32
             }
             _ => line,
         }
@@ -194,6 +211,37 @@ pub fn help_page_layout(
         total,
         scroll,
         cols,
+    }
+}
+
+/// Where the two cells of a build fact stand, from the row's left edge.
+struct AboutCells {
+    label_x: f32,
+    label_w: f32,
+    value_x: f32,
+    value_w: f32,
+}
+
+/// One answer for the layout, which counts the lines, and the painter.
+fn about_cells(
+    m: &Measurer<'_>,
+    cfg: &ChromeConfig,
+    facts: &[crate::help::AboutFact],
+    width: f32,
+) -> AboutCells {
+    let inset = cfg.units(1.0);
+    let label_x = 2.0 * inset;
+    let label_w = facts
+        .iter()
+        .map(|f| m.width(&f.label))
+        .fold(0.0, f32::max)
+        .min(width * 0.3);
+    let value_x = label_x + label_w + 2.0 * inset;
+    AboutCells {
+        label_x,
+        label_w,
+        value_x,
+        value_w: (width - inset - value_x).max(0.0),
     }
 }
 
@@ -421,8 +469,13 @@ pub(crate) fn paint_help_page(
             px,
         });
     } else {
-        let look = crate::look::surface_for(crate::look::Interaction::Rest, cfg);
-        plate(c, well, &look, cfg);
+        // The keyboard is **seen** on the search, as it is on a row.
+        crate::chrome::modal_draw::paint_field_plate(
+            c,
+            cfg,
+            well,
+            page.focus == crate::help_page::HelpRegion::Search,
+        );
         // The **search icon** inside the well.
         let icon = layout.search_icon;
         if let Some(image) = icons(
@@ -432,10 +485,6 @@ pub(crate) fn paint_help_page(
             c.icons.push(emuterra_termgpu::pipeline::IconQuad::new(
                 icon.x, icon.y, icon.w, icon.h, image,
             ));
-        }
-        // The keyboard is **seen** on the search, as it is on a row.
-        if page.focus == crate::help_page::HelpRegion::Search {
-            focus_ring(c, well, cfg);
         }
     }
     let text = if page.about_open {
@@ -542,29 +591,24 @@ pub(crate) fn paint_help_page(
                 let Some(fact) = page.about.get(index) else {
                     continue;
                 };
-                let label_w = page
-                    .about
-                    .iter()
-                    .map(|f| m.width(&f.label))
-                    .fold(0.0, f32::max)
-                    .min(band.w * 0.3);
-                c.labels.push(Label {
-                    x: band.x + 2.0 * inset,
-                    y: text_y(band, m),
-                    text: m.ellipsize(&fact.label, label_w),
-                    color: cfg.text_muted,
-                    face: FaceId::UI,
-                    px,
-                });
-                let value_x = band.x + 2.0 * inset + label_w + 2.0 * inset;
-                c.labels.push(Label {
-                    x: value_x,
-                    y: text_y(band, m),
-                    text: m.ellipsize(&fact.value, (band.x + band.w - inset - value_x).max(0.0)),
-                    color: cfg.text_primary,
-                    face: FaceId::UI,
-                    px,
-                });
+                let cells = about_cells(m, cfg, &page.about, band.w);
+                let line_h = m.line_height();
+                let top = text_y(&Band::at(band.x, band.y, band.w, line_h), m);
+                for (x, w, text, color) in [
+                    (cells.label_x, cells.label_w, &fact.label, cfg.text_muted),
+                    (cells.value_x, cells.value_w, &fact.value, cfg.text_primary),
+                ] {
+                    for (n, part) in wrap_row_text(m, text, w).into_iter().enumerate() {
+                        c.labels.push(Label {
+                            x: band.x + x,
+                            y: top + n as f32 * line_h,
+                            text: part,
+                            color,
+                            face: FaceId::UI,
+                            px,
+                        });
+                    }
+                }
             }
             crate::help_page::HelpLine::Row(row_index) => {
                 let Some(row) = page.rows.get(row_index) else {

@@ -230,7 +230,6 @@ fn a_move_deletes_the_originals_only_after_every_copy_is_done() {
     let two = dir.path().join("two.txt");
     std::fs::write(&one, b"1").unwrap();
     std::fs::write(&two, b"2").unwrap();
-    let names = vec!["one.txt".to_string(), "two.txt".to_string()];
     let originals = vec![
         one.to_string_lossy().into_owned(),
         two.to_string_lossy().into_owned(),
@@ -244,21 +243,35 @@ fn a_move_deletes_the_originals_only_after_every_copy_is_done() {
         tab.queue.push(row(1, "one.txt", QueueState::Running, 0, 1));
         tab.queue.push(row(2, "two.txt", QueueState::Queued, 0, 1));
     }
-    app.begin_local_move_for_test(names.clone(), originals.clone());
+    let items: Vec<(u64, String)> = [1, 2].into_iter().zip(originals).collect();
+    app.begin_local_move_for_test(items.clone());
+    let arrived = |path: &std::path::Path| {
+        vec![emuterra_core::transfer::CopiedFile {
+            local: path.to_path_buf(),
+            remote: String::new(),
+            size: 1,
+            mtime: 0,
+        }]
+    };
 
-    // Nothing is done: nothing is deleted.
+    // Nothing has arrived, and one of two is not enough.
     app.tick();
     assert!(one.exists() && two.exists());
-    // One done, one still running: still nothing.
-    app.files_tab_mut().unwrap().queue.rows_mut()[0].state = QueueState::Done;
+    app.move_outcome(1, Ok(arrived(&one)));
     app.tick();
     assert!(
         one.exists() && two.exists(),
         "the originals wait for the last copy"
     );
-    // Both done: both originals go.
-    app.files_tab_mut().unwrap().queue.rows_mut()[1].state = QueueState::Done;
+    // Both arrived: both originals go.
+    app.move_outcome(2, Ok(arrived(&two)));
     app.tick();
+    // The removal runs off the window's thread.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while (one.exists() || two.exists()) && std::time::Instant::now() < deadline {
+        app.drain_local_files();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     assert!(
         !one.exists() && !two.exists(),
         "the originals are deleted after the copies"
@@ -267,12 +280,9 @@ fn a_move_deletes_the_originals_only_after_every_copy_is_done() {
     // A failed copy keeps the originals.
     std::fs::write(&one, b"1").unwrap();
     std::fs::write(&two, b"2").unwrap();
-    {
-        let tab = app.files_tab_mut().unwrap();
-        tab.queue.rows_mut()[0].state = QueueState::Done;
-        tab.queue.rows_mut()[1].state = QueueState::Failed;
-    }
-    app.begin_local_move_for_test(names, originals);
+    app.begin_local_move_for_test(items);
+    app.move_outcome(1, Ok(arrived(&one)));
+    app.move_outcome(2, Err("two.txt: refused".to_string()));
     app.tick();
     assert!(
         one.exists() && two.exists(),

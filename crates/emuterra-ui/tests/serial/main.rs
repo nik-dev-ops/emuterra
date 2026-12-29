@@ -20,8 +20,15 @@
 #[path = "../support/shell_ready.rs"]
 mod shell_ready;
 
-// `ui.dialog_list_rows` is one process-wide value (the dialog builders take no
-// settings), so the test that writes it runs where nothing builds a list beside it.
+/// Held by whatever writes `ui.dialog_list_rows`, which is one process-wide
+/// value (the dialog builders take no settings): the test that reads back what
+/// it wrote, and every window built `with_settings`, which installs it.
+static LIST_ROWS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn list_rows_lock() -> std::sync::MutexGuard<'static, ()> {
+    LIST_ROWS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[path = "../dialog_list_rows_live.rs"]
 mod dialog_list_rows_live;
 
@@ -205,10 +212,16 @@ fn the_capture_script_makes_both_sizes_from_portable_demo_data() {
     use std::process::Command;
 
     let run = tempfile::tempdir().expect("a private capture directory");
+    // Another run's profile, in a temporary directory of this test's own: a
+    // run must not depend on a folder name that another one uses.
+    let temp = tempfile::tempdir().expect("a private temporary directory");
+    std::fs::create_dir(temp.path().join("emuterra-window-capture")).expect("another run");
     let script =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ci/window-capture.ps1");
     let result = Command::new("powershell.exe")
         .env(emuterra_ipc::NAMESPACE_ENV, endpoint_namespace("design"))
+        .env("TEMP", temp.path())
+        .env("TMP", temp.path())
         .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(script)
         .arg("-BinaryPath")

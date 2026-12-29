@@ -54,7 +54,7 @@ impl TerminalApp {
             .filter(|(_, pane)| {
                 pane.reconnect
                     .as_ref()
-                    .is_some_and(|state| !state.in_flight && state.retry_at <= now)
+                    .is_some_and(|s| !s.dismissed && !s.in_flight && s.retry_at <= now)
             })
             .map(|(index, _)| index)
             .collect();
@@ -172,21 +172,10 @@ impl TerminalApp {
         // the same path with a flag, and a second door is a second thing that
         // can disagree about how a window is built.
         let wants_adapter = self.screen_reader.wants_adapter();
-        // The **geometry file** the window reads and writes. It is the caller's
-        // path when `main.rs` handed one over — the **composed** paths, so a
-        // capture's file is the capture directory's — and the platform's path
-        // for an application built without one (a test).
-        let geometry_path = self.geometry_path.clone().unwrap_or_else(|| {
-            // The product always hands a path; this is the test/example case.
-            // The log is what keeps a dropped hand-over from returning the
-            // capture defect silently.
-            let path = crate::window::platform_geometry_path();
-            tracing::warn!(
-                "no geometry path was handed to the application; using the platform's {}",
-                path.display()
-            );
-            path
-        });
+        // The **geometry file** the window reads and writes: the caller's, the
+        // **composed** paths, so a capture's file is the capture directory's.
+        // Without one nothing is read and nothing is written.
+        let geometry_path = self.geometry_path.clone().unwrap_or_default();
         let window = match Window::with_visibility(
             event_loop,
             crate::window::WINDOW_TITLE,
@@ -1325,19 +1314,7 @@ impl TerminalApp {
                     changed |= parsed > 0 || finished || handled_bell;
                     active_output |= Some(index) == active && parsed > 0;
                     if handled_bell && bell_mode.sound {
-                        #[cfg(windows)]
-                        {
-                            #[link(name = "user32")]
-                            unsafe extern "system" {
-                                #[link_name = "MessageBeep"]
-                                fn message_beep(kind: u32) -> i32;
-                            }
-                            // SAFETY: MessageBeep is a process-independent Win32 API with
-                            // no pointer arguments; the system chooses the configured sound.
-                            unsafe {
-                                message_beep(u32::MAX);
-                            }
-                        }
+                        (self.system_bell)();
                     }
                     let tab_is_active = self
                         .tabs
@@ -1694,11 +1671,9 @@ impl TerminalApp {
     // is over can be read while the drag is still on the screen.
     fn on_hovered_file(&mut self, path: std::path::PathBuf) -> crate::windows::RoutedOutcome {
         self.drag_hover(path);
-        // The **preview**: the drag is over the window, and the label says
-        // what it will do where it is released.
-        if self.refresh_drop_preview() {
-            self.request_redraw();
-        }
+        // The **preview** is made by the next tick, once for all the files
+        // that arrived: the frame asked for here brings it.
+        self.request_redraw();
         crate::windows::RoutedOutcome::Stay
     }
 

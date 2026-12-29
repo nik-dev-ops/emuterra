@@ -44,7 +44,7 @@
 //! [`crate::modal::Modal::submit`] (which reads the **value**, not the mask), into
 //! the [`Secret`] that the connect will hand to `sshcore`.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -521,11 +521,24 @@ impl std::fmt::Debug for PromptReply {
     }
 }
 
+/// The panel whose own work asked a question, so the window may show the
+/// question over that panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelOrigin {
+    /// The run of *Install key…* or *Rotate key…*.
+    KeyRun,
+    /// The *Server keys* dialog of a host or a folder.
+    ServerKeys,
+    /// The folder checklist.
+    Checklist,
+}
+
 /// What travels on the channel: the question, its id, and where the answer goes.
 struct Envelope {
     id: PromptId,
     request: PromptRequest,
     reply: SyncSender<PromptReply>,
+    origin: Option<PanelOrigin>,
 }
 
 /// The **worker** end of the bridge: ask a question, wait for the answer.
@@ -551,6 +564,10 @@ pub struct PromptBridge {
     /// `cancel_all_releases_a_blocked_worker_and_closes_the_bridge` caught it once in a
     /// full-suite run.
     closed: Arc<Mutex<bool>>,
+    /// The panel this clone asks for, when it was handed to one.
+    origin: Option<PanelOrigin>,
+    /// Set when a question of this clone is cancelled or refused.
+    refusals: Option<Arc<AtomicBool>>,
 }
 
 impl std::fmt::Debug for PromptBridge {
@@ -565,6 +582,23 @@ impl std::fmt::Debug for PromptBridge {
 }
 
 impl PromptBridge {
+    /// The same channel, setting `refused` when a question asked through it
+    /// is cancelled or a host key is rejected.
+    pub fn noting_refusals(&self, refused: Arc<AtomicBool>) -> PromptBridge {
+        PromptBridge {
+            refusals: Some(refused),
+            ..self.clone()
+        }
+    }
+
+    /// The same channel, for the work of the panel `origin`.
+    pub fn for_panel(&self, origin: PanelOrigin) -> PromptBridge {
+        PromptBridge {
+            origin: Some(origin),
+            ..self.clone()
+        }
+    }
+
     /// Asks `request` and **blocks** until somebody answers, or until the answer
     /// is [`PromptReply::Cancelled`].
     ///
@@ -638,6 +672,7 @@ impl PromptBridge {
             id,
             request,
             reply: reply_tx,
+            origin: self.origin,
         };
         if self.tx.send(envelope).is_err() {
             return PromptReply::Cancelled;
@@ -650,12 +685,23 @@ impl PromptBridge {
         // `recv` failing means the reply sender is gone, which can only happen if
         // the inbox was dropped between `poll` and `answer`. A deadline that
         // passes is the same answer: nobody answered.
-        match deadline {
+        let answer = match deadline {
             Some(timeout) => reply_rx
                 .recv_timeout(timeout)
                 .unwrap_or(PromptReply::Cancelled),
             None => reply_rx.recv().unwrap_or(PromptReply::Cancelled),
+        };
+        if matches!(
+            answer,
+            PromptReply::Cancelled
+                | PromptReply::HostKeyUnknown(UnknownDecision::Cancel)
+                | PromptReply::HostKeyChanged(ChangedDecision::Cancel)
+        ) {
+            if let Some(refused) = &self.refusals {
+                refused.store(true, Ordering::SeqCst);
+            }
         }
+        answer
     }
 
     /// Whether the bridge is still open, for a caller that wants to say so rather
@@ -701,6 +747,7 @@ pub struct PromptInbox {
 struct Pending {
     request: PromptRequest,
     reply: SyncSender<PromptReply>,
+    origin: Option<PanelOrigin>,
 }
 
 impl std::fmt::Debug for PromptInbox {
@@ -719,11 +766,21 @@ impl PromptInbox {
     /// only place the channel is read, so ending on the first `Empty` would make
     /// "how many are waiting" depend on when it was asked.
     fn receive(&mut self) {
-        while let Ok(Envelope { id, request, reply }) = self.rx.try_recv() {
+        while let Ok(Envelope {
+            id,
+            request,
+            reply,
+            origin,
+        }) = self.rx.try_recv()
+        {
             // `or_insert`: two envelopes with one id cannot happen (the id is taken
             // from a counter under `fetch_add`), and **replacing** one would drop a
             // worker on the floor if it ever did.
-            self.pending.entry(id).or_insert(Pending { request, reply });
+            self.pending.entry(id).or_insert(Pending {
+                request,
+                reply,
+                origin,
+            });
         }
     }
 
@@ -742,11 +799,36 @@ impl PromptInbox {
     /// gone", and the workers that were waiting have already been answered
     /// [`PromptReply::Cancelled`] by the drop.
     pub fn poll(&mut self) -> Option<(PromptId, PromptRequest)> {
+        self.poll_where(|_, _| true)
+    }
+
+    /// The next question that may be shown over an open panel: one that the
+    /// panel's own work asked, or — while that work runs (`vault`) — the
+    /// vault's, which is asked through the store's own bridge. Every other
+    /// question stays waiting.
+    pub fn poll_over(
+        &mut self,
+        panel: Option<PanelOrigin>,
+        vault: bool,
+    ) -> Option<(PromptId, PromptRequest)> {
+        self.poll_where(|origin, request| {
+            (origin.is_some() && origin == panel)
+                || (vault && matches!(request, PromptRequest::VaultUnlock { .. }))
+        })
+    }
+
+    fn poll_where(
+        &mut self,
+        wanted: impl Fn(Option<PanelOrigin>, &PromptRequest) -> bool,
+    ) -> Option<(PromptId, PromptRequest)> {
         self.receive();
-        let id = self.pending.keys().find(|id| !self.shown.contains(id))?;
-        let request = self.pending.get(id)?.request.clone();
-        self.shown.insert(*id);
-        Some((*id, request))
+        let (id, pending) = self
+            .pending
+            .iter()
+            .find(|(id, p)| !self.shown.contains(id) && wanted(p.origin, &p.request))?;
+        let (id, request) = (*id, pending.request.clone());
+        self.shown.insert(id);
+        Some((id, request))
     }
 
     /// Answers the question `id`. An id that is not waiting is **ignored**: a
@@ -858,6 +940,8 @@ pub fn prompt_channel() -> (PromptBridge, PromptInbox) {
     (
         PromptBridge {
             tx,
+            origin: None,
+            refusals: None,
             next_id: Arc::new(AtomicU64::new(FIRST_PROMPT_ID)),
             closed: Arc::clone(&closed),
         },
@@ -979,8 +1063,10 @@ impl UiHostKeyDecider {
             inner: BridgeDecider(bridge),
             policy,
             opt_in_hosts: Vec::new(),
+            // With no log installed nothing can be written, and a change that
+            // cannot be written is asked about.
             audit: emuterra_session::host_key_audit::HostKeyAuditWriter::new(
-                emuterra_session::paths::Paths::resolve().host_key_audit_file(),
+                HOST_KEY_AUDIT.get().cloned().unwrap_or_default(),
             ),
         }
     }
@@ -1004,6 +1090,14 @@ impl UiHostKeyDecider {
             audit,
         }
     }
+}
+
+/// The log of host keys accepted without asking.
+static HOST_KEY_AUDIT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Names the host-key audit log. The program does this once, at start.
+pub fn install_host_key_audit(path: std::path::PathBuf) {
+    let _ = HOST_KEY_AUDIT.set(path);
 }
 
 impl std::fmt::Debug for UiHostKeyDecider {

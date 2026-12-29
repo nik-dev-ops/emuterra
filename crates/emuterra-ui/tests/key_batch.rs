@@ -581,3 +581,263 @@ fn the_operations_word_is_derived_from_the_operation() {
         );
     }
 }
+
+/// A question asked by the work of an open panel is shown over that panel.
+mod questions_over_panels {
+    use super::*;
+    use emuterra_sshcore::test_support::{ed25519_key, spawn, ServerOptions};
+    use emuterra_termcore::{Key, KeyCode};
+    use emuterra_ui::app::{Bindings, TerminalApp};
+    use emuterra_ui::prompt::{prompt_channel, PromptRequest};
+    use emuterra_ui::session::Session;
+    use std::time::Instant;
+
+    fn app(source: RotationSource) -> TerminalApp {
+        let settings = emuterra_session::Settings::default();
+        let font = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/fonts/mono-test.ttf"
+        ))
+        .expect("the bundled font");
+        TerminalApp::with_session(
+            "panels",
+            Session::spawn_local(80, 24).expect("a local shell"),
+            emuterra_termgpu::RenderMetrics::for_test(),
+            emuterra_termgpu::Faces::single(
+                emuterra_termgpu::atlas::load_font(&font).expect("the font loads"),
+            ),
+            Bindings::from_settings(&settings).expect("the bindings parse"),
+            0,
+            emuterra_ui::chrome::ChromeConfig::from_settings(&settings),
+        )
+        .with_rotation_source(source)
+        .with_prompt_channel(prompt_channel())
+    }
+
+    /// A host whose server nobody has seen: dialling it asks about its key.
+    fn stranger(fixture: &Fixture) -> (tokio::runtime::Runtime, Box<dyn std::any::Any>) {
+        let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+        let (listener, port) = runtime.block_on(async {
+            let l = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .expect("a listener");
+            let port = l.local_addr().expect("the address").port();
+            (l, port)
+        });
+        let server = runtime.block_on(spawn(
+            ServerOptions {
+                host_key: ed25519_key(),
+                password: Some("MARKER-SECRET-123".to_string()),
+                ..Default::default()
+            },
+            listener,
+        ));
+        fixture.bookmark("web-1", "WEB", port);
+        (runtime, Box::new(server))
+    }
+
+    fn wait_for_question(app: &mut TerminalApp) {
+        let until = Instant::now() + Duration::from_secs(20);
+        while app.open_prompt_id().is_none() {
+            assert!(Instant::now() < until, "no question was shown");
+            app.tick();
+            std::thread::yield_now();
+        }
+    }
+
+    fn escape(app: &mut TerminalApp) {
+        app.window_press(Key {
+            code: KeyCode::Escape,
+            shift: false,
+            ctrl: false,
+            alt: false,
+        });
+        app.tick();
+    }
+
+    fn press(app: &mut TerminalApp, button: &str) {
+        let ordinal = app
+            .modal_buttons()
+            .into_iter()
+            .find(|(_, _, key)| key == button)
+            .map(|(n, _, _)| n)
+            .expect("the button");
+        app.modal_button_press(ordinal);
+    }
+
+    fn title(app: &TerminalApp) -> String {
+        app.modal_title().to_string()
+    }
+
+    fn assert_question_over_and_back(app: &mut TerminalApp) {
+        let panel = title(app);
+        wait_for_question(app);
+        assert_ne!(title(app), panel, "the question is the panel on screen");
+        escape(app);
+        assert_eq!(app.open_prompt_id(), None, "Esc answered the question");
+        assert_eq!(title(app), panel, "the panel under it is back");
+    }
+
+    #[test]
+    fn the_server_keys_of_a_host_ask_over_their_own_panel() {
+        let fixture = Fixture::new();
+        let _server = stranger(&fixture);
+        let mut app = app(fixture.source());
+        assert!(app.open_remote_keys("web-1"));
+        assert_question_over_and_back(&mut app);
+    }
+
+    #[test]
+    fn the_server_keys_of_a_folder_ask_over_their_own_panel() {
+        let fixture = Fixture::new();
+        let _server = stranger(&fixture);
+        std::fs::write(
+            fixture.dir.path().join("ssh").join("id_web.pub"),
+            ed25519_key()
+                .public_key()
+                .to_openssh()
+                .expect("a public key"),
+        )
+        .expect("a key to add");
+        let mut app = app(fixture.source());
+        assert!(app.open_remote_keys_folder("WEB"));
+        press(&mut app, emuterra_ui::remote_keys_dialog::PREVIEW);
+        assert_question_over_and_back(&mut app);
+    }
+
+    #[test]
+    fn an_install_asks_over_its_run_panel() {
+        let fixture = Fixture::new();
+        let _server = stranger(&fixture);
+        let mut app = app(fixture.source());
+        assert!(app.open_rotation("web-1"));
+        press(&mut app, emuterra_ui::rotate_dialog::START);
+        assert!(app.rotation_is_open());
+        assert_question_over_and_back(&mut app);
+        assert!(app.rotation_is_open(), "the run's state is back");
+    }
+
+    #[test]
+    fn a_checklist_row_asks_over_the_checklist() {
+        let fixture = Fixture::new();
+        let _server = stranger(&fixture);
+        let mut app = app(fixture.source());
+        assert!(app.open_key_batch("WEB"));
+        press(&mut app, emuterra_ui::key_batch_dialog::RUN);
+        assert!(app.key_batch().is_some_and(KeyBatch::is_running));
+        assert_question_over_and_back(&mut app);
+        assert!(app.key_batch().is_some(), "the checklist is back");
+    }
+
+    #[test]
+    fn a_close_question_over_a_question_leaves_nothing_behind() {
+        let fixture = Fixture::new();
+        let _server = stranger(&fixture);
+        let mut app = app(fixture.source()).with_confirm_close_with_sessions(true);
+        assert!(app.open_remote_keys("web-1"));
+        wait_for_question(&mut app);
+        app.run_chrome_action_value("quit", emuterra_ui::chrome::ChromeAction::Quit);
+        app.tick();
+        assert_eq!(
+            app.pending_prompt_count(),
+            0,
+            "the question was left waiting"
+        );
+    }
+
+    #[test]
+    fn a_question_from_elsewhere_waits_behind_an_unrelated_panel() {
+        let fixture = Fixture::new();
+        let mut app = app(fixture.source());
+        assert!(app.open_keygen_dialog());
+        let bridge = app.prompt_bridge().expect("a bridge");
+        let worker = std::thread::spawn(move || {
+            bridge.ask(PromptRequest::VaultUnlock {
+                path: "vault".to_string(),
+                create: false,
+                last_error: None,
+                reason: None,
+            })
+        });
+        while app.pending_prompt_count() == 0 {
+            std::thread::yield_now();
+        }
+        app.tick();
+        assert_eq!(app.open_prompt_id(), None);
+        app.cancel_pending_prompts();
+        let _ = worker.join();
+    }
+}
+
+/// Closing a key run's panel keeps the run, and its failure is said.
+mod a_closed_key_run {
+    use super::*;
+    use emuterra_termcore::{Key, KeyCode};
+    use emuterra_ui::app::{Bindings, TerminalApp};
+    use emuterra_ui::session::Session;
+    use std::time::Instant;
+
+    #[test]
+    fn is_shown_again_and_announces_its_end() {
+        let fixture = Fixture::new();
+        // Nobody listens there: the run fails on its own.
+        fixture.bookmark("web-1", "WEB", 1);
+        let settings = emuterra_session::Settings::default();
+        let font = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/fonts/mono-test.ttf"
+        ))
+        .expect("the bundled font");
+        let mut app = TerminalApp::with_session(
+            "runs",
+            Session::spawn_local(80, 24).expect("a local shell"),
+            emuterra_termgpu::RenderMetrics::for_test(),
+            emuterra_termgpu::Faces::single(
+                emuterra_termgpu::atlas::load_font(&font).expect("the font loads"),
+            ),
+            Bindings::from_settings(&settings).expect("the bindings parse"),
+            0,
+            emuterra_ui::chrome::ChromeConfig::from_settings(&settings),
+        )
+        .with_rotation_source(fixture.source())
+        .with_prompt_channel(emuterra_ui::prompt::prompt_channel());
+
+        assert!(app.open_rotation("web-1"));
+        let start = app
+            .modal_buttons()
+            .into_iter()
+            .find(|(_, _, key)| key == emuterra_ui::rotate_dialog::START)
+            .map(|(n, _, _)| n)
+            .expect("the button");
+        app.modal_button_press(start);
+        app.window_press(Key {
+            code: KeyCode::Escape,
+            shift: false,
+            ctrl: false,
+            alt: false,
+        });
+        assert!(!app.modal_is_open(), "Esc closed the panel");
+        assert!(app.open_rotation("web-1"));
+        assert!(app.rotation_is_open(), "the run is shown, not a new form");
+        app.window_press(Key {
+            code: KeyCode::Escape,
+            shift: false,
+            ctrl: false,
+            alt: false,
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !app.notices().iter().any(|n| n.text.contains("web-1")) {
+            assert!(Instant::now() < deadline, "no notice said the outcome");
+            app.tick();
+            std::thread::yield_now();
+        }
+        assert!(app
+            .status_log()
+            .notes()
+            .iter()
+            .any(|n| n.text.contains("step")));
+        assert!(app.open_rotation("web-1"));
+        assert!(app.rotation_state().is_some_and(|s| s.finished()));
+    }
+}

@@ -241,6 +241,9 @@ impl TerminalApp {
             metrics_report: None,
             ssh_config_path: None,
             typed_ssh_pending: None,
+            save_offers_waiting: Vec::new(),
+            save_offer_ready: None,
+            offered_session: None,
             typed_ssh_offered: std::collections::BTreeSet::new(),
             typed_ssh_capture: crate::typed_ssh_offer::PasswordCapture::new(if cfg!(windows) {
                 crate::typed_ssh_offer::CapturePlatform::Windows
@@ -267,6 +270,7 @@ impl TerminalApp {
             // until the caller names the directory and something is recorded.
             macro_dir: None,
             macro_recorder: None,
+            macro_recorded_panes: std::collections::HashMap::new(),
             macro_names: Vec::new(),
             macro_selected: None,
             macro_edit: None,
@@ -340,6 +344,7 @@ impl TerminalApp {
             url_underline: true,
             url_opener: std::sync::Arc::new(crate::urls::NoOpener),
             file_opener: std::sync::Arc::new(crate::urls::NoFileOpener),
+            system_bell: || {},
             // The diagnostics panel is closed until a person opens it, and
             // the findings are read when it opens.
             diagnostics: None,
@@ -429,6 +434,7 @@ impl TerminalApp {
             // `on_open_session` — the one place a worker can arrive.
             prompts: None,
             prompt_open: None,
+            parked: None,
             observer: None,
             note: String::new(),
             opening_note: None,
@@ -577,7 +583,10 @@ impl TerminalApp {
             files_engaged: false,
             conflict_dismissed: Vec::new(),
             transfer_confirm: None,
-            move_batch: None,
+            move_batches: Vec::new(),
+            pending_move: None,
+            question_connections: Default::default(),
+            when_done_panes: Default::default(),
             when_done_armed: false,
             files_layout_drag: None,
             sidebar_queue_focus: false,
@@ -602,6 +611,8 @@ impl TerminalApp {
             // runner is nobody's until a caller hands one over.
             parallel: None,
             parallel_worker: None,
+            kept_parallel: None,
+            kept_rotation: None,
             parallel_runner: None,
             parallel_setup: crate::parallel_dialog::ParallelSetup::from_defaults(),
             keygen_worker: None,
@@ -667,9 +678,8 @@ impl TerminalApp {
             files_path_click: crate::field::ClickStreak::default(),
             files_path_edit: None,
             sftp_pick: None,
-            // The **OS's own** picker: the window asks, and the ask is the
-            // seam's own.
-            file_picker: std::sync::Arc::new(crate::file_dialog::OsPicker),
+            // No dialog until the program hands over the system's picker.
+            file_picker: std::sync::Arc::new(crate::file_dialog::NoPicker),
             sftp_planned: Vec::new(),
             sftp_open_after_fetch: None,
             sftp_view: None,
@@ -736,7 +746,11 @@ impl TerminalApp {
             files_paste_key: None,
             sync_panel: None,
             sync_worker: None,
-            edit_worker: None,
+            edit_workers: Vec::new(),
+            edit_next_id: 0,
+            edit_conflicts: std::collections::VecDeque::new(),
+            edit_asking: None,
+            edit_ask_owner: None,
             queue_workers: Vec::new(),
             queue_stream_opener: None,
             queue_shared: None,
@@ -746,10 +760,12 @@ impl TerminalApp {
             drop_prompt: None,
             drag_files: Default::default(),
             drop_name: None,
-            edit_target: None,
+            edit_cache: std::path::PathBuf::new(),
+            state_paths: None,
             edit_panel: None,
             edit_panel_from_sftp: false,
             file_ops: None,
+            file_ops_owner: None,
             file_ops_stat: None,
             file_ops_from_sftp: false,
             hits: None,
@@ -774,6 +790,7 @@ impl TerminalApp {
             all_rows: Vec::new(),
             collapsed: Vec::new(),
             selected_row: None,
+            search_row: 0,
             tree_scroll: 0.0,
             focus: Focus::Terminal,
             filter_pointer_anchor: None,
@@ -1012,6 +1029,63 @@ impl TerminalApp {
     ) -> Self {
         self.file_picker = picker;
         self
+    }
+
+    /// Whether this window's picker shows the operating system's dialog.
+    #[doc(hidden)]
+    pub fn file_picker_opens_system_dialog(&self) -> bool {
+        self.file_picker.opens_system_dialog()
+    }
+
+    /// The person's directories: the journal, the edit copies, the syntax
+    /// definitions, the home folder.
+    ///
+    /// The shipped binary hands them over. A window without them has none,
+    /// and what needs one says so or uses nothing.
+    pub fn with_state_paths(mut self, paths: emuterra_session::Paths) -> Self {
+        self.edit_cache = paths.cache.join("edit");
+        if self.keygen_defaults.path.is_empty() {
+            self.keygen_defaults.path =
+                emuterra_core::keygen_file::default_path(&self.keygen_defaults.key_type)
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+        }
+        self.state_paths = Some(paths);
+        self
+    }
+
+    /// The transfer journal: the setting's file, else the one in the person's
+    /// cache. Empty when the window has neither.
+    pub(crate) fn journal_path(&self) -> std::path::PathBuf {
+        let configured = self.settings.str_or_default("transfer.journal_path").trim();
+        match &self.state_paths {
+            Some(paths) => paths.transfers_journal(&self.settings),
+            None => std::path::PathBuf::from(configured),
+        }
+    }
+
+    /// The settings a transfer worker is started with: they name the journal.
+    pub(crate) fn worker_settings(&self) -> emuterra_session::Settings {
+        let mut settings = self.settings.clone();
+        let journal = self.journal_path();
+        if !journal.as_os_str().is_empty() {
+            // The key takes any path; a refusal would leave the journal off.
+            let _ = settings.set("transfer.journal_path", &journal.to_string_lossy());
+        }
+        settings
+    }
+
+    /// Every file and folder the window writes to, or lists, without having
+    /// been told where by a setting. Empty means the window has none.
+    #[doc(hidden)]
+    pub fn default_state_paths(&self) -> Vec<(&'static str, std::path::PathBuf)> {
+        vec![
+            ("edit cache", self.edit_cache.clone()),
+            ("transfer journal", self.journal_path()),
+            ("syntax definitions", self.syntax_dir()),
+            ("local pane", self.local_start_dir()),
+            ("new key file", self.keygen_defaults.path.clone().into()),
+        ]
     }
 
     pub fn with_settings_path(mut self, path: impl Into<std::path::PathBuf>) -> Self {
@@ -1604,7 +1678,18 @@ impl TerminalApp {
     /// dials the **hostname**, and a name that is none of the three is a **refusal
     /// with a sentence** on the status strip, not a connect that fails later.
     pub(super) fn start_connecting(&mut self, name: &str) -> Result<(), String> {
-        let target = match self.target_for(name) {
+        self.start_connecting_with(name, Vec::new()).map(drop)
+    }
+
+    /// [`Self::start_connecting`] with directives of the person's own, which
+    /// go in front of the target's. Answers the name the connection will come
+    /// back under.
+    pub(super) fn start_connecting_with(
+        &mut self,
+        name: &str,
+        directives: Vec<(String, String)>,
+    ) -> Result<String, String> {
+        let mut target = match self.target_for(name) {
             Ok(target) => target,
             Err(why) => {
                 // The person typed something the program does not know: the
@@ -1615,6 +1700,8 @@ impl TerminalApp {
                 return Err(why);
             }
         };
+        target.command_line.splice(0..0, directives);
+        let dialled = target.name.clone();
         // The tab is titled by the **bookmark** the person opened, while
         // the pane dials the **connect target** (an alias-only bookmark points at
         // its alias, so the two differ after a rename).
@@ -1627,7 +1714,7 @@ impl TerminalApp {
         if differs && started.is_err() {
             self.pending_titles.pop();
         }
-        started
+        started.map(|()| dialled)
     }
 
     /// Opens a session by name — **the quick-connect row's own path**.
@@ -1682,6 +1769,16 @@ impl TerminalApp {
         &mut self,
         target: crate::connect::ConnectTarget,
     ) -> Result<(), String> {
+        self.start_connecting_watched(target, None)
+    }
+
+    /// [`Self::start_connecting_target`], noting in `refused` a question of
+    /// this connect that was cancelled or refused.
+    pub(super) fn start_connecting_watched(
+        &mut self,
+        target: crate::connect::ConnectTarget,
+        refused: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    ) -> Result<(), String> {
         let name = target.name.clone();
         // The **bridge only** is cloned out of the window's channel: `PromptInbox`
         // is deliberately not `Clone` (its pending map is state, and a second copy of
@@ -1698,6 +1795,10 @@ impl TerminalApp {
             // it, rather than read out of the note — see the field's doc.
             self.session_failed = true;
             return Err(reason);
+        };
+        let bridge = match refused {
+            Some(refused) => bridge.noting_refusals(refused),
+            None => bridge,
         };
         self.session_failed = false;
         self.note = tr!("status.connecting-to", "name" => &name.to_string());
@@ -1784,6 +1885,18 @@ impl TerminalApp {
         }
         for (name, opened) in finished {
             changed = true;
+            // The save offer of a typed target follows a success only.
+            let mut offered = None;
+            if let Some(at) = self
+                .save_offers_waiting
+                .iter()
+                .position(|(waiting, _)| *waiting == name)
+            {
+                let (_, command) = self.save_offers_waiting.remove(at);
+                if opened.is_ok() {
+                    offered = Some(command);
+                }
+            }
             // The connection this answer ends: the window's own count of the
             // connections on their way goes down with it.
             self.connecting = self.connecting.saturating_sub(1);
@@ -1955,6 +2068,9 @@ impl TerminalApp {
                         self.files_after_connect.remove(at);
                         self.open_files_tab_over(forward_pane);
                     }
+                    if let Some(command) = offered {
+                        self.save_offer_ready = Some((command, forward_pane));
+                    }
                     if let Some(pane_id) = forward_pane {
                         if let Some(pane) = self.panes.iter().position(|pane| pane.id == pane_id) {
                             self.complete_pending_journal_action(pane);
@@ -2078,6 +2194,7 @@ impl TerminalApp {
                 }
             }
         }
+        changed |= self.raise_waiting_save_offer();
         changed
     }
 }
@@ -2325,6 +2442,15 @@ impl TerminalApp {
     /// installs its own, so **no test ever launches an editor**.
     pub fn with_file_opener(mut self, opener: crate::urls::SharedFileOpener) -> Self {
         self.file_opener = opener;
+        self
+    }
+
+    /// The sound of the terminal bell.
+    ///
+    /// The shipped binary installs [`crate::urls::system_bell`]; a window
+    /// without it is silent.
+    pub fn with_system_bell(mut self, bell: fn()) -> Self {
+        self.system_bell = bell;
         self
     }
 }

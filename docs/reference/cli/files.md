@@ -54,6 +54,10 @@ Example:
 emt get web-1:/var/log/syslog ./logs
 ```
 
+## Incomplete folders
+
+`put`, `get` and `sftp` report a folder that was not copied completely and exit `6`. This happens when part of the source cannot be read. A folder set to skip existing files is refused when the destination cannot be listed. `--json` output lists these folders in `refused_folders`.
+
 ## `emt transfer`
 
 The queue — ls, pause, resume, cancel.
@@ -284,7 +288,7 @@ Example:
 emt sync ./site web-1:/var/www --dry-run
 ```
 
-Nothing is removed from the destination unless you pass `--delete`.
+Nothing is removed from the destination unless you pass `--delete`. Even then, what the source holds as a symbolic link is kept. So is a file whose name differs only by letter case, where the destination ignores case.
 
 ## `emt edit`
 
@@ -308,6 +312,8 @@ Example:
 ```sh
 emt edit web-1:/etc/hosts --editor vim
 ```
+
+If the file changed on the server since it was fetched, `edit` asks *overwrite*, *save as* or *discard*. Your copy is discarded only when you answer `discard`. With no answer, or when the change does not reach the server, the copy is kept and its path is printed, and the command exits `6`.
 
 ## Exit codes
 

@@ -183,12 +183,13 @@ impl ConfigTargetResolver {
         if !self.names {
             return (target.clone(), None);
         }
-        let bookmark = self
+        let saved = self
             .bookmarks
             .as_deref()
-            .and_then(|path| saved_host(&target.name, path));
-        let found = match &bookmark {
-            Some(bookmark) => target_of_bookmark(bookmark),
+            .and_then(|path| typed_saved_host(&target.name, path));
+        let (bookmark, saved) = saved.unzip();
+        let found = match saved {
+            Some(found) => found,
             None => match target_for(&target.name, &self.ssh_config, None) {
                 Ok(choice) => choice.target,
                 Err(_) => return (target.clone(), None),
@@ -730,6 +731,21 @@ pub fn open_target_with_forwards(
     }
 }
 
+/// Whether one host of a chain is offered the legacy algorithms: the target by
+/// the name it was asked for, a jump host by its own.
+pub(crate) fn hop_legacy_algorithms(
+    provider: &dyn TargetProvider,
+    target: &ConnectTarget,
+    hop: &ResolvedHost,
+    is_target: bool,
+) -> bool {
+    if is_target {
+        provider.legacy_algorithms(target, hop)
+    } else {
+        provider.legacy_algorithms(&ConnectTarget::named(&hop.alias), hop)
+    }
+}
+
 /// The chain's own provider, over the target's provider.
 ///
 /// The chain's API (`crate::chain::HopProvider`) asks for a hop and nothing
@@ -790,6 +806,10 @@ impl HopProvider for ChainProvider {
                 .push(outcome.clone());
         }
         parts
+    }
+
+    fn legacy_algorithms(&self, hop: &ResolvedHost, is_target: bool) -> bool {
+        hop_legacy_algorithms(self.provider.as_ref(), &self.target, hop, is_target)
     }
 
     /// The target's provider decides, so a chain the window opens and a
@@ -948,6 +968,16 @@ pub fn target_for(
                     "the bookmarks could not be read, so no bookmark is matched"
                 );
             }
+        }
+    }
+
+    // `user@name[:port]` of a saved host is that host.
+    if text.contains(['@', ':']) {
+        if let Some((_, target)) = bookmarks.and_then(|path| typed_saved_host(text, path)) {
+            return Ok(TargetChoice {
+                target,
+                origin: TargetOrigin::Bookmark,
+            });
         }
     }
 
@@ -1131,6 +1161,25 @@ pub fn saved_host(name: &str, bookmarks: &Path) -> Option<Bookmark> {
         .cloned()
 }
 
+/// The saved host a typed text stands for, and the target that dials it: the
+/// text as a whole first, then the name in `user@name[:port]`, with the typed
+/// user and port over the saved ones.
+pub(crate) fn typed_saved_host(text: &str, bookmarks: &Path) -> Option<(Bookmark, ConnectTarget)> {
+    if let Some(bookmark) = saved_host(text, bookmarks) {
+        let target = target_of_bookmark(&bookmark);
+        return Some((bookmark, target));
+    }
+    if !text.contains(['@', ':']) {
+        return None;
+    }
+    let hop = parse_jump_hop(text).ok()?;
+    let bookmark = saved_host(&hop.host, bookmarks)?;
+    let mut target = target_of_bookmark(&bookmark);
+    target.user = hop.user.or(target.user);
+    target.port = hop.port.or(target.port);
+    Some((bookmark, target))
+}
+
 /// The resolution of a **host name** for every operation that dials a host
 /// without opening a terminal: the key install and rotation, the server keys
 /// and the CLI commands behind them.
@@ -1146,8 +1195,10 @@ pub fn saved_host(name: &str, bookmarks: &Path) -> Option<Bookmark> {
 /// Resolving the name against the config alone was the defect: a host that
 /// only a bookmark defines was dialled as a DNS name.
 pub fn resolve_host(name: &str, ssh_config: &Path, bookmarks: Option<&Path>) -> ResolvedHost {
-    if let Some(bookmark) = bookmarks.and_then(|path| saved_host(name, path)) {
-        return resolve_bookmark(&bookmark, ssh_config);
+    if let Some((bookmark, target)) = bookmarks.and_then(|path| typed_saved_host(name, path)) {
+        let mut host = resolve_target(&target, ssh_config);
+        mark_bookmark_strict(&mut host, &bookmark);
+        return host;
     }
     match target_for(name, ssh_config, None) {
         Ok(choice) => resolve_target(&choice.target, ssh_config),

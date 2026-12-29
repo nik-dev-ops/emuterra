@@ -258,6 +258,10 @@ pub struct Initial {
     /// *Save as bookmark* box), names the bookmark's field *Name* and answers
     /// with **Save** rather than **Connect**.
     pub editing: bool,
+    /// Whether the session is **already open**: the form only saves the host,
+    /// so it has no *Save as bookmark* box and no password, and answers with
+    /// **Save**.
+    pub connected: bool,
 }
 
 /// The panel, with the values the caller hands over.
@@ -280,6 +284,8 @@ pub fn modal_with(defaults: &Defaults, initial: &Initial) -> Modal {
         initial.port.clone()
     };
     let password = initial.password.as_ref().map_or("", |p| p.expose());
+    // Both of these forms store the host and open nothing.
+    let stores_only = initial.editing || initial.connected;
     let mut rows = vec![
         // No headings: these are the fields every connect needs, in the order they
         // are filled in, and what is optional stands under *Advanced options*. The
@@ -338,7 +344,7 @@ pub fn modal_with(defaults: &Defaults, initial: &Initial) -> Modal {
     ];
     // A saved host's password is changed in its own panel, which can also show
     // whether one is saved.
-    if !initial.editing {
+    if !stores_only {
         let below_the_user = rows
             .iter()
             .position(|row| matches!(row, ModalRow::Select { key, .. } if key == AUTH_MODE))
@@ -353,7 +359,7 @@ pub fn modal_with(defaults: &Defaults, initial: &Initial) -> Modal {
         );
     }
     // An edit always saves: the box would only offer to throw the edit away.
-    if !initial.editing {
+    if !stores_only {
         rows.push(ModalRow::Choice {
             key: SAVE.to_string(),
             label: tr!("connect-dialog.save-as-bookmark").to_string(),
@@ -389,7 +395,7 @@ pub fn modal_with(defaults: &Defaults, initial: &Initial) -> Modal {
     }
     let connect = ModalButton::new(
         CONNECT,
-        if initial.editing {
+        if stores_only {
             tr!("button-save")
         } else {
             tr!("button-connect")
@@ -413,6 +419,8 @@ pub fn modal_with(defaults: &Defaults, initial: &Initial) -> Modal {
     });
     let title = if initial.editing {
         tr!("connect-dialog.edit-title")
+    } else if initial.connected {
+        tr!("connect-dialog.save-title")
     } else {
         tr!(TITLE)
     };

@@ -375,7 +375,7 @@ pub fn paint_menu_surface<R: crate::context_menu::MenuRow>(
             layout.panel.h,
         ),
         &crate::look::Look {
-            fill: Some(cfg.sunken),
+            fill: Some(crate::look::SHADOW),
             border: None,
             text: cfg.text_primary,
             edge: crate::look::Edge::None,
@@ -686,7 +686,11 @@ pub(super) fn paint_tooltip(c: &mut Chrome, cfg: &ChromeConfig, tip: &Tooltip, m
     let window = Band::at(0.0, 0.0, c.size.0, c.size.1);
     let (x, y) = tooltip_origin(tip.at, tip.anchor, (w, h), (window.w, window.h), pad);
     let panel = Band::at(x, y, w, h);
-    fill(c, &Band::at(x + pad / 2.0, y + pad / 2.0, w, h), cfg.sunken);
+    fill(
+        c,
+        &Band::at(x + pad / 2.0, y + pad / 2.0, w, h),
+        crate::look::SHADOW,
+    );
     fill(c, &panel, cfg.surface_1);
     for (n, text) in lines.into_iter().enumerate() {
         c.labels.push(Label {
@@ -785,7 +789,11 @@ fn paint_tooltip_table(c: &mut Chrome, cfg: &ChromeConfig, tip: &Tooltip, m: &Me
     let window = Band::at(0.0, 0.0, c.size.0, c.size.1);
     let (x, y) = tooltip_origin(tip.at, tip.anchor, (w, h), (window.w, window.h), pad);
     let panel = Band::at(x, y, w, h);
-    fill(c, &Band::at(x + pad / 2.0, y + pad / 2.0, w, h), cfg.sunken);
+    fill(
+        c,
+        &Band::at(x + pad / 2.0, y + pad / 2.0, w, h),
+        crate::look::SHADOW,
+    );
     fill(c, &panel, cfg.surface_1);
     for (i, (label, value)) in rows.into_iter().enumerate() {
         let ly = panel.y + pad + line_h * i as f32 + (line_h - m.px) * 0.5;

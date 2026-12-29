@@ -20,7 +20,10 @@ impl TerminalApp {
         let dialog = HostDialog::open(
             alias,
             &connect,
-            dialog::input_factory(source, bridge),
+            dialog::input_factory(
+                source,
+                bridge.for_panel(crate::prompt::PanelOrigin::ServerKeys),
+            ),
             limits,
         );
         let modal = dialog.modal();
@@ -37,6 +40,7 @@ impl TerminalApp {
             return false;
         };
         let limits = Limits::from_settings(&self.settings);
+        let bridge = bridge.for_panel(crate::prompt::PanelOrigin::ServerKeys);
         match FolderDialog::open(path, &source, bridge, limits) {
             Ok(dialog) => {
                 let modal = dialog.modal();

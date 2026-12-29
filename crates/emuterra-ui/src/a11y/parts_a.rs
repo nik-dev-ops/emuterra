@@ -329,8 +329,7 @@ impl Builder {
         // The **visible** rows: a finding that is scrolled out of the band is
         // not on the screen, and a node for it would name a row nobody can
         // reach.
-        for (index, band) in page.layout.lines.iter().enumerate() {
-            let _ = band;
+        for index in (page.layout.scroll..).take(page.layout.lines.len()) {
             let Some(row) = page.rows.get(index) else {
                 continue;
             };
@@ -426,8 +425,7 @@ impl Builder {
         // The **visible** rows: a command that is scrolled out of the band is
         // not on the screen, and a node for it would name a row nobody can
         // reach.
-        for (index, band) in page.layout.lines.iter().enumerate() {
-            let _ = band;
+        for index in (page.layout.scroll..).take(page.layout.lines.len()) {
             let Some(row) = page.rows.get(index) else {
                 continue;
             };

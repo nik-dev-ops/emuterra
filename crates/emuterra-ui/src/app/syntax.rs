@@ -250,7 +250,11 @@ impl TerminalApp {
     pub fn syntax_dir(&self) -> std::path::PathBuf {
         match self.settings_path.as_deref() {
             Some(path) => emuterra_session::paths::syntax_dir_beside(path),
-            None => emuterra_session::Paths::resolve().syntax_dir(),
+            None => self
+                .state_paths
+                .as_ref()
+                .map(emuterra_session::Paths::syntax_dir)
+                .unwrap_or_default(),
         }
     }
 
@@ -568,6 +572,11 @@ impl TerminalApp {
                 // a file on disk and no definition.
                 if !emuterra_termcore::syntax::custom::CUSTOM_NAMES.contains(&slot.as_str()) {
                     self.note = tr!("status.slot-not-user-definition", "slot" => &slot.to_string(), "names" => &emuterra_termcore::syntax::custom::CUSTOM_NAMES.join("  ").to_string());
+                    self.request_redraw();
+                    return;
+                }
+                if dir.as_os_str().is_empty() {
+                    self.note = tr!("status.no-syntax-directory");
                     self.request_redraw();
                     return;
                 }

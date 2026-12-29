@@ -238,7 +238,14 @@ pub fn paint_list_rows(
     // Two units between columns, so a long first cell never touches
     // the second.
     let gap = cfg.units(2.0);
-    for (index, (row, band)) in rows.iter().zip(layout.lines.iter()).enumerate() {
+    // The lines on screen show the rows from the scroll on; `index` is the
+    // row's own number everywhere: the selection, the icons and the targets.
+    for ((index, row), band) in rows
+        .iter()
+        .enumerate()
+        .skip(layout.scroll)
+        .zip(layout.lines.iter())
+    {
         if selection.selected == Some(index) {
             fill(c, band, cfg.surface_2);
             if selection.focused {
@@ -431,12 +438,7 @@ pub(crate) fn paint_commands_page(
     // The first column is the command's **text** and it is as wide as the
     // widest one, so the details all start in the same place; the second
     // column takes what is left.
-    let text_w = view
-        .rows
-        .iter()
-        .map(|row| m.width(row.columns.first().map(String::as_str).unwrap_or("")))
-        .fold(0.0f32, f32::max)
-        .min(layout.rows.w * 0.6);
+    let text_w = command_column_width(m, layout, view.rows);
     paint_list_rows(
         m,
         c,
@@ -476,6 +478,30 @@ pub(crate) fn paint_commands_page(
     }
 }
 
+/// How wide the column of the commands' text is.
+fn command_column_width(m: &Measurer, layout: &ListPageLayout, rows: &[ListRow]) -> f32 {
+    rows.iter()
+        .map(|row| m.width(row.columns.first().map(String::as_str).unwrap_or("")))
+        .fold(0.0f32, f32::max)
+        .min(layout.rows.w * 0.6)
+}
+
+/// The `(x, width)` of a command row's two cells, as [`paint_list_rows`] places
+/// them.
+pub(crate) fn command_cells(
+    m: &Measurer,
+    cfg: &ChromeConfig,
+    layout: &ListPageLayout,
+    rows: &[ListRow],
+) -> [(f32, f32); 2] {
+    let inset = cfg.units(1.0);
+    let first = command_column_width(m, layout, rows);
+    let x = layout.rows.x + inset;
+    let second = x + first + cfg.units(2.0);
+    let rest = (layout.rows.x + layout.rows.w - inset - second).max(0.0);
+    [(x, first), (second, rest)]
+}
+
 /// The **Commands page**'s targets.
 ///
 /// They are built from the **same** layout the painter draws, so the row that
@@ -485,7 +511,7 @@ pub(crate) fn commands_page_hits(view: &CommandsPageView<'_>) -> Vec<Spot> {
     let mut hits: Vec<Spot> = Vec::new();
     for (index, band) in layout.lines.iter().enumerate() {
         hits.push(Spot {
-            hit: Hit::CommandsRow(index),
+            hit: Hit::CommandsRow(layout.scroll + index),
             band: *band,
         });
     }

@@ -324,6 +324,9 @@ impl TerminalApp {
     /// Before the first frame there is no map, the answer is `Hit::Nothing`, and
     /// **no** redraw is asked for.
     pub fn on_pointer_moved(&mut self, x: f32, y: f32) -> bool {
+        // Pane headers and the cells of one row share a hit, so their tooltip
+        // is compared by its text.
+        let cut_before = self.cursor.and_then(|at| self.cut_cell_text(at));
         // The position is recorded whatever the hit is: `MouseInput` in winit 0.30
         // carries no position, so this is the only source the press handler has.
         self.cursor = Some((x, y));
@@ -540,6 +543,7 @@ impl TerminalApp {
             && !popup_hover
             && self.hovered == next
             && self.hover_url == url
+            && cut_before == self.cut_cell_text((x, y))
         {
             return false;
         }
@@ -3940,15 +3944,19 @@ impl TerminalApp {
                 return true;
             }
             if self.commands_page_is_shown() {
+                let visible = self.commands_visible_lines();
                 if let Some(page) = self.commands_page.as_mut() {
                     page.scroll_by(rows as isize);
+                    page.clamp_scroll(visible);
                 }
                 self.request_redraw();
                 return true;
             }
             if self.diagnostics_page_is_shown() {
+                let visible = self.diagnostics_visible_lines();
                 if let Some(page) = self.diagnostics.as_mut() {
                     page.scroll_by(rows as isize);
+                    page.clamp_scroll(visible);
                 }
                 self.request_redraw();
                 return true;

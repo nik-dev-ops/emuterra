@@ -7,7 +7,7 @@ See, add and remove the public keys in a server account's `authorized_keys`, for
 - **Window:** right-click a host and choose **Server keys…** (also in the host panel), or right-click a folder and choose **Server keys for this folder…**.
 - **Command line:** `emt key remote list|add|remove HOST`, or `--group FOLDER`. Edits accept `--dry-run`.
 
-The connection checks the host key and asks for a password or passphrase as a session does.
+The connection checks the host key and asks for a password or passphrase as a session does. In the window, the question appears over the panel.
 
 ## One host
 
@@ -38,7 +38,7 @@ Check keys, or put the cursor on one, and press **Remove selected** (or `Delete`
 
 1. Rereads the file. If it changed since you saw it, nothing is written and the list reloads.
 2. Writes a backup beside it and keeps the newest `ssh.remote_keys_backups` (default 5).
-3. Replaces the file atomically and reads it back; a mismatch restores the backup.
+3. Replaces the file atomically, and only when the new file arrived whole. A connection lost during the write leaves the old file. It then reads the file back; a mismatch restores the backup.
 4. Reports the result: unchanged, changed and verified, restored, or unknown.
 
 Keys: `Up`/`Down` move, `Space` checks, `Delete` removes, `Ctrl+C` copies the line, `Esc` goes back and then closes.
@@ -59,7 +59,7 @@ Keys: `Up`/`Down` move, `Space` checks, `Delete` removes, `Ctrl+C` copies the li
 3. Press **Preview**. Nothing is written. Each row says for example *will add*, *already present*, *skipped: would lock out*, *skipped: needs root*, *skipped: no such account* or *unreachable*.
 4. Press **Run**. Only the previewed plan runs; a host that changed since the preview is skipped, and one failure does not stop the others.
 
-With another account, a root connection edits that account; a connection as that account acts as the default; any other host is skipped. Removing another account's last key shows a warning, not a refusal. Hosts that need a password must have one saved: a folder run asks nothing.
+With another account, a root connection edits that account; a connection as that account acts as the default; any other host is skipped. Removing another account's last key shows a warning, not a refusal. A folder run from the command line asks nothing, so hosts that need a password must have one saved. In the window, questions appear over the panel.
 
 ## Command line
 

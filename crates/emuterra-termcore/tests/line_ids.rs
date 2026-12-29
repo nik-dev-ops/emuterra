@@ -219,11 +219,12 @@ fn a_line_pulled_back_by_a_narrowing_resize_keeps_its_id() {
     let ids_after_the_widening = (0..2)
         .map(|row| grid.line_id_of(grid.scrollback_len() + row))
         .collect::<Vec<_>>();
+    assert_ne!(ids_after_the_widening, ids_after_the_narrowing);
     assert_eq!(
-        ids_after_the_widening, ids_after_the_narrowing,
-        "pulling a line back does not move the ids of the rows that stayed: \
-         the pull spends a slot in the history and the history's length drops \
-         by one, and the two cancel"
+        ids_after_the_widening,
+        [LineId(0), LineId(1)],
+        "the history is empty again and nothing was trimmed, so the screen's \
+         rows are numbered from the oldest line, as before the narrowing"
     );
     assert_eq!(
         grid.row_text(0).trim_end(),

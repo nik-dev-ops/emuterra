@@ -749,3 +749,48 @@ impl ForwardMetrics for CountingMetrics {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
+
+/// A host that never answers holds back its own callers only, and two callers
+/// of one host still share one connection.
+#[test]
+fn a_silent_host_does_not_hold_back_the_connect_of_another() {
+    let runtime = tokio::runtime::Runtime::new().expect("the runtime of the test");
+    runtime.block_on(async {
+        let server = fixture().await;
+        // Accepts the connection and never says a word.
+        let silent = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("the silent listener");
+        let directory = tempfile::tempdir().expect("the directory of the test");
+        let config = write_config(
+            directory.path(),
+            &[
+                (FIRST, silent.local_addr().expect("the address")),
+                (SECOND, server.addr),
+            ],
+        );
+        let connections = Arc::new(registry(&config, PASSWORD));
+
+        let waiting = Arc::clone(&connections);
+        let first =
+            tokio::spawn(async move { waiting.connection(&ConnectTarget::named(FIRST)).await });
+        let _unanswered = tokio::time::timeout(BOUND, silent.accept())
+            .await
+            .expect("the first host is dialled")
+            .expect("accept");
+
+        let target = ConnectTarget::named(SECOND);
+        let (one, two) = tokio::time::timeout(BOUND, async {
+            tokio::join!(
+                connections.connection(&target),
+                connections.connection(&target)
+            )
+        })
+        .await
+        .expect("the second host does not wait for the first");
+        let (one, two) = (one.expect("connected"), two.expect("connected"));
+        assert!(Arc::ptr_eq(one.connection(), two.connection()));
+        assert_eq!(connections.hosts().await, 1);
+        first.abort();
+    });
+}

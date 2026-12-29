@@ -838,6 +838,20 @@ impl JournalSink {
                 .is_none_or(|last| now.saturating_duration_since(last) >= self.interval)
     }
 
+    /// Whether [`try_transact`](Self::try_transact) would attempt a write at
+    /// `now`. A caller asks before it builds the record it would hand over.
+    pub fn would_try(&self, now: Instant, force: bool) -> bool {
+        if self.foreign {
+            return false;
+        }
+        let interval = self.interval.max(Duration::from_millis(500));
+        force
+            || (self.due(now)
+                && self
+                    .last_attempt
+                    .is_none_or(|last| now.saturating_duration_since(last) >= interval))
+    }
+
     /// One coordinated **journal transaction**: read the file, let `update`
     /// decide the whole answer from what was found, and replace the file —
     /// all of it under the process lock and the cross-process file lock.
@@ -887,15 +901,7 @@ impl JournalSink {
     where
         F: FnOnce(Journal) -> Option<Journal>,
     {
-        if self.foreign || (!force && !self.due(now)) {
-            return Ok(false);
-        }
-        let interval = self.interval.max(Duration::from_millis(500));
-        if !force
-            && self
-                .last_attempt
-                .is_some_and(|last| now.saturating_duration_since(last) < interval)
-        {
+        if !self.would_try(now, force) {
             return Ok(false);
         }
         // A forced lifecycle write (enqueue, pause/cancel, or final flush)

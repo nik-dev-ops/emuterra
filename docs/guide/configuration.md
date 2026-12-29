@@ -381,16 +381,16 @@ Emuterra reads `~/.ssh/config`, including `Include` files, the way OpenSSH does;
 
 `NumberOfPasswordPrompts` in the SSH config (default 3) sets how often you are asked for each host.
 
-The vault, `vault.dat`, has its own master password. You are asked only when a saved password is read or saved, never for key or agent authentication. Cancel connects without saving. A typed password is reused for reconnects while the tab is open. See [the vault](cli/keys-and-secrets.md#the-vault--vault).
+The vault, `vault.dat`, has its own master password. You are asked only when a saved password is read or saved, never for key or agent authentication. Cancel connects without saving. A typed password is reused for reconnects while the tab is open. A window and `emt` can use the vault at the same time: each sees the secrets the other saved. See [the vault](cli/keys-and-secrets.md#the-vault--vault).
 
 ## Key rotation
 
-`ssh.keygen_type` sets the type of key that `emt key rotate <alias>` generates: `ed25519 | rsa-4096 | ecdsa-p256`. The first is the default.
+`ssh.keygen_type` sets the type of key that `emt key rotate <alias>` generates and that the New key dialog starts with: `ed25519 | rsa-4096 | ecdsa-p256`. The first is the default.
 
 - Your `~/.ssh/config` is never edited; the new key is recorded in the host's bookmark.
 - The new private key is written with mode `0600`, named `<alias>_<kind>_<date>`.
 - The old key is renamed to `<name>.retired-<date>`, never deleted.
-- The server's `authorized_keys` is replaced atomically, removing only the old key's line.
+- The server's `authorized_keys` is replaced atomically, removing only the old key's line. A new file that does not arrive whole is discarded and the old one stays; a file that is a symbolic link stays one, and its target is written.
 
 See [rotating a key](rotating-a-key.md).
 

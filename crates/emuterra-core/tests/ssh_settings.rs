@@ -172,3 +172,76 @@ fn the_x11_display_setting_is_read_and_what_cannot_be_honoured_is_said() {
         "the note the program shows is there"
     );
 }
+
+/// The options a connect starts from carry the connect timeout and the number of
+/// authentication attempts the settings name, whichever door builds them.
+#[test]
+fn the_default_options_carry_the_settings_timeout_and_attempts() {
+    let _tuning = crate::support::connect_tuning_lock();
+    let mut settings = Settings::default();
+    settings
+        .set("ssh.connect_timeout_ms", "31000")
+        .expect("the schema takes it");
+    settings
+        .set("ssh.max_auth_attempts", "3")
+        .expect("the schema takes it");
+    set_connect_tuning_from_settings(&settings);
+
+    let options = emuterra_core::connect::ConnectOptions::default();
+    assert_eq!(options.connect_timeout, Duration::from_millis(31_000));
+    assert_eq!(options.max_auth_attempts, 3);
+}
+
+/// A saved host's own flag counts under its name, the alias it covers and
+/// `user@name`, and only when the settings let a host ask.
+#[test]
+fn a_saved_host_asks_for_the_legacy_algorithms_under_every_name_it_has() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let bookmarks = dir.path().join("bookmarks.toml");
+    emuterra_session::bookmarks::BookmarkStore::with_settings(
+        bookmarks.clone(),
+        dir.path().join("settings.toml"),
+    )
+    .upsert(emuterra_session::bookmarks::Bookmark {
+        name: "Old box".to_string(),
+        alias: Some("web-1".to_string()),
+        legacy_algorithms: true,
+        ..Default::default()
+    })
+    .expect("the bookmark");
+    let mut settings = Settings::default();
+    let rule = |settings: &Settings| {
+        emuterra_core::connect::LegacyRule::from_settings(settings, Some(bookmarks.clone()))
+    };
+    for name in ["Old box", "web-1", "root@web-1:2222"] {
+        assert!(rule(&settings).allows(name), "{name}");
+    }
+    assert!(!rule(&settings).allows("web-2"));
+    settings
+        .set("ssh.allow_legacy_algorithms_per_host", "false")
+        .expect("the schema takes it");
+    assert!(!rule(&settings).allows("web-1"));
+}
+
+/// `--timeout` replaces `ssh.connect_timeout_ms`; without it the setting holds.
+#[test]
+fn the_timeout_flag_replaces_the_setting() {
+    use emuterra_core::connect::connect_timeout;
+
+    let mut settings = Settings::default();
+    settings
+        .set("ssh.connect_timeout_ms", "31000")
+        .expect("the schema takes it");
+    assert_eq!(
+        connect_timeout(&settings, None),
+        Duration::from_millis(31_000)
+    );
+    assert_eq!(
+        connect_timeout(&settings, Some(1_500)),
+        Duration::from_millis(1_500)
+    );
+    assert_eq!(
+        connect_timeout(&settings, Some(0)),
+        Duration::from_millis(1)
+    );
+}

@@ -187,6 +187,10 @@ pub enum ChromeAction {
     /// value rather than left to the caller, so no caller can invent one and no caller
     /// can forget one.
     NotBuilt(&'static str),
+    /// Open the command palette.
+    ShowCommandPalette,
+    /// Open again the tab closed last.
+    ReopenClosedTab,
     /// Ask for the name of the macro to **record**.
     ///
     /// The window's *Macros → Record a macro…* row and the panel's own

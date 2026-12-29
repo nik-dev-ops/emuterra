@@ -129,3 +129,72 @@ fn the_start_buttons_action_is_the_toolbars_session_action() {
         emuterra_ui::app::HOME_START_ACTION
     );
 }
+
+/// Every button of the home page answers the pointer: it looks different under
+/// it, and different again while it is held down.
+#[test]
+fn every_home_button_has_a_hover_and_a_pressed_look() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let settings = dir.path().join("settings.toml");
+    emuterra_session::recent_connections::RecentConnectionStore::new(&settings)
+        .record("web-1", 0)
+        .expect("the history is written");
+    let fresh = || {
+        let mut app = an_app().with_settings_path(&settings);
+        app.set_window_size(SIZE);
+        app.refresh_hits(SIZE);
+        app
+    };
+    let map = fresh().hit_map();
+    let mut spots: Vec<_> = [
+        &map.home_start,
+        &map.home_new_session,
+        &map.home_recent_clear,
+        &map.home_quick_connect,
+        &map.home_show_hosts,
+        &map.home_skip,
+    ]
+    .into_iter()
+    .flatten()
+    .cloned()
+    .collect();
+    spots.extend(map.home_recent.iter().cloned());
+    spots.extend(map.home_steps.iter().cloned());
+    spots.extend(map.home_step_skip.iter().cloned());
+    assert!(map.home_recent_clear.is_some(), "the history offers Clear");
+
+    for spot in spots {
+        let band = spot.band;
+        let seen = |app: &mut TerminalApp| {
+            let painted = app.paint_frame(SIZE);
+            let within = |x: f32, y: f32| {
+                x >= band.x - 1.0
+                    && x <= band.x + band.w
+                    && y >= band.y - 1.0
+                    && y <= band.y + band.h
+            };
+            let rects: Vec<_> = painted
+                .rects
+                .iter()
+                .filter(|r| within(r.x, r.y) && r.w <= band.w + 1.0)
+                .map(|r| (r.color, r.border, r.border_color))
+                .collect();
+            let words: Vec<_> = painted
+                .labels
+                .iter()
+                .filter(|t| within(t.x, t.y))
+                .map(|t| t.color)
+                .collect();
+            format!("{rects:?} {words:?}")
+        };
+        let centre = (band.x + band.w * 0.5, band.y + band.h * 0.5);
+        let mut app = fresh();
+        let rest = seen(&mut app);
+        app.on_pointer_moved(centre.0, centre.1);
+        let hover = seen(&mut app);
+        app.on_button_pressed(centre);
+        let pressed = seen(&mut app);
+        assert_ne!(rest, hover, "{:?} does not answer a hover", spot.hit);
+        assert_ne!(hover, pressed, "{:?} does not answer a press", spot.hit);
+    }
+}

@@ -1139,3 +1139,74 @@ fn a_click_on_cancel_closes_the_edit_page_opened_from_the_row_menu() {
     );
     assert!(app.tunnel_form().is_none(), "Cancel did not close the form");
 }
+
+/// Cancel or Esc on the port question gives the filled form back.
+#[test]
+fn leaving_the_port_question_returns_to_the_filled_form() {
+    for esc in [false, true] {
+        // A port that is **taken**: the test's own listener holds it.
+        let taken = TcpListener::bind(("127.0.0.1", 0)).expect("a loopback listener");
+        let port = taken.local_addr().expect("the address").port();
+
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let driver = FakeDriver::new();
+        let mut app = an_app(Arc::clone(&driver), Some(a_store(&dir)));
+
+        // The form, filled in. The **kind** is the first row and it is a
+        // `Select`, so the name is the second one.
+        app.open_tunnel_form();
+        assert!(app
+            .press(named(winit::keyboard::NamedKey::ArrowDown))
+            .is_none());
+        type_into(&mut app, "logs");
+        assert!(app
+            .press(named(winit::keyboard::NamedKey::ArrowDown))
+            .is_none());
+        type_into(&mut app, "web-1");
+        // The bind is the schema's own default, and the port is the taken one.
+        assert!(app
+            .press(named(winit::keyboard::NamedKey::ArrowDown))
+            .is_none());
+        assert!(app
+            .press(named(winit::keyboard::NamedKey::ArrowDown))
+            .is_none());
+        type_into(&mut app, &port.to_string());
+        // The **target**: the address and the port the traffic goes to.
+        assert!(app
+            .press(named(winit::keyboard::NamedKey::ArrowDown))
+            .is_none());
+        type_into(&mut app, "127.0.0.1");
+        assert!(app
+            .press(named(winit::keyboard::NamedKey::ArrowDown))
+            .is_none());
+        type_into(&mut app, "5432");
+
+        // *Add* — and the panel **asks**, because the port is taken.
+        press(&mut app, emuterra_ui::tunnel_form::ADD);
+        let question = app
+            .tunnel_question()
+            .expect("the panel asks about the port");
+        match question {
+            emuterra_ui::tunnel_form::TunnelQuestion::PortTaken { conflict } => {
+                assert_eq!(conflict.port, port, "the question names the port");
+            }
+            other => panic!("the question is the port conflict: {other:?}"),
+        }
+        assert!(
+            !dir.path().join("tunnels.toml").exists(),
+            "nothing is written before the question is answered"
+        );
+
+        if esc {
+            app.press(named(winit::keyboard::NamedKey::Escape));
+        } else {
+            press(&mut app, emuterra_ui::tunnel_form::CANCEL);
+        }
+        assert!(app.tunnel_question().is_none());
+        let text = app.modal_lines().join("\n");
+        assert!(
+            text.contains("logs") && text.contains("5432"),
+            "esc={esc}: {text}"
+        );
+    }
+}

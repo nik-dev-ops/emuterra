@@ -326,6 +326,10 @@ pub fn mix(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
     ]
 }
 
+/// The shadow of everything that floats (menus, lists, tooltips): translucent
+/// black, so it is darker than what it lies on in every theme.
+pub const SHADOW: [f32; 4] = [0.0, 0.0, 0.0, 0.35];
+
 /// The **contrast ratio** of two colours, the way the themes' own audit asks
 /// for it (WCAG 2.x): the relative luminances of the two, and the ratio of
 /// the lighter to the darker.

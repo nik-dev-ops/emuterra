@@ -1420,14 +1420,13 @@ mod the_typed_ssh_offer_over_a_real_conpty {
     /// 3. *Save* opens the host form, and the form's **jump host** field carries
     ///    exactly the `-J` the person typed, while its **port** field carries the
     ///    **target's** port and not the hop's;
-    /// 4. *Connect* is the window's **own** second connection: the product's
-    ///    connector is installed, the chain is dialled from inside the window, the
-    ///    hop is asked to forward to the target's port, and the **target
+    /// 4. *Save* stores the host and dials nothing; opening it is the window's
+    ///    **own** second connection: the product's connector is installed, the
+    ///    chain is dialled from inside the window, the hop is asked to forward to the target's port, and the **target
     ///    authenticates** — counted as a delta, so the number cannot be `ssh.exe`'s
     ///    login; and the target's banner arrives in the window's own pane.
     #[test]
-    fn a_typed_jump_host_prefills_the_form_and_the_connect_that_follows_authenticates_the_second_hop(
-    ) {
+    fn a_typed_jump_host_is_saved_with_the_form_and_the_saved_host_authenticates_the_second_hop() {
         if !a_system_ssh() {
             eprintln!(
                 "SKIP: this machine has no ssh.exe on PATH, so the typed chain cannot be run here"
@@ -1551,10 +1550,23 @@ mod the_typed_ssh_offer_over_a_real_conpty {
         );
 
         flow.the_person_reads_it();
+        // The form's **Save**: the shell's session is already there, so the
+        // host is stored and nothing is dialled.
         flow.press_button(emuterra_ui::connect_dialog::CONNECT);
+        for _ in 0..5 {
+            flow.app.tick();
+        }
+        assert_eq!(
+            flow.opens.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "saving the host dialled it"
+        );
+        flow.app
+            .open_host_by_name(HOST)
+            .expect("the saved host opens");
 
         let opens = Arc::clone(&flow.opens);
-        flow.tick_until("the form's Connect made no connection", move |_app| {
+        flow.tick_until("opening the saved host made no connection", move |_app| {
             opens.load(std::sync::atomic::Ordering::SeqCst) > 0
         });
         let tabs_before = flow.app.tab_titles().len();

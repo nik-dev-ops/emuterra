@@ -313,6 +313,9 @@ pub(super) struct LocalTree {
     pub(super) directories: Vec<Vec<u8>>,
     /// The entries that were not copied, and why.
     pub(super) skipped: Vec<String>,
+    /// The folders and entries below the root that could not be read: the
+    /// copy is incomplete without them.
+    pub(super) unreadable: Vec<String>,
 }
 
 /// Walks a folder of this machine.
@@ -328,27 +331,43 @@ pub(super) fn walk_local_tree(root: &Path, max_depth: usize) -> Result<LocalTree
     // on the stack, and the depth is bounded anyway.
     let mut stack: Vec<(PathBuf, Vec<u8>, usize)> = vec![(root.to_path_buf(), Vec::new(), 0)];
     while let Some((directory, prefix, depth)) = stack.pop() {
-        let entries = std::fs::read_dir(&directory).map_err(|error| {
+        let unread = |error: std::io::Error| {
             format!(
                 "the folder {} could not be read: {error}",
                 directory.display()
             )
-        })?;
+        };
+        let entries = match std::fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if depth == 0 => return Err(unread(error)),
+            Err(error) => {
+                tree.unreadable.push(unread(error));
+                continue;
+            }
+        };
         let mut names: Vec<(Vec<u8>, PathBuf)> = Vec::new();
         for entry in entries {
-            let entry = entry.map_err(|error| {
-                format!(
-                    "the folder {} could not be read: {error}",
-                    directory.display()
-                )
-            })?;
-            names.push((entry.file_name().as_encoded_bytes().to_vec(), entry.path()));
+            match entry {
+                Ok(entry) => {
+                    names.push((entry.file_name().as_encoded_bytes().to_vec(), entry.path()));
+                }
+                Err(error) => {
+                    tree.unreadable.push(unread(error));
+                    break;
+                }
+            }
         }
         names.sort();
         for (name, path) in names {
             let relative = join_relative(&prefix, &name);
-            let metadata = std::fs::symlink_metadata(&path)
-                .map_err(|error| format!("{} could not be read: {error}", path.display()))?;
+            let metadata = match std::fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    tree.unreadable
+                        .push(format!("{} could not be read: {error}", path.display()));
+                    continue;
+                }
+            };
             if metadata.file_type().is_symlink() {
                 tree.skipped.push(format!(
                     "{} is a symbolic link, and a link is not copied",
@@ -358,7 +377,7 @@ pub(super) fn walk_local_tree(root: &Path, max_depth: usize) -> Result<LocalTree
             }
             if metadata.is_dir() {
                 if depth + 1 > max_depth {
-                    tree.skipped.push(format!(
+                    tree.unreadable.push(format!(
                         "the tree is deeper than {max_depth} levels, so {} was not copied",
                         path.display()
                     ));
@@ -384,16 +403,27 @@ pub(super) fn walk_local_tree(root: &Path, max_depth: usize) -> Result<LocalTree
 ///
 /// The key is the path **below** the root, exactly as the remote walk's key
 /// is, so the two are compared without a path being built twice. A root that
-/// is not there — or a folder that cannot be read — has no files, and the
-/// copy is an ordinary one.
-pub(super) fn local_files_under(root: &Path, max_depth: usize) -> BTreeMap<Vec<u8>, u64> {
-    let mut files: BTreeMap<Vec<u8>, u64> = BTreeMap::new();
-    if let Ok(tree) = walk_local_tree(root, max_depth) {
-        for file in tree.files {
-            files.insert(file.relative, file.mtime);
+/// is not there has no files. A root that is there and cannot be read
+/// completely is an error: which files it holds is then unknown.
+pub(super) fn local_files_under(
+    root: &Path,
+    max_depth: usize,
+) -> Result<BTreeMap<Vec<u8>, u64>, String> {
+    if let Err(error) = std::fs::symlink_metadata(root) {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            return Ok(BTreeMap::new());
         }
     }
-    files
+    let tree = walk_local_tree(root, max_depth)?;
+    // What cannot be read cannot be compared, so the rule cannot be kept.
+    if let Some(reason) = tree.unreadable.first() {
+        return Err(reason.clone());
+    }
+    Ok(tree
+        .files
+        .into_iter()
+        .map(|file| (file.relative, file.mtime))
+        .collect())
 }
 
 /// Joins a name onto a path **below** a root.

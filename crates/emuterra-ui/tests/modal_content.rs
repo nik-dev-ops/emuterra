@@ -596,6 +596,7 @@ fn the_rotation_form_names_its_operation_and_sizes_the_key_field() {
         operation: Operation::Rotate,
         folder: Some("PROD".to_string()),
         default_target: KeyTarget::Folder("PROD".to_string()),
+        key_type: Default::default(),
     };
     let modal = setup_modal(&facts);
     assert_eq!(modal.title, "Rotate a key on web-1");
@@ -692,6 +693,7 @@ fn the_install_form_names_the_default_key_and_keeps_the_label_short() {
         operation: Operation::Install,
         folder: None,
         default_target: KeyTarget::Own,
+        key_type: Default::default(),
     };
     let modal = setup_modal(&facts);
     assert_eq!(modal.title, "Install a key on gw5");
@@ -776,6 +778,7 @@ fn the_install_key_help_row_follows_its_place_and_not_its_sentence() {
         operation: Operation::Install,
         folder: Some("deploys".to_string()),
         default_target: KeyTarget::Own,
+        key_type: Default::default(),
     };
     let mut modal = setup_modal(&facts);
 
@@ -795,11 +798,14 @@ fn the_install_key_help_row_follows_its_place_and_not_its_sentence() {
         found > select && found != 0,
         "the row stands under the choice ({found}) and is not the description at row 0"
     );
-    let default_file = "web-1_ed25519_<date> in ~/.ssh";
+    let default_file = format!(
+        "web-1_ed25519_{} in ~/.ssh",
+        emuterra_sshcore::keygen::date_stamp()
+    );
     let rendered =
         |file: &str| english().t_with("rotate-dialog.install-key-help", &[("file", file)]);
     assert!(
-        matches!(&modal.rows[found], ModalRow::Help(text) if text == &rendered(default_file)),
+        matches!(&modal.rows[found], ModalRow::Help(text) if text == &rendered(&default_file)),
         "the identity names the row the builder wrote, in the live catalogue's words"
     );
 
@@ -836,7 +842,7 @@ fn the_install_key_help_row_follows_its_place_and_not_its_sentence() {
     // hypothesis: this is today's `sr-Latn.ftl` answer, and today's
     // lowercase match does not see it.
     let serbian = Translator::for_language("sr-Latn");
-    let serbian_text = serbian.t_with("rotate-dialog.install-key-help", &[("file", default_file)]);
+    let serbian_text = serbian.t_with("rotate-dialog.install-key-help", &[("file", &default_file)]);
     modal.rows[found] = ModalRow::Help(serbian_text.clone());
     assert_eq!(install_key_help_index(&modal.rows), Some(found));
     assert_eq!(
@@ -914,6 +920,7 @@ fn the_install_key_help_row_follows_its_place_and_not_its_sentence() {
         operation: Operation::Rotate,
         folder: None,
         default_target: KeyTarget::Own,
+        key_type: Default::default(),
     });
     let before = rotate.rows.clone();
     assert_eq!(install_key_help_index(&before), None);
@@ -936,6 +943,7 @@ fn install_key_popup_sizes_to_the_disclosure_in_both_states() {
         operation: Operation::Install,
         folder: None,
         default_target: KeyTarget::Own,
+        key_type: Default::default(),
     };
     let cfg = chrome_config();
     let face = a_font();
@@ -990,6 +998,7 @@ fn the_rotation_popup_sizes_to_the_disclosure_in_both_states() {
         operation: Operation::Rotate,
         folder: None,
         default_target: KeyTarget::Own,
+        key_type: Default::default(),
     };
     let cfg = chrome_config();
     let face = a_font();
@@ -1594,32 +1603,21 @@ fn the_two_numbers_counted_in_nothing_paint_ninety_six_wide_without_a_unit() {
             .unwrap_or_else(|| panic!("{name}: the `{key}` row is not drawn"));
         let wrap = chrome::modal_wrap_width(&chrome::layout(WINDOW, &cfg), &cfg);
         let column = chrome::input_label_columns(&modal.rows, &m, wrap, &cfg)[index];
-        // A number field that carries a **unit** keeps the narrow width the
-        // unit stands beside; every other field is the panel's one field
-        // width.
-        let carries_a_unit = emuterra_ui::control_width::dialog_unit_label(key).is_some();
-        let width = carries_a_unit.then_some(96.0 * cfg.scale);
+        // Every number field has the short width, with a unit or without.
         let field = chrome::input_layout_in_width_popup(
             &m,
             &cfg,
             &band,
-            ControlKind::Number,
+            chrome::popup_field_kind(key),
             "",
             column,
-            width,
+            None,
         )
         .field;
-        if carries_a_unit {
-            assert!(
-                (field.w - 96.0 * cfg.scale).abs() < 0.01,
-                "{name}: the `{key}` field is not 96 px: {field:?}"
-            );
-        } else {
-            assert!(
-                (field.w - (band.w - column)).abs() < 0.01,
-                "{name}: the `{key}` field is not the panel's one field width: {field:?}"
-            );
-        }
+        assert!(
+            (field.w - 96.0 * cfg.scale).abs() < 0.01,
+            "{name}: the `{key}` field is not 96 px: {field:?}"
+        );
         let plate = chrome
             .rects
             .iter()
@@ -2334,7 +2332,7 @@ fn a_long_failure_sentence_is_wrapped_and_not_cut() {
     state.record(RotationEvent::Finished(Box::new(Err(RotationError {
         step: Step::Append,
         kind: RotationErrorKind::Connect,
-        detail: A_LONG_DETAIL.to_string(),
+        detail: A_LONG_DETAIL.into(),
         server_state: ServerState::Unknown,
         files_state: FilesState::Untouched,
     }))));
@@ -2394,7 +2392,7 @@ fn no_error_row_is_ever_ellipsized() {
     state.record(RotationEvent::Finished(Box::new(Err(RotationError {
         step: Step::Generate,
         kind: RotationErrorKind::Connect,
-        detail: detail.clone(),
+        detail: detail.clone().into(),
         server_state: ServerState::Unknown,
         files_state: FilesState::Untouched,
     }))));
@@ -2498,4 +2496,26 @@ fn the_restrictions_view_cuts_no_label() {
         .map(|l| l.text.clone())
         .collect();
     assert!(cut.is_empty(), "{cut:?}");
+}
+
+/// The file the install form names is of the configured key type.
+#[test]
+fn the_install_form_names_a_file_of_the_configured_key_type() {
+    use emuterra_core::key_scope::KeyTarget;
+    use emuterra_ui::rotate_dialog::{setup_modal, HostKeyFacts, Operation};
+
+    let modal = setup_modal(&HostKeyFacts {
+        name: "web-1".to_string(),
+        alias: "web-1".to_string(),
+        identity: None,
+        operation: Operation::Install,
+        folder: None,
+        default_target: KeyTarget::Own,
+        key_type: emuterra_core::rotate::KeyType::Rsa4096,
+    });
+    let text: Vec<String> = modal.rows.iter().map(|row| row.text()).collect();
+    assert!(
+        text.iter().any(|line| line.contains("web-1_rsa-4096_")),
+        "{text:?}"
+    );
 }

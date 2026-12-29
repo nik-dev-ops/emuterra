@@ -45,6 +45,8 @@ Run `emt <command> --help` for the built-in help.
 
 A command-line option wins over its environment variable, which wins over the default.
 
+Every command that connects uses the same connection settings, also through a jump host: the connect timeout (`ssh.connect_timeout_ms`, or `--timeout`), the number of sign-in attempts (`ssh.max_auth_attempts`) and each saved host's legacy algorithms. `user@name[:port]` with the name of a saved host reaches that host with that user and port.
+
 ## Exit codes
 
 These codes are stable.

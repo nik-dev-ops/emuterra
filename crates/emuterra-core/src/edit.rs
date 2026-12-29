@@ -392,6 +392,19 @@ pub struct PrivateCopy {
     dir: PathBuf,
     /// The file inside it.
     file: PathBuf,
+    /// Held locked while the copy is being edited; a process that ends
+    /// releases it.
+    lock: std::fs::File,
+}
+
+/// The name of the lock beside a private copy. A remote file cannot take it:
+/// leading dots are cut from its name.
+pub const COPY_LOCK: &str = ".in-use";
+
+/// Whether a running program is editing the copy in `directory`.
+pub fn copy_is_in_use(directory: &Path) -> bool {
+    std::fs::File::open(directory.join(COPY_LOCK))
+        .is_ok_and(|lock| matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
 }
 
 impl PrivateCopy {
@@ -420,7 +433,13 @@ impl PrivateCopy {
         })?;
         set_owner_only(&dir)?;
         let file = dir.join(safe_name(name));
-        Ok(PrivateCopy { dir, file })
+        let lock = std::fs::File::create(dir.join(COPY_LOCK))
+            .and_then(|lock| lock.lock().map(|()| lock))
+            .map_err(|error| EditFault::PrivateDir {
+                path: dir.clone(),
+                error: error.to_string(),
+            })?;
+        Ok(PrivateCopy { dir, file, lock })
     }
 
     /// The path of the copy.
@@ -444,6 +463,7 @@ impl PrivateCopy {
     /// that cannot be removed does not leave the copy behind.
     pub fn remove(self) -> Result<(), EditFault> {
         let _ = std::fs::remove_file(&self.file);
+        drop(self.lock);
         std::fs::remove_dir_all(&self.dir).map_err(|error| EditFault::RemoveDir {
             path: self.dir.clone(),
             error: error.to_string(),
@@ -692,6 +712,22 @@ impl EditSession {
             last,
             uploads: 0,
         })
+    }
+
+    /// Takes the server's present content into the **same** copy, for a file
+    /// that is opened again. The caller has seen that the copy holds no
+    /// unsaved change. A failed fetch leaves the copy as it was.
+    pub fn fetch_again(&mut self, remote: &mut dyn EditRemote) -> Result<(), EditFault> {
+        let base = remote.stat(&self.remote)?;
+        let fetched = self.copy.directory().join(".fetch");
+        remote.download(&self.remote, &fetched)?;
+        std::fs::rename(&fetched, self.copy.path()).map_err(|error| EditFault::CopyUnreadable {
+            path: self.copy.path().to_path_buf(),
+            error: error.to_string(),
+        })?;
+        self.base = base;
+        self.last = self.stamp()?;
+        Ok(())
     }
 
     /// The path on the server.

@@ -3,7 +3,7 @@ use super::*;
 mod confirm;
 mod conflict;
 mod drop;
-mod edit;
+pub(super) mod edit;
 mod file_ops;
 mod page;
 mod page_box;

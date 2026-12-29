@@ -27,6 +27,7 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 tempfile = "3"
+emuterra-termcore = { path = "../emuterra-termcore" }
 
 [features]
 # The **Windows pseudoconsole** — the `conpty` half of this crate.

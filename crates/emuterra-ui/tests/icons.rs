@@ -408,7 +408,7 @@ fn the_icon_is_requested_at_a_whole_number_of_pixels() {
     // the same icon and two textures for it.
     //
     // The window asks for four icon edges in this frame: toolbar at 33.15 → 33, shell
-    // dropdown chevron at 12, the 18 px side-tab icons at 23, and the 16 px
+    // dropdown chevron at 15, the 18 px side-tab icons at 23, and the 16 px
     // quick-connect/tree/tab icons at 20. The whole set is asserted, so a painter that
     // stops rounding any edge shows up here.
     //
@@ -425,13 +425,13 @@ fn the_icon_is_requested_at_a_whole_number_of_pixels() {
     let mut unexpected: Vec<u32> = asked.iter().copied().filter(|p| *p != 33).collect();
     unexpected.sort_unstable();
     unexpected.dedup();
-    // 12 = the shell dropdown chevron, 23 = `ui.side_tab_icon_px` (18 × 1.275) for the
+    // 15 = the shell dropdown chevron (12 × 1.275), 23 = `ui.side_tab_icon_px` (18 × 1.275) for the
     // strip's four marks, and 20 = `ui.small_icon_px` (`16 × 1.275`) for the quick-connect
     // field, tree, tabs and `+`. The field-height clamp remains but contributes no key at
     // the shipped sizes.
     assert!(
-        unexpected.iter().all(|p| *p == 12 || *p == 20 || *p == 23),
-        "asked for {asked:?}; edges are 12 for the dropdown chevron, 20 for 16 px \
+        unexpected.iter().all(|p| *p == 15 || *p == 20 || *p == 23),
+        "asked for {asked:?}; edges are 15 for the dropdown chevron, 20 for 16 px \
          tree/tab icons, and 23 for the 18 px side-tab icons"
     );
     // And the toolbar asks for **one** size, so thirteen icons are one texture each
@@ -441,7 +441,7 @@ fn the_icon_is_requested_at_a_whole_number_of_pixels() {
     unique.dedup();
     assert_eq!(
         unique,
-        vec![12, 20, 23, 33],
+        vec![15, 20, 23, 33],
         "asked for {unique:?}; each of the four icon edges has one cache key"
     );
 }

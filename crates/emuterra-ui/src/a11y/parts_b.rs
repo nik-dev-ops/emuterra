@@ -13,11 +13,19 @@ impl Builder {
             &emuterra_session::tr!("transfer-queue.files"),
             Some(root),
         );
-        for (side, rows) in [
-            (crate::transfer_queue::PaneSide::Local, &page.page.local),
-            (crate::transfer_queue::PaneSide::Remote, &page.page.remote),
+        for (side, offset, rows) in [
+            (
+                crate::transfer_queue::PaneSide::Local,
+                page.page.local_offset,
+                &page.page.local,
+            ),
+            (
+                crate::transfer_queue::PaneSide::Remote,
+                page.page.remote_offset,
+                &page.page.remote,
+            ),
         ] {
-            for (i, row) in rows.iter().enumerate() {
+            for (i, row) in (offset..).zip(rows.iter()) {
                 let id = self.target(
                     Hit::FilesRow(side, i),
                     Kind::FilesRow,
@@ -167,7 +175,7 @@ impl Builder {
                 Some(list),
             );
         }
-        for row in &page.page.queue {
+        for row in page.page.queue.iter() {
             if page.page.questions.iter().any(|q| q.id == row.id) {
                 continue;
             }

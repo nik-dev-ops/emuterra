@@ -81,7 +81,7 @@ fn an_app_holding(count: usize) -> TerminalApp {
     .expect("the bundled font");
     let mut app = TerminalApp::with_session(
         "hosts",
-        emuterra_ui::session::Session::spawn_local_with(&s, 20, 24).expect("a local shell"),
+        emuterra_ui::session::Session::spawn_local_with(&s, None, 20, 24).expect("a local shell"),
         RenderMetrics::from_settings(&s),
         Faces::single(emuterra_termgpu::atlas::load_font(&bytes).expect("the font loads")),
         emuterra_ui::app::Bindings::from_settings(&s).expect("the bindings parse"),

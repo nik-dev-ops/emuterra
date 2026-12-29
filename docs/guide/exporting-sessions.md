@@ -11,8 +11,10 @@ From the shell:
 ```text
 emt export --format emuterra|json|csv|xlsx|mxtsessions|mremoteng|putty <path>
                 [--folder F] [--host NAME]… [--with-passwords [--plaintext]]
-                [--passphrase-stdin] [--mremoteng-password-stdin] [--json]
+                [--passphrase-stdin] [--mremoteng-password-stdin] [--force] [--json]
 ```
+
+A file that is already there is not replaced: `emt export` refuses unless you pass `--force`, and the window asks you to confirm.
 
 ## Formats
 

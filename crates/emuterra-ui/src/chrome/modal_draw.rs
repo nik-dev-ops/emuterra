@@ -2043,21 +2043,7 @@ pub(super) fn paint_modal_input(
         }
         Some(columns) => input_layout_in(m, cfg, band, kind, label, columns, columns.stacked),
         None if popup => {
-            // A **number field that carries a unit** keeps the narrow width
-            // the unit stands beside; every other field
-            // is the panel's one field width.
-            let unit_w = unit
-                .map(|text| {
-                    m.with_px(crate::design::tokens(cfg).type_size.secondary)
-                        .width(text)
-                })
-                .unwrap_or(0.0);
-            let width = if kind == crate::control_width::ControlKind::Number && unit_w > 0.0 {
-                Some(crate::design::tokens(cfg).metrics.short_field_w)
-            } else {
-                field_w
-            };
-            input_layout_in_width_popup(m, cfg, band, kind, label, label_column, width)
+            input_layout_in_width_popup(m, cfg, band, kind, label, label_column, field_w)
         }
         None => input_layout_in_width(m, cfg, band, kind, label, label_column, field_w),
     };
@@ -3562,14 +3548,23 @@ pub(super) fn paint_modal_list(
         // it, because one sentence for every list in the program is the
         // defect. A blank line reads as a panel that failed
         // to draw.
-        c.labels.push(Label {
-            x: band.x,
-            y: text_y(band, m),
-            text: empty.to_string(),
-            color: cfg.text_muted,
-            face: FaceId::UI,
-            px: m.px,
-        });
+        // It stands where a row's text would, and wraps inside the frame.
+        let frame = modal_list_frame(band);
+        let room = (frame.w - MODAL_LIST_INSET * 2.0).max(0.0);
+        let line_h = (m.px * 1.85).round().max(m.line_height().max(1.0));
+        let lines = wrap_row_text(m, empty, room);
+        let top = band.y + (band.h - line_h * lines.len() as f32).max(0.0) * 0.5;
+        for (k, text) in lines.into_iter().enumerate() {
+            let line = Band::at(frame.x, top + line_h * k as f32, frame.w, line_h);
+            c.labels.push(Label {
+                x: frame.x + MODAL_LIST_INSET,
+                y: text_y(&line, m),
+                text,
+                color: cfg.text_muted,
+                face: FaceId::UI,
+                px: m.px,
+            });
+        }
         return;
     }
     for (index, line) in bands {
@@ -4664,7 +4659,7 @@ pub(super) fn paint_severity_icon(
 
 /// A chevron of two clean strokes `side` px tall: right when closed, down when
 /// open, centred on `(cx, cy)`.
-fn paint_chevron_strokes(
+pub(super) fn paint_chevron_strokes(
     c: &mut Chrome,
     cx: f32,
     cy: f32,

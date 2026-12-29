@@ -40,9 +40,11 @@ The vault is the credential store used where no operating system keyring exists,
 | Encryption | XChaCha20-Poly1305, fresh nonce on every write |
 | Integrity | One tag for the manifest, one per entry |
 | Entry identifiers | Encrypted, and bound to each entry's authentication data |
-| Writing | Atomic, under a file lock, refused if the file changed meanwhile |
+| Writing | Atomic, under a file lock; a change made on an older copy is applied to the newer file |
 
 A damaged entry fails on its own and names itself. Swapping two valid entries fails. A file with another format version is refused, never read as empty. There is no vault backup.
+
+Another process may write the vault while this one holds it open. The next use reads the newer file with the key already held. If that key no longer opens it, the vault locks and asks for the master password again.
 
 `secrets.vault.remember` (off by default) seals the master password beside the vault using DPAPI on Windows or the Secret Service on Linux. Any process running as the same user can unseal it. With this option on, the idle lock does not protect an unattended session.
 
@@ -53,6 +55,10 @@ Unknown and changed host keys follow `StrictHostKeyChecking` from the SSH config
 ### A bookmark can change its host's key checking
 
 A bookmark may set `strict_host_key_checking` (`yes`, `no`, `accept-new`, `ask`). It overrides `~/.ssh/config` for connections through that bookmark and never edits the config. A host with checking off is flagged in the sidebar and in `emt hosts --json`. Treat `bookmarks.toml` as being as sensitive as the SSH config.
+
+### Legacy algorithms
+
+Each host of a jump chain is decided by itself. A jump host is never offered the legacy algorithms because the target asks for them.
 
 ### Directives that are not honoured
 
@@ -97,7 +103,7 @@ Every tool call passes one permission function:
 2. A host outside a non-empty `ai.mcp.allow_hosts` is refused. An unresolvable host is refused too.
 3. `ai.permission`, or `ai.mcp.host_permission` for a matching host, decides whether to ask. The default, `ask`, asks for everything but names and states.
 4. A new connection always asks, at every level: `open_session` or `run_command` on a host with no connected session in the window, and a command that connects onwards (`ssh`, `scp`, `rsync`...). Another session on an open host does not ask.
-5. An answer remembered for the host and the rule (`ai.mcp.grants`, or until the agent disconnects) replaces the question of step 3, never that of step 4.
+5. An answer remembered for the host and the rule (`ai.mcp.grants`, or until the agent disconnects) replaces the question of step 3, never that of step 4. Two answers remembered at the same moment are both kept.
 6. A question that nobody can answer is a refusal.
 
 Command execution asks for confirmation under `ask`, `auto-safe` and `auto`. Three higher levels let command rules (`ai.mcp.rules.*`) decide:
@@ -117,6 +123,12 @@ The MCP listener speaks plain HTTP. Every bind, the loopback included, requires 
 ## Editing authorized keys
 
 The server keys feature changes only the lines you pick, refuses if the file changed since you saw it, keeps a backup, replaces the file atomically and verifies the result. Removing the last key, or the key that authenticated the connection, needs extra proof or confirmation. It never uses `sudo`.
+
+Key install and rotation also write `authorized_keys` through a temporary file. It replaces the old file only when it arrived complete, so a lost connection leaves the old one unchanged.
+
+## Edit copies
+
+A copy of a remote file is deleted when the edit ends. It is kept, and its path shown, when it holds a change that did not reach the server.
 
 ## Exports and crash reports
 

@@ -504,6 +504,7 @@ impl SettingsPage {
             key: row.key,
             field,
             current: row.current.clone(),
+            shown: None,
         });
         true
     }

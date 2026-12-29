@@ -196,3 +196,39 @@ fn use_sudo_switched_on_mid_transfer_applies_to_the_next_transfer_on_the_files_p
     );
     assert!(served.path().join("out/next2.bin").exists());
 }
+
+/// A close that would cancel transfers asks and counts them, with the question
+/// about sessions turned off.
+#[test]
+fn a_close_names_the_transfers_it_would_cancel() {
+    use emuterra_ui::chrome::ChromeAction;
+    for action in [
+        ChromeAction::CloseTab,
+        ChromeAction::CloseAllTabs,
+        ChromeAction::Quit,
+    ] {
+        let scratch = tempfile::tempdir().expect("a scratch folder");
+        let served = tempfile::tempdir().expect("the served folder");
+        let local = scratch.path().join("slow.bin");
+        std::fs::write(&local, vec![7u8; 4096]).unwrap();
+        let fake = fake_transport(served.path());
+        let mut app = an_app(scratch.path())
+            .with_confirm_close_with_sessions(false)
+            .with_queue_stream_opener(fake.opener.clone());
+        app.open_files_tab();
+        for name in ["/one.bin", "/two.bin"] {
+            assert!(app.enqueue_upload_for_test(&local.to_string_lossy(), name));
+        }
+        app.collect_queue_events();
+        app.select_tab(emuterra_ui::tabs::tab_of_session(app.home_tab(), 0));
+
+        app.run_chrome_action_value("close", action);
+
+        assert!(app.modal_is_open(), "{action:?} did not ask");
+        let text = app.modal_lines().join("\n");
+        assert!(
+            text.contains("2 unfinished transfers will be cancelled"),
+            "{action:?}: {text}"
+        );
+    }
+}

@@ -755,6 +755,8 @@ impl TerminalApp {
                 self.open_tunnels_panel();
                 true
             }
+            chrome::ChromeAction::ShowCommandPalette => self.open_command_palette(),
+            chrome::ChromeAction::ReopenClosedTab => self.reopen_closed_tab(),
             chrome::ChromeAction::OpenMacrosPanel => {
                 self.show_side_tab(chrome::SideTab::Macros);
                 self.request_redraw();
@@ -2087,6 +2089,17 @@ impl TerminalApp {
             .unwrap_or(false)
     }
 
+    /// Whether a paste into `targets` reaches every one of them bracketed: each
+    /// program asked for it and the setting allows it.
+    pub(super) fn paste_is_bracketed_for(&self, targets: &[crate::pane_tree::PaneId]) -> bool {
+        self.paste_config.bracketed
+            && targets.iter().all(|id| {
+                self.pane_index_of(*id)
+                    .and_then(|index| self.panes.get(index))
+                    .is_some_and(|p| p.session.terminal().grid().modes().bracketed_paste)
+            })
+    }
+
     /// Opens the paste panel for the paste that is waiting.
     pub(super) fn open_paste_dialog(&mut self) {
         let Some(pending) = self.pending_paste.clone() else {
@@ -2102,5 +2115,97 @@ impl TerminalApp {
         // clipboard the **server** wanted uses as well: the two panels are the
         // two questions about one clipboard.
         self.open_modal(panel, crate::icons::dialog_icon("dialog.paste"));
+    }
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+    use crate::chrome::ChromeAction as C;
+
+    /// The row action that does what a key's action does, if a row can.
+    /// No wildcard: a new key action has to be placed here.
+    fn row_action(action: Action) -> Option<C> {
+        use crate::mouse::Zoom;
+        Some(match action {
+            Action::Quit => C::Quit,
+            Action::CloseTab => C::CloseTab,
+            Action::ToggleFilter => C::ToggleFilter,
+            Action::Zoom(Zoom::In) => C::ZoomIn,
+            Action::Zoom(Zoom::Out) => C::ZoomOut,
+            Action::Zoom(Zoom::Reset) => C::ZoomReset,
+            Action::JumpToBottom => C::JumpToBottom,
+            Action::FindInScrollback => C::FindInScrollback,
+            Action::ShowHelp => C::ShowHelp,
+            Action::SplitPane(axis) => C::SplitPane(axis),
+            Action::Quad => C::SplitIntoFour,
+            Action::ToggleSidebar => C::ToggleSidebar,
+            Action::OpenParallel => C::OpenParallel,
+            Action::OpenTunnels => C::OpenTunnels,
+            Action::CommandPalette => C::ShowCommandPalette,
+            Action::ToggleBroadcast => C::ToggleBroadcast,
+            Action::NewTab => C::NewLocalSession,
+            Action::NewWindow => C::NewWindow,
+            Action::ClearScrollback => C::ClearScrollback,
+            Action::Write(_)
+            | Action::None
+            | Action::ToggleOverlay
+            | Action::ImageActions
+            | Action::OpenMenuBar
+            | Action::FocusRegion(_)
+            | Action::ScrollHistory(_)
+            | Action::NextPane
+            | Action::PrevPane
+            | Action::Detach
+            | Action::CloseWindow
+            | Action::SwapPane(_)
+            | Action::ReloadSshConfig
+            | Action::ExitMultiExec
+            | Action::NextTab
+            | Action::PrevTab
+            | Action::Paste
+            | Action::Copy
+            | Action::CopyMode
+            | Action::SelectAll
+            | Action::SelectToLineStart
+            | Action::SelectToLineEnd
+            | Action::FocusQuickConnect
+            | Action::AiPalette
+            | Action::PrevPrompt
+            | Action::NextPrompt
+            | Action::Rerun
+            | Action::MarkPrompt => return None,
+        })
+    }
+
+    #[test]
+    fn every_listed_action_shows_its_key() {
+        let bindings = crate::app::Bindings::schema_defaults();
+        let palette = crate::command_palette::action_entries(&bindings);
+        let mut wrong = Vec::new();
+        for (key, binding) in bindings.clone().named_mut() {
+            if binding.is_never() || binding.is_chord() {
+                continue;
+            }
+            let Some(wanted) = row_action(action_for(binding.as_key(), &bindings)) else {
+                continue;
+            };
+            let shown = binding.display();
+            for row in crate::menu_bar::MENUS.iter().flat_map(|m| m.entries) {
+                if row.action == wanted
+                    && row.chord.map(|c| c.text(&bindings)).as_ref() != Some(&shown)
+                {
+                    wrong.push(format!("menu {} lacks {key}", row.label_key));
+                }
+            }
+            for entry in &palette {
+                if entry.target == crate::command_palette::Target::Action(wanted)
+                    && entry.chord.as_ref() != Some(&shown)
+                {
+                    wrong.push(format!("palette {} lacks {key}", entry.label));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }

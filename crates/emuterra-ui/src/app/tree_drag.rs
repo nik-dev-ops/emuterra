@@ -519,7 +519,7 @@ pub(super) fn paint_marks(
     painted.rects.push(
         Rect::solid(x, y, w, h, cfg.surface_3)
             .rounded(cfg.corner_radius)
-            .bordered(cfg.border_px, cfg.border),
+            .bordered(crate::look::FormTokens::from(cfg).hairline, cfg.border),
     );
     painted.labels.push(Label {
         x: x + pad,

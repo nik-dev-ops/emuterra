@@ -401,7 +401,12 @@ impl TerminalApp {
             self.note = tr!("status.paste-no-session");
             return;
         }
-        let bracketed = self.pane_asked_for_bracket();
+        // The sessions the paste is about are captured **now**: the answer
+        // arrives when the panel is answered, and by then a background connect
+        // may have activated its own tab, a tab may have closed, or the strip
+        // may have been reordered.
+        let targets = self.paste_target_ids(text.as_bytes());
+        let bracketed = self.paste_is_bracketed_for(&targets);
         let findings =
             emuterra_termcore::paste::analyse_paste_in(&text, &self.paste_config.checks, bracketed);
         let large = self.paste_config.is_large(text.len());
@@ -415,11 +420,6 @@ impl TerminalApp {
             return;
         }
         if risky || large {
-            // The sessions the paste is about are captured **now**: the
-            // answer arrives when the panel is answered, and by then a
-            // background connect may have activated its own tab, a tab may
-            // have closed, or the strip may have been reordered.
-            let targets = self.paste_target_ids(text.as_bytes());
             self.pending_paste = Some(crate::paste_dialog::PendingPaste {
                 text,
                 findings,

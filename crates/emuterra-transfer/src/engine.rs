@@ -1039,6 +1039,20 @@ impl Task {
         }
     }
 
+    /// A digest of everything about the task that a view can show changing.
+    fn mark(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (self.phase as u64).hash(&mut hasher);
+        self.progress_done().hash(&mut hasher);
+        self.verification_done.hash(&mut hasher);
+        (self.attempt, self.file_attempt).hash(&mut hasher);
+        self.destination_size.hash(&mut hasher);
+        self.note.hash(&mut hasher);
+        self.pause_reason.hash(&mut hasher);
+        hasher.finish()
+    }
+
     /// The view of the task.
     fn view(&self) -> TaskView {
         let count = self.chunks.chunk_count();
@@ -1081,6 +1095,8 @@ impl Task {
 
 /// The scheduler.
 pub struct Engine {
+    /// How many [`TaskView`]s have been built — see [`Engine::views_built`].
+    views_built: std::sync::atomic::AtomicU64,
     settings: EngineSettings,
     tasks: Vec<Task>,
     budget: Budget,
@@ -1125,6 +1141,7 @@ impl Engine {
     /// An engine with the given settings.
     pub fn with_settings(settings: EngineSettings) -> Self {
         Self {
+            views_built: std::sync::atomic::AtomicU64::new(0),
             budget: settings.transfer.budget(),
             controller: Controller::new(settings.adaptive),
             settings,
@@ -2018,33 +2035,32 @@ impl Engine {
         if start {
             self.start_queued(now, actions);
         }
-        let ids: Vec<TaskId> = self.tasks.iter().map(|task| task.id).collect();
-        for id in ids {
-            self.issue_resumed_action(id, actions);
-            self.issue_read(id, now, actions);
+        // One pass, by position: a look-up by id per task would make every
+        // event cost the square of the queue.
+        for index in 0..self.tasks.len() {
+            visit();
+            self.issue_resumed_action(index, actions);
+            self.issue_read(index, now, actions);
         }
     }
 
     /// Emits the action a task paused in `StatFinal` or `Replacing` still
     /// waits for: the final stat or the atomic replace.
-    fn issue_resumed_action(&mut self, id: TaskId, actions: &mut Vec<Action>) {
-        let Some(action) = self.task_mut(id).and_then(|task| task.resume_action.take()) else {
+    fn issue_resumed_action(&mut self, index: usize, actions: &mut Vec<Action>) {
+        let task = &mut self.tasks[index];
+        let Some(action) = task.resume_action.take() else {
             return;
         };
         match action {
-            ResumeAction::Stat => {
-                let source = self.source_of(id);
-                actions.push(Action::Stat { task: id, source });
-            }
-            ResumeAction::AtomicReplace => {
-                let temp = self.write_path_of(id);
-                let destination = self.destination_of(id);
-                actions.push(Action::AtomicReplace {
-                    task: id,
-                    temp,
-                    destination,
-                });
-            }
+            ResumeAction::Stat => actions.push(Action::Stat {
+                task: task.id,
+                source: task.source.clone(),
+            }),
+            ResumeAction::AtomicReplace => actions.push(Action::AtomicReplace {
+                task: task.id,
+                temp: task.write_path.clone(),
+                destination: task.destination.clone(),
+            }),
         }
     }
 
@@ -2182,8 +2198,8 @@ impl Engine {
     ///
     /// The answer is computed without the account: the grant is taken after,
     /// because the grant is what may refuse it.
-    fn read_request(&self, id: TaskId, now: Instant) -> Option<(u64, u64, u64, usize)> {
-        let task = self.task_ref(id)?;
+    fn read_request(&self, index: usize, now: Instant) -> Option<(u64, u64, u64, usize)> {
+        let task = &self.tasks[index];
         if task.phase != Phase::Transferring {
             return None;
         }
@@ -2202,8 +2218,8 @@ impl Engine {
         Some((chunk, offset, len, task.channel))
     }
     /// Issues a read, if the task may issue one and the account allows it.
-    fn issue_read(&mut self, id: TaskId, now: Instant, actions: &mut Vec<Action>) {
-        let Some((chunk, offset, len, channel)) = self.read_request(id, now) else {
+    fn issue_read(&mut self, index: usize, now: Instant, actions: &mut Vec<Action>) {
+        let Some((chunk, offset, len, channel)) = self.read_request(index, now) else {
             return;
         };
         // **The ceiling.** The bytes are taken out of the account *before* the
@@ -2211,23 +2227,22 @@ impl Engine {
         let Some(grant) = self.budget.try_grant(len) else {
             return;
         };
-        if let Some(task) = self.task_mut(id) {
-            task.inflight.insert(
-                chunk,
-                Inflight {
-                    grant,
-                    emitted_at: now,
-                },
-            );
-            task.next = None;
-        }
+        let task = &mut self.tasks[index];
+        task.inflight.insert(
+            chunk,
+            Inflight {
+                grant,
+                emitted_at: now,
+            },
+        );
+        task.next = None;
         actions.push(Action::Read {
-            task: id,
+            task: task.id,
             chunk,
             offset,
             len,
             channel,
-            source: self.source_of(id),
+            source: task.source.clone(),
         });
     }
 
@@ -2464,7 +2479,47 @@ impl Engine {
 
     /// Every task, as the journal and the window see it.
     pub fn snapshot(&self) -> Vec<TaskView> {
-        self.tasks.iter().map(|task| task.view()).collect()
+        self.snapshot_of(|_| true)
+    }
+
+    /// The tasks `keep` answers for, and no views of the others.
+    pub fn snapshot_of(&self, keep: impl Fn(TaskId) -> bool) -> Vec<TaskView> {
+        self.tasks
+            .iter()
+            .filter(|task| keep(task.id))
+            .map(|task| self.build_view(task))
+            .collect()
+    }
+
+    /// Builds one view and counts it.
+    fn build_view(&self, task: &Task) -> TaskView {
+        self.views_built
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        task.view()
+    }
+
+    /// How many views this engine has built. A view copies a task's strings
+    /// and chunk list, so this is the measure of what watching a queue costs.
+    pub fn views_built(&self) -> u64 {
+        self.views_built.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Every task's identifier, in the queue's order.
+    pub fn task_ids(&self) -> impl Iterator<Item = TaskId> + '_ {
+        self.tasks.iter().map(|task| task.id)
+    }
+
+    /// Each task's identifier, bytes done and size, without building views.
+    pub fn progress_of_tasks(&self) -> impl Iterator<Item = (TaskId, u64, u64)> + '_ {
+        self.tasks
+            .iter()
+            .map(|task| (task.id, task.progress_done(), task.size))
+    }
+
+    /// Each task's identifier, in the queue's order, with a number that
+    /// changes whenever something its view shows does. It builds no view.
+    pub fn task_marks(&self) -> impl Iterator<Item = (TaskId, u64)> + '_ {
+        self.tasks.iter().map(|task| (task.id, task.mark()))
     }
 
     /// One task, as the window sees it.
@@ -2472,7 +2527,7 @@ impl Engine {
         self.tasks
             .iter()
             .find(|task| task.id == id)
-            .map(|task| task.view())
+            .map(|task| self.build_view(task))
     }
 
     /// Whether the engine has nothing left to do.
@@ -2485,12 +2540,18 @@ impl Engine {
 
     /// The task with the given identifier.
     fn task_mut(&mut self, id: TaskId) -> Option<&mut Task> {
-        self.tasks.iter_mut().find(|task| task.id == id)
+        self.tasks.iter_mut().find(|task| {
+            visit();
+            task.id == id
+        })
     }
 
     /// The task with the given identifier, borrowed.
     fn task_ref(&self, id: TaskId) -> Option<&Task> {
-        self.tasks.iter().find(|task| task.id == id)
+        self.tasks.iter().find(|task| {
+            visit();
+            task.id == id
+        })
     }
 
     /// The size of the task with the given identifier.
@@ -2717,4 +2778,17 @@ impl Drop for Engine {
     fn drop(&mut self) {
         self.flight_slots.clear();
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tasks looked at, for the test of how the work grows.
+    pub(crate) static VISITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one task looked at.
+#[inline]
+fn visit() {
+    #[cfg(test)]
+    VISITS.with(|visits| visits.set(visits.get() + 1));
 }

@@ -222,16 +222,32 @@ impl Session {
 
     /// As [`Session::spawn_local`], but `terminal.default_shell` is honoured first.
     ///
-    /// This is the path that reads the schema, and it is the one a GUI that owns a
-    /// `Settings` should use.
+    /// This is the path that reads the schema. The person's directories are
+    /// used only when `paths` is handed in: without them the shell starts with
+    /// no integration scripts, and scrollback spills only to a directory the
+    /// settings name.
     pub fn spawn_local_with(
         settings: &emuterra_session::Settings,
+        paths: Option<&emuterra_session::Paths>,
         cols: u16,
         rows: u16,
     ) -> Result<Self, SessionError> {
-        let paths = emuterra_session::paths::Paths::resolve();
-        let (plan, _note) = resolve_local_shell_plan(settings, &paths);
-        Self::spawn_with_plan(&plan, cols, rows, config_from_settings(settings, &paths))
+        let (plan, config) = match paths {
+            Some(paths) => (
+                resolve_local_shell_plan(settings, paths).0,
+                config_from_settings(settings, paths),
+            ),
+            None => {
+                let plan = ShellPlan {
+                    program: resolve_local_program(settings).0,
+                    login_shell: opens_login_shell(settings),
+                    ..ShellPlan::default()
+                };
+                let spill = configured_spill_dir(settings);
+                (plan, config_with_spill_dir(settings, spill))
+            }
+        };
+        Self::spawn_with_plan(&plan, cols, rows, config)
     }
 
     /// Start `shell` under a pty of the given size.
@@ -550,7 +566,11 @@ impl Session {
         rows: u16,
         config: emuterra_termcore::TerminalConfig,
     ) -> Self {
-        let terminal = emuterra_termcore::Terminal::with_config(cols.max(1), rows.max(1), config);
+        let mut terminal =
+            emuterra_termcore::Terminal::with_config(cols.max(1), rows.max(1), config);
+        terminal
+            .grid_mut()
+            .set_host_repaints(transport.host_repaints());
         Self {
             transport,
             terminal,
@@ -914,6 +934,11 @@ impl Session {
         self.eof
     }
 
+    /// The status the far program ended with, when it said one.
+    pub fn exit_status(&self) -> Option<u32> {
+        self.transport.exit_status()
+    }
+
     /// The reason the transport ended, when it can provide one.
     pub fn eof_reason(&self) -> Option<&str> {
         self.eof_reason.as_deref()
@@ -926,6 +951,9 @@ impl Session {
         let rows = self.terminal.grid().rows();
         replacement.resize(cols, rows)?;
         self.transport = replacement.transport;
+        self.terminal
+            .grid_mut()
+            .set_host_repaints(self.transport.host_repaints());
         self.eof = false;
         self.eof_reason = None;
         self.sftp = replacement.sftp;
@@ -1489,14 +1517,15 @@ pub fn scrollback_spill_dir(
     settings: &emuterra_session::Settings,
     paths: &emuterra_session::paths::Paths,
 ) -> Option<std::path::PathBuf> {
+    configured_spill_dir(settings).or_else(|| Some(paths.scrollback_dir()))
+}
+
+/// The directory `terminal.scrollback_spill_dir` names, if it names one.
+fn configured_spill_dir(settings: &emuterra_session::Settings) -> Option<std::path::PathBuf> {
     let configured = settings
         .str_or_default("terminal.scrollback_spill_dir")
         .trim();
-    if configured.is_empty() {
-        Some(paths.scrollback_dir())
-    } else {
-        Some(std::path::PathBuf::from(configured))
-    }
+    (!configured.is_empty()).then(|| std::path::PathBuf::from(configured))
 }
 
 /// The whole terminal configuration, read from the schema.
@@ -1516,11 +1545,18 @@ pub fn config_from_settings(
     settings: &emuterra_session::Settings,
     paths: &emuterra_session::paths::Paths,
 ) -> emuterra_termcore::TerminalConfig {
+    config_with_spill_dir(settings, scrollback_spill_dir(settings, paths))
+}
+
+fn config_with_spill_dir(
+    settings: &emuterra_session::Settings,
+    spill_dir: Option<std::path::PathBuf>,
+) -> emuterra_termcore::TerminalConfig {
     emuterra_termcore::TerminalConfig {
         limits: limits_from_settings(settings),
         palette: emuterra_termgpu::palette::configured(settings),
         osc_colors: emuterra_termgpu::palette::osc_colors(settings),
-        scrollback_spill_dir: scrollback_spill_dir(settings, paths),
+        scrollback_spill_dir: spill_dir,
         // The links a program opens (`OSC 8`) and the directory it says it
         // is in (`OSC 7`). Both are read **here**, for the same reason the
         // palette is: the engine must not depend on the schema, so the

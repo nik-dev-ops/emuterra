@@ -64,13 +64,19 @@ impl Tab {
 pub(super) const TAB_CLOSE_PAD: f32 = 8.0;
 /// How far the cross's centre sits inside that padding.
 pub(super) const TAB_CLOSE_INSET: f32 = 6.0;
+/// One of the strip's lengths at the interface's scale. The constants below are
+/// the lengths at a scale of one.
+pub(super) fn scaled(cfg: &ChromeConfig, px: f32) -> f32 {
+    px * cfg.scale
+}
+
 /// The room a tab keeps at its right for the close cross: the cross's own
 /// padding, the mark's half width and a **gap** so the label never touches the
 /// mark. The mark scales with the interface (`small_icon_px`); the
 /// bare pixel constants did not, so at 150 % the label met the cross.
 pub(super) fn tab_cross_room(cfg: &ChromeConfig) -> f32 {
-    let half_mark = (cfg.small_icon_px * 0.5).max(TAB_CLOSE_HIT_R * 0.5);
-    TAB_CLOSE_PAD + TAB_CLOSE_INSET + half_mark + cfg.units(2.0)
+    let half_mark = (cfg.small_icon_px * 0.5).max(scaled(cfg, TAB_CLOSE_HIT_R * 0.5));
+    scaled(cfg, TAB_CLOSE_PAD + TAB_CLOSE_INSET) + half_mark + cfg.units(2.0)
 }
 
 /// The narrowest a tab may be, in pixels.
@@ -440,7 +446,35 @@ pub fn tab_strip(
 /// answers ("does the text fit?"), and a test that recomputed the padding
 /// would be testing its own arithmetic.
 pub fn shell_choice_label_width(cfg: &ChromeConfig, m: &Measurer, label: &str) -> f32 {
-    m.width(label) + TAB_PAD + TAB_ICON_GAP + cfg.units(2.0) + cfg.units(3.0)
+    m.width(label)
+        + scaled(
+            cfg,
+            TAB_PAD + cfg.units(SHELL_GAP + SHELL_CHEVRON + SHELL_MARGIN),
+        )
+}
+
+/// The selector's chevron, the gap before it and the margin after it, in
+/// spacing units at a scale of one.
+const SHELL_CHEVRON: f32 = 3.0;
+const SHELL_GAP: f32 = 2.0;
+const SHELL_MARGIN: f32 = 2.0;
+
+/// Where the chevron stands in the selector's `band`.
+pub fn shell_choice_chevron(cfg: &ChromeConfig, band: &Band) -> Band {
+    let edge = scaled(cfg, cfg.units(SHELL_CHEVRON)).min(band.h).max(1.0);
+    Band::at(
+        band.x + band.w - scaled(cfg, cfg.units(SHELL_MARGIN)) - edge,
+        band.y + (band.h - edge) * 0.5,
+        edge,
+        edge,
+    )
+}
+
+/// The room the selector's label has: from its left pad to the gap before the
+/// chevron.
+pub fn shell_choice_label_room(cfg: &ChromeConfig, band: &Band) -> f32 {
+    let chevron = shell_choice_chevron(cfg, band);
+    (chevron.x - scaled(cfg, cfg.units(SHELL_GAP)) - band.x - scaled(cfg, TAB_PAD)).max(0.0)
 }
 
 /// The geometry shared by the tab strip and its local-shell selector.
@@ -472,7 +506,8 @@ pub fn tab_strip_with_shell_choice(
     let new_shell_label = emuterra_session::tr!("tab.new-local-shell");
     let shell_icon = cfg.small_icon_px.max(1.0);
     let new_tab_w =
-        (m.width(&new_shell_label) + TAB_PAD * 2.0 + shell_icon + TAB_ICON_GAP).max(NEW_TAB_W);
+        (m.width(&new_shell_label) + scaled(cfg, TAB_PAD * 2.0 + TAB_ICON_GAP) + shell_icon)
+            .max(scaled(cfg, NEW_TAB_W));
     let new_tab_right_margin = cfg.units(2.0);
     // ## The controls of the row end **where the strip's foot begins**
     //
@@ -497,6 +532,7 @@ pub fn tab_strip_with_shell_choice(
         ),
     });
     const SHELL_CHOICE_MIN_W: f32 = 144.0;
+    const SHELL_OPTION_H: f32 = 26.0;
     // The selector's width follows **its own text**: the longest option it
     // holds, with the air around it that the painter leaves (the left pad,
     // the gap before the chevron, the chevron's room and the band's right
@@ -513,9 +549,14 @@ pub fn tab_strip_with_shell_choice(
         })
         .cloned()
         .unwrap_or_else(|| emuterra_session::tr!("local-shell.default").to_string());
-    let shell_choice_w = shell_choice_label_width(cfg, m, &shell_label).max(SHELL_CHOICE_MIN_W);
+    let shell_choice_w =
+        shell_choice_label_width(cfg, m, &shell_label).max(scaled(cfg, SHELL_CHOICE_MIN_W));
     let shell_band = Band::at(
-        l.tab_bar.x + l.tab_bar.w - new_tab_w - new_tab_right_margin - TAB_GAP - shell_choice_w,
+        l.tab_bar.x + l.tab_bar.w
+            - new_tab_w
+            - new_tab_right_margin
+            - scaled(cfg, TAB_GAP)
+            - shell_choice_w,
         l.tab_bar.y,
         shell_choice_w,
         control_h,
@@ -531,9 +572,9 @@ pub fn tab_strip_with_shell_choice(
                 hit: Hit::ShellOption(index),
                 band: Band::at(
                     shell_band.x,
-                    shell_band.y + shell_band.h + index as f32 * 26.0,
+                    shell_band.y + shell_band.h + index as f32 * scaled(cfg, SHELL_OPTION_H),
                     shell_band.w,
-                    26.0,
+                    scaled(cfg, SHELL_OPTION_H),
                 ),
             });
         }
@@ -550,23 +591,24 @@ pub fn tab_strip_with_shell_choice(
     let session_start = usize::from(home);
     let home_label = emuterra_session::tr!("tab.home");
     let home_w = if home {
-        (TAB_PAD * 2.0 + m.width(&home_label))
-            .max(TAB_HOME_MIN_W)
+        (scaled(cfg, TAB_PAD * 2.0) + m.width(&home_label))
+            .max(scaled(cfg, TAB_HOME_MIN_W))
             .min(l.tab_bar.w.max(0.0))
     } else {
         0.0
     };
-    let start_x = l.tab_bar.x + TAB_PAD + if home { home_w + TAB_GAP } else { 0.0 };
-    let right_limit = shell_band.x - TAB_GAP;
-    // The session strip's own numbers — pre-existing and not on the grid; the
-    // shared helper takes them as they are.
+    let pad = scaled(cfg, TAB_PAD);
+    let gap = scaled(cfg, TAB_GAP);
+    let start_x = l.tab_bar.x + pad + if home { home_w + gap } else { 0.0 };
+    let right_limit = shell_band.x - gap;
+    // The session strip's own numbers, which are not on the grid.
     let metrics = StripMetrics {
-        pad: TAB_PAD,
-        gap: TAB_GAP,
-        icon_gap: TAB_ICON_GAP,
-        min: TAB_MIN_W,
-        max: TAB_MAX_W,
-        arrow: TAB_ARROW_W,
+        pad,
+        gap,
+        icon_gap: scaled(cfg, TAB_ICON_GAP),
+        min: scaled(cfg, TAB_MIN_W),
+        max: scaled(cfg, TAB_MAX_W),
+        arrow: scaled(cfg, TAB_ARROW_W),
         grid: 0.0,
     };
     let contents: Vec<TabContent<'_>> = tabs[session_start..]
@@ -604,7 +646,7 @@ pub fn tab_strip_with_shell_choice(
     if home {
         plan.tabs.push(Spot {
             hit: Hit::Tab(0),
-            band: Band::at(l.tab_bar.x + TAB_PAD, l.tab_bar.y, home_w, l.tab_bar.h),
+            band: Band::at(l.tab_bar.x + pad, l.tab_bar.y, home_w, l.tab_bar.h),
         });
     }
 
@@ -623,17 +665,14 @@ pub fn tab_strip_with_shell_choice(
         // minimum) gets no cross and no target: half a target is a button whose
         // visible half is not the half that closes it. The minimum is `w >= r + pad +
         // inset`, the point where the target's left edge reaches the tab's.
-        if band.w >= TAB_CLOSE_HIT_R + TAB_CLOSE_PAD + TAB_CLOSE_INSET {
-            let cross_cx = band.x + band.w - TAB_CLOSE_PAD - TAB_CLOSE_INSET;
+        let r = scaled(cfg, TAB_CLOSE_HIT_R);
+        let inset = scaled(cfg, TAB_CLOSE_PAD + TAB_CLOSE_INSET);
+        if band.w >= r + inset {
+            let cross_cx = band.x + band.w - inset;
             let cross_cy = l.tab_bar.y + l.tab_bar.h * 0.5;
             plan.closes.push(Spot {
                 hit: Hit::TabClose(index),
-                band: Band::at(
-                    cross_cx - TAB_CLOSE_HIT_R,
-                    cross_cy - TAB_CLOSE_HIT_R,
-                    TAB_CLOSE_HIT_R * 2.0,
-                    TAB_CLOSE_HIT_R * 2.0,
-                ),
+                band: Band::at(cross_cx - r, cross_cy - r, r * 2.0, r * 2.0),
             });
         }
     }
@@ -734,9 +773,9 @@ pub fn category_strip(
         pad,
         gap,
         icon_gap: gap,
-        min: on_grid(TAB_MIN_W, cfg),
-        max: on_grid(TAB_MAX_W, cfg),
-        arrow: on_grid(TAB_ARROW_W, cfg),
+        min: on_grid(scaled(cfg, TAB_MIN_W), cfg),
+        max: on_grid(scaled(cfg, TAB_MAX_W), cfg),
+        arrow: on_grid(scaled(cfg, TAB_ARROW_W), cfg),
         grid: cfg.spacing_unit,
     };
     let count_texts: Vec<String> = (0..titles.len())
@@ -811,6 +850,18 @@ pub fn category_strip(
         natural_total: window.natural_total,
         shrink_target: window.shrink_target,
     }
+}
+
+/// The room a session tab `w` wide has for its title: what is left beside the
+/// icon, the close cross and, when it is shown, the agent's badge.
+pub(crate) fn tab_title_room(cfg: &ChromeConfig, w: f32, agent: bool) -> f32 {
+    let badge = if agent {
+        cfg.small_icon_px + cfg.units(1.0)
+    } else {
+        0.0
+    };
+    let label_x = scaled(cfg, TAB_PAD + TAB_ICON_GAP) + cfg.small_icon_px;
+    (w - label_x - tab_cross_room(cfg) - badge).max(0.0)
 }
 
 /// The tab strip.
@@ -933,7 +984,7 @@ pub(super) fn paint_tabs(
         // icon alone. Centred because the tab is now as wide as its icon and two
         // paddings, so anything else would put it against the tab's left edge.
         let iy = l.tab_bar.y + (l.tab_bar.h - icon_edge) * 0.5;
-        let icon_x = x + TAB_PAD;
+        let icon_x = x + scaled(cfg, TAB_PAD);
         if !tab.home {
             icon_quad(c, icons, tab.icon(), icon_x, iy, icon_edge);
         }
@@ -943,7 +994,7 @@ pub(super) fn paint_tabs(
         // whether or not the broadcast is on, so a person can prepare the selection
         // before pressing `Ctrl+Shift+B`.
         if tab.broadcast && !tab.home {
-            let d = TREE_DOT * 2.0;
+            let d = scaled(cfg, TREE_DOT * 2.0);
             fill(
                 c,
                 &Band::at(icon_x + icon_edge - d, iy + icon_edge - d, d, d),
@@ -953,17 +1004,12 @@ pub(super) fn paint_tabs(
         let label_x = if tab.home {
             x + (w - m.width(&emuterra_session::tr!("tab.home"))) * 0.5
         } else {
-            x + TAB_PAD + icon_edge + TAB_ICON_GAP
+            scaled(cfg, TAB_PAD + TAB_ICON_GAP) + x + icon_edge
         };
         // The cross's own room, which `hit_map` put in the tab's width whether or not
         // the cross is drawn — see its own note. A title measured without it would be
         // cut on every tab, because the cross sits on top of it.
-        let badge_room = if tab.agent {
-            icon_edge + cfg.units(1.0)
-        } else {
-            0.0
-        };
-        let room = (w - (label_x - x) - tab_cross_room(cfg) - badge_room).max(0.0);
+        let room = tab_title_room(cfg, w, tab.agent);
         // **No label at all** for Home: it has no title, and an empty `Label` is a
         // `String` allocated per frame that the renderer then walks for nothing. The
         // icon is the whole of the tab's identity.
@@ -1061,7 +1107,7 @@ pub(super) fn paint_tabs(
             tokens.hairline,
         );
         let icon_edge = cfg.small_icon_px.min(spot.band.h).max(1.0);
-        let icon_x = spot.band.x + TAB_PAD;
+        let icon_x = spot.band.x + scaled(cfg, TAB_PAD);
         let icon_y = spot.band.y + (spot.band.h - icon_edge) * 0.5;
         icon_quad(
             c,
@@ -1072,7 +1118,7 @@ pub(super) fn paint_tabs(
             icon_edge,
         );
         c.labels.push(Label {
-            x: icon_x + icon_edge + TAB_ICON_GAP,
+            x: icon_x + icon_edge + scaled(cfg, TAB_ICON_GAP),
             y: text_y(&spot.band, m),
             text: emuterra_session::tr!("tab.new-local-shell"),
             color: look.text,
@@ -1110,13 +1156,12 @@ pub(super) fn paint_tabs(
                 || emuterra_session::tr!("local-shell.default"),
                 Clone::clone,
             );
-        let label_x = spot.band.x + TAB_PAD;
-        let chevron_edge = cfg.units(3.0).min(spot.band.h).max(1.0);
-        let chevron_x = spot.band.x + spot.band.w - cfg.units(2.0) - chevron_edge;
+        let label_x = spot.band.x + scaled(cfg, TAB_PAD);
+        let chevron = shell_choice_chevron(cfg, &spot.band);
         c.labels.push(Label {
             x: label_x,
             y: text_y(&spot.band, m),
-            text: m.ellipsize(&label, (chevron_x - TAB_ICON_GAP - label_x).max(0.0)),
+            text: m.ellipsize(&label, shell_choice_label_room(cfg, &spot.band)),
             color: look.text,
             face: FaceId::UI,
             px: m.px,
@@ -1125,9 +1170,9 @@ pub(super) fn paint_tabs(
             c,
             icons,
             crate::icons::IconId("chevron_down"),
-            chevron_x,
-            spot.band.y + (spot.band.h - chevron_edge) * 0.5,
-            chevron_edge,
+            chevron.x,
+            chevron.y,
+            chevron.w,
         );
         if state.focused_tab == Some(state.tabs.len()) {
             focus_ring(c, &spot.band, cfg);
@@ -1150,7 +1195,7 @@ pub(super) fn paint_tabs(
         );
         if let Some(label) = state.shell_choice_labels.get(index) {
             c.labels.push(Label {
-                x: spot.band.x + TAB_PAD,
+                x: spot.band.x + scaled(cfg, TAB_PAD),
                 y: text_y(&spot.band, m),
                 text: label.clone(),
                 color: cfg.text_primary,

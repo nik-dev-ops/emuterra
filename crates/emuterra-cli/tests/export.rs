@@ -115,6 +115,7 @@ fn export(
     let mut hosts: Vec<String> = Vec::new();
     let mut with_passwords = false;
     let mut plaintext = false;
+    let mut force = false;
     let mut i = 0;
     while i < rest.len() {
         match rest[i] {
@@ -134,6 +135,10 @@ fn export(
                 with_passwords = true;
                 i += 1;
             }
+            "--force" => {
+                force = true;
+                i += 1;
+            }
             "--plaintext" => {
                 plaintext = true;
                 i += 1;
@@ -151,6 +156,7 @@ fn export(
         plaintext,
         passphrase_stdin: false,
         mremoteng_password_stdin: false,
+        force,
     };
     emuterra_cli::cmd_export::output_with_store_reading(
         &ctx,
@@ -183,6 +189,28 @@ fn an_export_without_passwords_has_no_password_in_the_file() {
         "{}",
         result.stdout
     );
+}
+
+// ── an existing file is not replaced ────────────────────────────────────────
+
+#[test]
+fn an_existing_file_is_replaced_only_with_force() {
+    let (d, config, bookmarks, settings) = a_scratch();
+    write_bookmarks(&bookmarks, &settings);
+    let out = d.path().join("sessions.json");
+    std::fs::write(&out, "last month").expect("the old file");
+    let run = |extra: &[&str]| {
+        let mut args = vec![out.to_str().unwrap(), "--format", "json"];
+        args.extend_from_slice(extra);
+        export(&config, &bookmarks, &settings, &args, &a_store())
+    };
+    let refused = run(&[]);
+    assert_eq!(refused.code, 2, "a usage fault");
+    assert!(refused.stderr.contains("--force"), "{}", refused.stderr);
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "last month");
+    let forced = run(&["--force"]);
+    assert_eq!(forced.code, 0, "{}", forced.stderr);
+    assert_ne!(std::fs::read_to_string(&out).unwrap(), "last month");
 }
 
 // ── rule 2: the second confirmation ─────────────────────────────────────────
@@ -450,6 +478,7 @@ fn the_native_export_is_encrypted_and_the_password_is_not_in_the_file() {
         plaintext: false,
         passphrase_stdin: true,
         mremoteng_password_stdin: false,
+        force: false,
     };
     let result = emuterra_cli::cmd_export::output_with_store_reading(
         &ctx,

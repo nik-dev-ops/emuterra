@@ -11,7 +11,7 @@ Menus, mouse gestures, selecting and copying, the status bar and the command lis
 | **Terminal** | **New local shell**, **New window**, **Commands…**, **Shell integration…**, **Close tab**, **Close all tabs**, **Exit** |
 | **Sessions** | **New session…**, **Manage hosts…**, **Import from SSH config…**, **Import from another program…**, **Session browser**, **Export sessions…**, **Files…** |
 | **View** | **Show sidebar**, **Clear scrollback**, splits, **Tile tabs** layouts, **Multi-execution mode**, **Single view**, **AI agent activity** |
-| **Tools** | **Generate key…**, **SSH config diagnostics…**, **Tunnels…**, **Run on many hosts…** |
+| **Tools** | **Generate key…**, **SSH config diagnostics…**, **Tunnels…**, **Run on many hosts…**, **Command palette…** |
 | **Settings** | **Preferences…**, **Keybindings…**, **Show technical names**, **Copy key** |
 | **Macros** | **Record macro…**, **Macro library…**, **Stop recording** |
 | **Help** | **Help**, **Getting started**, **About Emuterra**, **Check for updates…**, **Licenses** |
@@ -139,7 +139,7 @@ From left to right: a status dot (green connected, red failed, grey local), the 
 
 ## The command list
 
-**Terminal → Commands…** lists the commands run in the focused pane, newest first, with exit status (or **running**) and how many lines ago. Press `Enter` to jump to the prompt.
+**Terminal → Commands…** lists the commands run in the focused pane, newest first, with exit status (or **running**) and how many lines ago. Press `Enter` to jump to the prompt; `Home` and `End` go to the newest and the oldest command. Rest the pointer on a cut cell to see the whole text.
 
 The list needs [shell integration](paste.md#shell-integration). A history over 50,000 lines is refused with a message.
 

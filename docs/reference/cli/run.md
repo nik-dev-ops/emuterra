@@ -88,6 +88,8 @@ Example:
 emt run --group PROD --parallel 8 -- uptime
 ```
 
+Each host, and each jump host, is offered the legacy algorithms only if its own saved host or `ssh.legacy_algorithms` asks for them.
+
 ## `emt macro`
 
 The macros — ls, show, rm, import, export, check, play.

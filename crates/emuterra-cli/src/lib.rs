@@ -756,6 +756,11 @@ impl Ctx {
         // defaults and the person would see no difference at all.
         #[cfg(feature = "trust")]
         emuterra_core::connect::set_connect_tuning_from_settings(&settings);
+        #[cfg(feature = "trust")]
+        emuterra_core::connect::set_connect_timeout(emuterra_core::connect::connect_timeout(
+            &settings,
+            self.timeout,
+        ));
         // The **pager** (`cli.pager`, `cli.pager_threshold_lines`): the long
         // output goes through one, and the decision needs the settings the
         // loader has just read.
@@ -787,6 +792,11 @@ impl Ctx {
         // The window and the number of tries — see the note in [`Ctx::settings`].
         #[cfg(feature = "trust")]
         emuterra_core::connect::set_connect_tuning_from_settings(&settings);
+        #[cfg(feature = "trust")]
+        emuterra_core::connect::set_connect_timeout(emuterra_core::connect::connect_timeout(
+            &settings,
+            self.timeout,
+        ));
         // The pager — see the note in [`Ctx::settings`].
         crate::pager::set_from_settings(&settings);
         // The **history** (`cli.history_limit`): how many lines of it are

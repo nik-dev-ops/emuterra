@@ -1496,10 +1496,8 @@ impl Settings {
     /// has to happen before `save_under_lock`; for everything else there is
     /// `update`, which holds that whole order itself.
     ///
-    /// The only caller today is `tests/concurrent.rs`, and deliberately: the test
-    /// simulates "process A" — holds the lock, loads, changes, writes under its
-    /// own lock. No code in the product calls this, and therefore the boundary is
-    /// written down here and not in a check that would falsely claim to cover it.
+    /// It is for a change that depends on what the file holds, such as adding
+    /// one entry to a list, which `update` cannot express.
     pub fn save_under_lock(&self, path: &Path, lock: &FileLock) -> Result<(), ConfigError> {
         if lock.target() != path {
             return Err(ConfigError::Io(format!(

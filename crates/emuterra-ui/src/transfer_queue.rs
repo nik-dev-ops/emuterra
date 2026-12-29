@@ -139,6 +139,69 @@ pub use emuterra_viewmodel::queue::{
     Destination, PaneSide, PlannedTransfer, TransferMode,
 };
 
+/// What a planned row was: everything a retry has to repeat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetryPlan {
+    /// The row.
+    pub id: u64,
+    /// Which way the bytes move.
+    pub direction: emuterra_core::transfer::Direction,
+    /// The source and the destination.
+    pub transfer: PlannedTransfer,
+    /// The pane the plan was queued for.
+    pub owner: Option<crate::pane_tree::PaneId>,
+    /// The alias of that pane's host.
+    pub host: String,
+    /// The destination folder and the names it held then, so that a retry
+    /// asks about them again.
+    pub destination: Destination,
+}
+
+/// Size and date of one of the two files a question is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileFacts {
+    /// The size in bytes.
+    pub size: u64,
+    /// The modification time, in seconds since the epoch.
+    pub modified: Option<i64>,
+}
+
+/// The facts of the file at `path`: from the disk when it is this machine's
+/// and there, and otherwise from the pane that lists `folder`.
+fn facts_of(pane: &FilePane, folder: &str, path: &str, local: bool) -> Option<FileFacts> {
+    if local {
+        if let Ok(data) = std::fs::metadata(path) {
+            let modified = data
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .and_then(|since| i64::try_from(since.as_secs()).ok());
+            return Some(FileFacts {
+                size: data.len(),
+                modified,
+            });
+        }
+    }
+    let (parent, name) = if local {
+        let path = std::path::Path::new(path);
+        let parent = path.parent()? == std::path::Path::new(folder);
+        (parent, path.file_name()?.to_str()?)
+    } else {
+        let (parent, name) = path.rsplit_once('/')?;
+        (parent == folder.trim_end_matches('/'), name)
+    };
+    if !parent {
+        return None;
+    }
+    pane.rows()
+        .iter()
+        .find(|row| row.entry.name == name)
+        .map(|row| FileFacts {
+            size: row.entry.size,
+            modified: row.entry.modified,
+        })
+}
+
 /// The **question** one queue row asks.
 ///
 /// The destination is there already, and the row asks what happens. The
@@ -154,6 +217,10 @@ pub struct RowQuestion {
     pub answers: Vec<ConflictAnswer>,
     /// The transfer that waits for the answer.
     pub transfer: PlannedTransfer,
+    /// The file that would arrive, as it was when the question was raised.
+    pub arriving: Option<FileFacts>,
+    /// The file that is there, as it was when the question was raised.
+    pub existing: Option<FileFacts>,
     /// Which way the bytes move.
     ///
     /// The question carries it because the transfer **waits**: the direction is
@@ -646,8 +713,9 @@ pub fn aggregate_line(counts: &Aggregate, show_throughput: bool) -> String {
 /// The queue: the rows, and the two things the window asks of it.
 #[derive(Debug, Clone, Default)]
 pub struct TransferQueue {
-    /// The rows, in the order the engine gave them.
-    rows: Vec<QueueRow>,
+    /// The rows, in the order the engine gave them. Shared with the page's
+    /// model, so a frame does not copy them.
+    rows: std::sync::Arc<Vec<QueueRow>>,
     /// Whether the aggregate line carries the throughput.
     show_throughput: bool,
     /// Whether *"cancel all"* is **armed** — the confirmation.
@@ -753,14 +821,19 @@ impl TransferQueue {
         &self.rows
     }
 
+    /// The rows as the page's model holds them.
+    fn shared_rows(&self) -> std::sync::Arc<Vec<QueueRow>> {
+        std::sync::Arc::clone(&self.rows)
+    }
+
     /// The rows, to change them.
     pub fn rows_mut(&mut self) -> &mut [QueueRow] {
-        &mut self.rows
+        std::sync::Arc::make_mut(&mut self.rows).as_mut_slice()
     }
 
     /// Replaces the rows — the engine's own snapshot.
     pub fn set_rows(&mut self, rows: Vec<QueueRow>) {
-        self.rows = rows;
+        self.rows = std::sync::Arc::new(rows);
         let now = std::time::Instant::now();
         let samples: Vec<(u64, QueuePhase, u64)> = self
             .rows
@@ -779,7 +852,7 @@ impl TransferQueue {
 
     /// Adds a row — a transfer that was **planned** and not yet started.
     pub fn push(&mut self, row: QueueRow) {
-        self.rows.push(row);
+        std::sync::Arc::make_mut(&mut self.rows).push(row);
     }
 
     /// Puts the **engine's own rows** into the queue.
@@ -790,8 +863,16 @@ impl TransferQueue {
     /// is **added**.
     pub fn merge(&mut self, rows: Vec<QueueRow>) {
         let now = std::time::Instant::now();
+        // Where each row is, looked up once per merge.
+        let mut places: std::collections::HashMap<u64, usize> = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(place, row)| (row.id, place))
+            .collect();
         for mut row in rows {
-            if let Some(existing) = self.rows.iter().find(|existing| existing.id == row.id) {
+            let place = places.get(&row.id).copied();
+            if let Some(existing) = place.and_then(|place| self.rows.get(place)) {
                 row.done = row.done.max(existing.done);
                 if row.details.is_none()
                     || (existing.state == QueueState::Done && row.state == QueueState::Done)
@@ -879,9 +960,13 @@ impl TransferQueue {
                         (details.speed_bps > 0).then(|| remaining / details.speed_bps);
                 }
             }
-            match self.rows.iter_mut().find(|existing| existing.id == row.id) {
+            let shared = std::sync::Arc::make_mut(&mut self.rows);
+            match place.and_then(|place| shared.get_mut(place)) {
                 Some(existing) => *existing = row,
-                None => self.rows.push(row),
+                None => {
+                    places.insert(row.id, shared.len());
+                    shared.push(row);
+                }
             }
         }
         self.prune_tracking_maps();
@@ -936,7 +1021,7 @@ impl TransferQueue {
     /// Removes a row by the engine's identifier.
     pub fn remove(&mut self, id: u64) -> bool {
         let before = self.rows.len();
-        self.rows.retain(|row| row.id != id);
+        std::sync::Arc::make_mut(&mut self.rows).retain(|row| row.id != id);
         self.row_samples.remove(&id);
         self.row_started.remove(&id);
         self.row_transfer_finished.remove(&id);
@@ -1198,10 +1283,19 @@ pub struct FilesPage {
     /// the pane's own path is the protocol's `.` — a location is always a
     /// place a person can go to.
     pub remote_location: String,
-    /// The local pane's rows.
+    /// The local pane's rows: all of them, or the ones on the screen from
+    /// [`Self::local_offset`] on.
     pub local: Vec<FilesPageRow>,
-    /// The remote pane's rows.
+    /// The remote pane's rows, the same way.
     pub remote: Vec<FilesPageRow>,
+    /// The position in the folder of the first row of [`Self::local`].
+    pub local_offset: usize,
+    /// The position in the folder of the first row of [`Self::remote`].
+    pub remote_offset: usize,
+    /// How many entries the local folder lists.
+    pub local_total: usize,
+    /// How many entries the remote folder lists.
+    pub remote_total: usize,
     /// Which pane the keyboard is in.
     pub focus: PaneSide,
     /// Which **region** of the page has the keyboard.
@@ -1224,7 +1318,7 @@ pub struct FilesPage {
     ///
     /// The **rows** and not their sentences: a row carries its **id**, and the
     /// id is what the queue's own buttons act on (the chosen row).
-    pub queue: Vec<QueueRow>,
+    pub queue: std::sync::Arc<Vec<QueueRow>>,
     /// The **questions** the rows ask — one per row whose destination is
     /// there already.
     pub questions: Vec<RowQuestion>,
@@ -1589,9 +1683,9 @@ pub struct FilesTab {
     /// The **answer** is the row's own, and the next row asks again: the
     /// global key `sftp.copy_mode` is the **default** and not a lock.
     pub questions: Vec<RowQuestion>,
-    /// What each queued transfer was, by the row's name, so a failed row can
-    /// be **retried**.
-    pub retry_plans: Vec<(String, emuterra_core::transfer::Direction, PlannedTransfer)>,
+    /// What each planned row was, so that it can be **retried**. A row the
+    /// engine has taken carries its own source, destination and host.
+    pub retry_plans: Vec<RetryPlan>,
     /// The **offer** the page's bar shows.
     ///
     /// The tasks the **journal** offers at start-up. They are **not** queue
@@ -1604,6 +1698,10 @@ pub struct FilesTab {
     pub chosen_offer: Option<(String, String)>,
     /// The first queue row shown in the Transfers area (its own scroll).
     pub queue_scroll: usize,
+    /// How many listing rows have been formatted for the page so far.
+    pub formatted_rows: std::cell::Cell<u64>,
+    /// The highest planned row id handed out.
+    last_planned_id: u64,
     /// The result of *Compare*, until Esc clears it or a folder changes.
     pub compare: Option<CompareState>,
     /// The local pane's share of the page's width, in thousandths — where the
@@ -1654,44 +1752,34 @@ impl FilesTab {
             .find(|task| task.id == *id && task.target == *target)
     }
 
-    /// Remembers the plan of a queued transfer so its row can be retried.
+    /// Remembers the plans of queued rows so that they can be retried.
     ///
-    /// A name replaces an older plan of the same row, and the list is bounded
+    /// A plan replaces an older one of the same row, and the list is bounded
     /// to [`RETRY_PLANS_MAX`] entries: a long-lived window queues thousands of
     /// files and must not keep every plan it has ever seen.
-    pub fn remember_retry_plan(
-        &mut self,
-        name: String,
-        direction: emuterra_core::transfer::Direction,
-        transfer: PlannedTransfer,
-    ) {
-        self.retry_plans.retain(|(existing, ..)| *existing != name);
-        self.retry_plans.push((name, direction, transfer));
+    pub fn remember_retry_plans(&mut self, plans: Vec<RetryPlan>) {
+        let new: std::collections::HashSet<u64> = plans.iter().map(|plan| plan.id).collect();
+        self.retry_plans.retain(|plan| !new.contains(&plan.id));
+        self.retry_plans.extend(plans);
         self.prune_retry_plans();
     }
 
-    /// The retry plan of a row, by its name.
-    pub fn retry_plan_for(
-        &self,
-        name: &str,
-    ) -> Option<(emuterra_core::transfer::Direction, PlannedTransfer)> {
-        self.retry_plans
-            .iter()
-            .rev()
-            .find(|(existing, ..)| existing == name)
-            .map(|(_, direction, transfer)| (*direction, transfer.clone()))
+    /// The retry plan of a row.
+    pub fn retry_plan_for(&self, id: u64) -> Option<RetryPlan> {
+        self.retry_plans.iter().find(|plan| plan.id == id).cloned()
     }
 
-    /// Drops retry plans whose rows are no longer in the queue and bounds the
-    /// remaining list to [`RETRY_PLANS_MAX`] entries.
+    /// Drops the retry plans of rows that are done or no longer in the queue
+    /// and bounds the remaining list to [`RETRY_PLANS_MAX`] entries.
     pub fn prune_retry_plans(&mut self) {
-        let live: std::collections::HashSet<String> = self
+        let live: std::collections::HashSet<u64> = self
             .queue
             .rows()
             .iter()
-            .map(|row| row.name.clone())
+            .filter(|row| row.state != QueueState::Done)
+            .map(|row| row.id)
             .collect();
-        self.retry_plans.retain(|(name, ..)| live.contains(name));
+        self.retry_plans.retain(|plan| live.contains(&plan.id));
         let overflow = self.retry_plans.len().saturating_sub(RETRY_PLANS_MAX);
         if overflow > 0 {
             self.retry_plans.drain(0..overflow);
@@ -1737,6 +1825,8 @@ impl FilesTab {
             offer_tasks: Vec::new(),
             chosen_offer: None,
             queue_scroll: 0,
+            formatted_rows: Default::default(),
+            last_planned_id: 0,
             compare: None,
             split_permille: 500,
             queue_lines: 4,
@@ -1814,11 +1904,13 @@ impl FilesTab {
         let mut ready = Vec::with_capacity(plan.len());
         for (index, transfer) in plan.into_iter().enumerate() {
             let id = ids.get(index).copied().unwrap_or_default();
-            let holds = destination.holds(&transfer.name());
-            // The rule is the view model's one rule. The **names** are
-            // the destination's own: a remote folder's listing, and for a
-            // local one the disk as well (CODE-B-3).
+            // The **names** are the destination's own: a remote folder's
+            // listing, and for a local one the disk as well — its listing may
+            // not be read yet, and a file that is there is never replaced
+            // without an answer.
             let local = matches!(direction, emuterra_core::transfer::Direction::Download);
+            let holds = destination.holds(&transfer.name())
+                || (local && std::path::Path::new(&transfer.destination).exists());
             match conflict_outcome_for(holds, mode, &transfer, destination, local) {
                 emuterra_viewmodel::queue::ConflictOutcome::Ready { transfer, rule } => {
                     ready.push((id, transfer, rule));
@@ -1827,7 +1919,25 @@ impl FilesTab {
                 emuterra_viewmodel::queue::ConflictOutcome::Skipped => {}
                 // The row asks: the transfer waits for the person.
                 emuterra_viewmodel::queue::ConflictOutcome::Asks => {
+                    let here = self.local_path.to_string_lossy();
+                    let (arriving, existing) = match direction {
+                        emuterra_core::transfer::Direction::Upload => (
+                            facts_of(&self.local, &here, &transfer.source, true),
+                            facts_of(
+                                &self.remote,
+                                &self.remote_path,
+                                &transfer.destination,
+                                false,
+                            ),
+                        ),
+                        emuterra_core::transfer::Direction::Download => (
+                            facts_of(&self.remote, &self.remote_path, &transfer.source, false),
+                            facts_of(&self.local, &here, &transfer.destination, true),
+                        ),
+                    };
                     self.questions.push(RowQuestion {
+                        arriving,
+                        existing,
                         id,
                         name: transfer.name(),
                         answers: mode.answers(),
@@ -1894,12 +2004,13 @@ impl FilesTab {
                     // A folder is a merge: each file decides for itself.
                     return Some((question.transfer, ConflictRule::OverwriteIfNewer));
                 }
-                let (source, destination) = self.question_facts(&question);
                 let decision = emuterra_viewmodel::queue::newer_decision(
-                    source
+                    question
+                        .arriving
                         .and_then(|entry| entry.modified)
                         .and_then(|m| u64::try_from(m).ok()),
-                    destination
+                    question
+                        .existing
                         .and_then(|entry| entry.modified)
                         .and_then(|m| u64::try_from(m).ok()),
                 );
@@ -1907,11 +2018,10 @@ impl FilesTab {
                     .map(|transfer| (transfer, ConflictRule::Overwrite));
             }
             ConflictAnswer::Resume => {
-                let (source, destination) = self.question_facts(&question);
                 let resumable = !question.transfer.is_folder
                     && emuterra_viewmodel::queue::can_resume(
-                        source.map(|entry| entry.size),
-                        destination.map(|entry| entry.size),
+                        question.arriving.map(|entry| entry.size),
+                        question.existing.map(|entry| entry.size),
                     );
                 let rule = if resumable {
                     ConflictRule::Resume
@@ -1939,27 +2049,6 @@ impl FilesTab {
         }
         apply_decision(question.transfer, decision)
             .map(|transfer| (transfer, ConflictRule::Overwrite))
-    }
-
-    /// The two files a question is about, as the panes list them: the source
-    /// and the destination entry, when each is listed.
-    fn question_facts(
-        &self,
-        question: &RowQuestion,
-    ) -> (
-        Option<crate::file_pane::Entry>,
-        Option<crate::file_pane::Entry>,
-    ) {
-        let find = |pane: &FilePane| {
-            pane.rows()
-                .iter()
-                .find(|row| row.entry.name == question.name)
-                .map(|row| row.entry.clone())
-        };
-        match question.direction {
-            emuterra_core::transfer::Direction::Upload => (find(&self.local), find(&self.remote)),
-            emuterra_core::transfer::Direction::Download => (find(&self.remote), find(&self.local)),
-        }
     }
 
     /// The question of one row, if it asks one.
@@ -2060,6 +2149,46 @@ impl FilesTab {
     /// the row that is clicked have to be the same row, and a virtualised
     /// list's visible rows are the ones on screen.
     pub fn page(&self, elapsed: Duration, zone: crate::clock::ZoneOffset) -> FilesPage {
+        let mut page = self.page_without_rows(elapsed);
+        self.fill_page_rows(&mut page, zone, 0..usize::MAX, 0..usize::MAX);
+        page
+    }
+
+    /// Formats the listing rows in the two ranges into `page`.
+    pub(crate) fn fill_page_rows(
+        &self,
+        page: &mut FilesPage,
+        zone: crate::clock::ZoneOffset,
+        local: std::ops::Range<usize>,
+        remote: std::ops::Range<usize>,
+    ) {
+        let within = |pane: &FilePane, range: std::ops::Range<usize>| {
+            let end = range.end.min(pane.rows().len());
+            range.start.min(end)..end
+        };
+        let local = within(&self.local, local);
+        let remote = within(&self.remote, remote);
+        self.formatted_rows
+            .set(self.formatted_rows.get() + (local.len() + remote.len()) as u64);
+        page.local_offset = local.start;
+        page.remote_offset = remote.start;
+        page.local = page_rows(
+            &self.local.rows()[local],
+            &self.local,
+            zone,
+            self.live_compare().map(|c| &c.local),
+        );
+        page.remote = page_rows(
+            &self.remote.rows()[remote],
+            &self.remote,
+            zone,
+            self.live_compare().map(|c| &c.remote),
+        );
+    }
+
+    /// The page's model with the counts of the two folders and none of their
+    /// rows: what the layout needs.
+    pub(crate) fn page_without_rows(&self, elapsed: Duration) -> FilesPage {
         FilesPage {
             local_path: self.local_path.to_string_lossy().into_owned(),
             remote_path: crate::sftp_pane::remote_folder(
@@ -2072,24 +2201,18 @@ impl FilesTab {
                 &self.remote_path,
                 self.remote_cwd.as_deref(),
             ),
-            local: page_rows(
-                self.local.rows(),
-                &self.local,
-                zone,
-                self.live_compare().map(|c| &c.local),
-            ),
-            remote: page_rows(
-                self.remote.rows(),
-                &self.remote,
-                zone,
-                self.live_compare().map(|c| &c.remote),
-            ),
+            local: Vec::new(),
+            remote: Vec::new(),
+            local_offset: 0,
+            remote_offset: 0,
+            local_total: self.local.rows().len(),
+            remote_total: self.remote.rows().len(),
             focus: self.focus,
             region: self.region,
             button: self.button,
             local_cursor: self.local.cursor_pos(),
             remote_cursor: self.remote.cursor_pos(),
-            queue: self.queue.rows().to_vec(),
+            queue: self.queue.shared_rows(),
             questions: self.questions.clone(),
             offer: self.offer.clone(),
             offer_tasks: self.offer_tasks.clone(),
@@ -2345,7 +2468,13 @@ impl FilesTab {
             .filter(|id| *id > PLANNED_ID_BASE)
             .max()
             .unwrap_or(PLANNED_ID_BASE);
-        let first = highest.max(PLANNED_ID_BASE + self.queue.rows().len() as u64) + 1;
+        // Never one that was handed out before: a move and a question are
+        // kept by it after the engine has taken the row away.
+        let first = highest
+            .max(PLANNED_ID_BASE + self.queue.rows().len() as u64)
+            .max(self.last_planned_id)
+            + 1;
+        self.last_planned_id = first + plan.len() as u64 - u64::from(!plan.is_empty());
         let mut ids = Vec::with_capacity(plan.len());
         for (index, transfer) in plan.into_iter().enumerate() {
             let id = first + index as u64;

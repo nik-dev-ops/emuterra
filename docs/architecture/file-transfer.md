@@ -30,6 +30,10 @@ A file task moves from queued through a first check of the source, transferring,
 
 Priority 0 is the most urgent.
 
+**Pause and Cancel do not wait for the chunk.** The engine decides what they mean. A chunk already with a channel reads a shared stop flag before every request, so no further request is sent. A stopped chunk is neither done nor failed, and is sent again from its start.
+
+**Watching a large queue is cheap.** The engine marks each task with a number that changes when its view would. Build a view only for a task whose mark changed; a view copies the task's strings and chunk list.
+
 ## Safety rules
 
 **The destination is replaced only at the end.** With `transfer.atomic_replace` (on by default), data goes to `<name>.emuterra-part-<id>` and is renamed over the destination after verification. A failed or cancelled transfer then leaves the destination unchanged.
@@ -37,6 +41,10 @@ Priority 0 is the most urgent.
 - The client uses `posix-rename@openssh.com` when the server offers it. Otherwise it moves the old file aside before renaming, and logs that step.
 - On a server with no usable rename, the part file is copied over the destination, and this is logged.
 - A file larger than `transfer.atomic_replace_space_threshold_mb` is written straight over the destination, as is every file when `transfer.atomic_replace` is off.
+
+**Incomplete is a failure.** A source folder that cannot be read completely is reported as failed, and the readable part is copied. A folder is refused when the conflict rule keeps existing files and the destination cannot be listed.
+
+**A move removes originals only when all of them arrived.** Otherwise nothing is removed, and the report names what was not copied or has changed since.
 
 **A remote name is bytes.** `RemotePath` holds exactly what the server sent. Display escapes non-UTF-8 bytes; requests send the original bytes. A remote name is never interpreted as a command: SCP mode quotes every shell argument.
 
@@ -68,11 +76,11 @@ The journal records each task with its chunk bitmap. It is written atomically, a
 
 Listings are cached per session and path in an LRU with a time to live, including "not found" answers. Writes invalidate the affected paths.
 
-Compare produces a sorted list of differences by size, time and optionally content. A sync plan is computed from it and shown before anything changes. Sync copies one way and removes files only when you ask for it. The text diff is bounded and reports files that differ too much.
+Compare produces a sorted list of differences by size, time and optionally content. A sync plan is computed from it and shown before anything changes. Sync copies one way and removes files only when you ask for it. A removal never takes what the source holds as a symbolic link or a refused name, or, on a local disk that ignores letter case, under another case. The text diff is bounded and reports files that differ too much.
 
 ## SCP mode
 
-`sftp.mode` is `auto`, `sftp` or `scp`; `auto` falls back to SCP when SFTP is unavailable. Listing and file operations then run as quoted commands over the session's connection. Copies do not use the engine or the `Backend` trait: `emuterra-core` sends each file as one SCP stream and then checks its size. SCP transfers cannot be resumed, and the other verification levels need SFTP.
+`sftp.mode` is `auto`, `sftp` or `scp`; `auto` falls back to SCP when SFTP is unavailable. Listing and file operations then run as quoted commands over the session's connection. Copies do not use the engine or the `Backend` trait: `emuterra-core` sends each file as one SCP stream and then checks its size. A failed or cancelled transfer removes its part file, if the server can still be asked. A pipe that does not move for `transfer.timeout.stall_ms` fails the transfer. SCP transfers cannot be resumed, and the other verification levels need SFTP.
 
 ## Testing
 

@@ -4,7 +4,7 @@
 //! the "remote" transport is a scripted one.
 
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -1367,4 +1367,133 @@ fn closing_the_connecting_pane_drops_the_answer() {
     );
     assert_eq!(app.pane_count(), 1, "the answer opened a pane");
     assert_eq!(app.tab_count(), tabs, "the answer opened a tab");
+}
+
+// ── Automatic reconnect: what stops it ───────────────────────────────────────
+
+/// A window that reconnects by itself at once, with one host session whose
+/// link the test can end. `later` answers every connect after the first.
+fn a_reconnecting_window(
+    ended: Arc<AtomicBool>,
+    exit: Option<u32>,
+    later: fn(emuterra_ui::prompt::PromptBridge) -> String,
+) -> (Arc<AtomicUsize>, TerminalApp) {
+    let mut settings = settings();
+    for (key, value) in [
+        ("ssh.auto_reconnect", "true"),
+        ("ssh.reconnect_base_ms", "1"),
+        ("ssh.reconnect_max_ms", "1"),
+    ] {
+        settings.set(key, value).expect("the setting");
+    }
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let connector: TestConnector = Box::new(move |_target, bridge| {
+        if counted.fetch_add(1, Ordering::SeqCst) > 0 {
+            return Err(later(bridge));
+        }
+        let scripted = Scripted {
+            ended: Arc::clone(&ended),
+            greeting: b"welcome\r\n$ ".to_vec(),
+        };
+        Ok(Session::from_transport(
+            Box::new(Exiting { scripted, exit }),
+            80,
+            24,
+        ))
+    });
+    let mut app = an_app_with_settings(&settings)
+        .with_settings(&settings)
+        .on_open_session(connector);
+    app.open_host_by_name("web-1").expect("the connect starts");
+    assert!(wait_until(&mut app, |a| a.tab_count() == 2));
+    (calls, app)
+}
+
+/// [`Scripted`] whose program also said how it ended.
+struct Exiting {
+    scripted: Scripted,
+    exit: Option<u32>,
+}
+
+impl Transport for Exiting {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.scripted.read(buf)
+    }
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.scripted.write(bytes)
+    }
+    fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
+        self.scripted.resize(cols, rows)
+    }
+    fn child_status(&mut self) -> io::Result<Option<TransportExit>> {
+        Ok(None)
+    }
+    fn fault(&mut self) -> Option<String> {
+        None
+    }
+    fn is_remote(&self) -> bool {
+        true
+    }
+    fn exit_status(&self) -> Option<u32> {
+        self.exit
+    }
+}
+
+/// Ticks for long enough that a retry which was going to happen has happened.
+fn let_retries_run(app: &mut TerminalApp) {
+    let until = Instant::now() + Duration::from_millis(200);
+    while Instant::now() < until {
+        app.tick();
+        std::thread::yield_now();
+    }
+}
+
+fn stop_the_session(app: &mut TerminalApp, ended: &AtomicBool) {
+    let title = emuterra_session::tr!("session.stopped-note", "name" => "web-1");
+    ended.store(true, Ordering::SeqCst);
+    assert!(wait_until(app, |a| a.note() == title), "{}", app.note());
+}
+
+#[test]
+fn esc_on_the_reconnect_banner_stops_the_retries_and_r_starts_them() {
+    let ended = Arc::new(AtomicBool::new(false));
+    let (calls, mut app) =
+        a_reconnecting_window(Arc::clone(&ended), None, |_| "refused".to_string());
+    stop_the_session(&mut app, &ended);
+    app.press(plain(KeyCode::Escape));
+    let_retries_run(&mut app);
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "a dismissed pane dialled");
+    app.press(plain(KeyCode::Char('r')));
+    assert!(wait_until(&mut app, |_| calls.load(Ordering::SeqCst) > 2));
+}
+
+#[test]
+fn a_cancelled_question_stops_the_retries() {
+    let ended = Arc::new(AtomicBool::new(false));
+    let (calls, mut app) = a_reconnecting_window(Arc::clone(&ended), None, |bridge| {
+        bridge.ask(emuterra_ui::prompt::PromptRequest::VaultUnlock {
+            path: "vault".to_string(),
+            create: false,
+            last_error: None,
+            reason: None,
+        });
+        "not signed in".to_string()
+    });
+    stop_the_session(&mut app, &ended);
+    assert!(wait_until(&mut app, |a| a.open_prompt_id().is_some()));
+    app.window_press(plain(KeyCode::Escape));
+    let_retries_run(&mut app);
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "the question came back");
+    assert_eq!(app.open_prompt_id(), None);
+}
+
+#[test]
+fn a_shell_that_ended_with_a_status_is_not_reconnected_by_itself() {
+    let ended = Arc::new(AtomicBool::new(false));
+    let (calls, mut app) =
+        a_reconnecting_window(Arc::clone(&ended), Some(0), |_| "refused".to_string());
+    stop_the_session(&mut app, &ended);
+    let_retries_run(&mut app);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
 }

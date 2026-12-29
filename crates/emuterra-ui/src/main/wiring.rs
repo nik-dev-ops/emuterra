@@ -25,7 +25,11 @@ pub(super) fn finish_window(
         // The **file** opener, for the ssh config diagnostics panel — the same
         // three programs the URL opener uses, because they are the same three
         // programs.
-        .with_file_opener(std::sync::Arc::new(emuterra_ui::urls::SystemFileOpener));
+        .with_file_opener(std::sync::Arc::new(emuterra_ui::urls::SystemFileOpener))
+        // The system's file dialog and bell, installed here for the same
+        // reason: a window nobody wired up shows and sounds nothing.
+        .with_file_picker(std::sync::Arc::new(emuterra_ui::file_dialog::OsPicker))
+        .with_system_bell(emuterra_ui::urls::system_bell);
 
     // The capture flags: the window is put into the state the picture is of,
     // **through the window's own functions** — the same ones a click and a
@@ -60,7 +64,7 @@ pub(super) fn finish_window(
     if let Err(code) = apply_capture_flags(&mut app, args, settings) {
         return code;
     }
-    app = start_ipc(app, claim, settings, store);
+    app = start_ipc(app, claim, settings, paths, store);
     run_app(app, &args.hosts, args.capture_hits.clone(), paths, settings)
 }
 
@@ -171,6 +175,7 @@ pub(super) fn wire_paths_and_about(
         // `emt config set` does — into the same `settings.toml`. Without this the
         // window resizes and forgets, and says so in the status strip on every release.
         .with_settings_path(paths.settings_file())
+        .with_state_paths(paths.clone())
         .with_geometry_path(paths.window_geometry_file())
         // The tree's order (`ui.sidebar_sort`) and the folders the person
         // left closed (`tree_state.toml`, in the data directory).

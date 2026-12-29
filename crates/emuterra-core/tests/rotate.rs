@@ -189,10 +189,10 @@ impl Fixture {
         // The client's `~/.ssh` and its key.
         let client_ssh = dir.path("client-ssh");
         std::fs::create_dir_all(&client_ssh).expect("the client's .ssh");
-        let old_identity = client_ssh.join("id_ed25519");
+        let old_identity = client_ssh.join("work_key");
         emuterra_sshcore::test_support::write_private_key(&old_identity, &client_key)
             .expect("the client's key is written");
-        std::fs::write(client_ssh.join("id_ed25519.pub"), format!("{old_line}\n"))
+        std::fs::write(client_ssh.join("work_key.pub"), format!("{old_line}\n"))
             .expect("the client's public key");
 
         // The `known_hosts` that already knows the server's key: the rotation
@@ -384,6 +384,7 @@ fn run(
         ))
     };
     let context = RotationContext {
+        legacy_algorithms: false,
         resolved: &resolved,
         passwords: Box::new(emuterra_sshcore::NoPassword),
         passphrases: None,
@@ -911,7 +912,7 @@ fn the_skipped_removal_says_why() {
         panic!("the removal was skipped, not done: {reason:?}");
     };
     assert!(
-        reason.contains("cannot be pointed at"),
+        reason.to_string().contains("cannot be pointed at"),
         "the reason names the cause: {reason}"
     );
 }

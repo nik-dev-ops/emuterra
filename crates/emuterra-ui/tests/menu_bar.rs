@@ -1791,7 +1791,7 @@ fn the_bar_draws_nine_rules_for_its_seven_menus() {
         ("Terminal", 7, 3),
         ("Sessions", 7, 2),
         ("View", 13, 2),
-        ("Tools", 4, 1),
+        ("Tools", 5, 1),
         ("Settings", 4, 0),
         ("Macros", 3, 0),
         ("Help", 5, 1),

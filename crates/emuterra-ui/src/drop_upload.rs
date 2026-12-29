@@ -190,9 +190,53 @@ pub struct DragFiles {
     /// its label with it, and the label is derived from the very plans the
     /// release carries out.
     preview: Option<DropPreview>,
+    /// How often a dragged path's kind was read from the file system.
+    reads: std::cell::Cell<u64>,
+    /// The paths of [`Self::hovered`], to add each one once.
+    named: std::collections::HashSet<PathBuf>,
+    /// The kinds read during this drag.
+    kinds: std::cell::RefCell<std::collections::HashMap<PathBuf, Dropped>>,
+    /// The region and the number of paths the preview was made for.
+    previewed: Option<(DropRegion, usize)>,
 }
 
 impl DragFiles {
+    /// What `path` is on this machine.
+    pub(crate) fn kind_of(&self, path: &std::path::Path) -> Dropped {
+        if let Some(kind) = self.kinds.borrow().get(path) {
+            return *kind;
+        }
+        self.reads.set(self.reads.get() + 1);
+        let kind = match std::fs::metadata(path) {
+            Ok(metadata) if metadata.is_dir() => Dropped::Folder,
+            Ok(_) => Dropped::File,
+            Err(_) => Dropped::Missing,
+        };
+        if self.named.contains(path) {
+            self.kinds.borrow_mut().insert(path.to_path_buf(), kind);
+        }
+        kind
+    }
+
+    /// Forgets what was read about the paths of a drag that is over.
+    pub(crate) fn forget_kinds(&mut self) {
+        self.named.clear();
+        self.kinds.borrow_mut().clear();
+        self.previewed = None;
+    }
+
+    /// Whether the preview has to be made again: the region or the set of
+    /// paths differs from the one it was made for.
+    pub(crate) fn preview_is_stale(&mut self, region: DropRegion) -> bool {
+        let now = Some((region, self.hovered.len()));
+        std::mem::replace(&mut self.previewed, now) != now
+    }
+
+    /// How often a dragged path's kind was read from the file system.
+    pub fn kinds_read(&self) -> u64 {
+        self.reads.get()
+    }
+
     /// The drag is over a window: one more file of the set.
     ///
     /// A `HoveredFile` after a flush is a **new** drag — there is no end-of-drag
@@ -201,9 +245,10 @@ impl DragFiles {
     pub fn hover(&mut self, path: PathBuf) {
         if self.flushed {
             self.hovered.clear();
+            self.forget_kinds();
             self.flushed = false;
         }
-        if !self.hovered.contains(&path) {
+        if self.named.insert(path.clone()) {
             self.hovered.push(path);
         }
     }
@@ -211,6 +256,7 @@ impl DragFiles {
     /// The drag left: nothing is coming.
     pub fn cancel(&mut self) {
         self.hovered.clear();
+        self.forget_kinds();
         self.flushed = false;
         // The label is the drag's own: a drag that left takes it with it.
         self.preview = None;

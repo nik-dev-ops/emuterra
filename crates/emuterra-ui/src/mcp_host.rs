@@ -135,7 +135,11 @@ pub fn listening() -> Option<String> {
 /// not be started (the reason is printed — the window says why it is not
 /// listening, because a person who asked for a listener and got silence has
 /// no way to tell a refusal from a fault).
-pub fn start(settings: &Settings, store: Arc<dyn SecretStore>) -> Option<String> {
+pub fn start(
+    settings: &Settings,
+    store: Arc<dyn SecretStore>,
+    audit_file: std::path::PathBuf,
+) -> Option<String> {
     let plan = match listen::plan(settings) {
         Ok(Some(plan)) => plan,
         Ok(None) => return None,
@@ -181,10 +185,7 @@ pub fn start(settings: &Settings, store: Arc<dyn SecretStore>) -> Option<String>
     if let Ok(mut held) = LIVE_GATE.write() {
         *held = Some((gate.clone(), rules.clone()));
     }
-    let audit = AuditWriter::from_settings(
-        emuterra_session::Paths::resolve().ai_audit_file(settings),
-        settings,
-    );
+    let audit = AuditWriter::from_settings(audit_file, settings);
     let profile = emuterra_ai::AiSettings::from_settings(settings).profile;
     let clock = SystemClock;
     let redactor = emuterra_ai::redact::Redactor::from_settings(settings);

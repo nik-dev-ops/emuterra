@@ -18,6 +18,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
 use crate::file_pane::Entry;
+use emuterra_core::sftp::{Copied, MoveLeft};
 
 /// The file-system operations the worker runs.
 ///
@@ -41,10 +42,105 @@ pub trait LocalFs: Send + Sync {
         std::fs::rename(from, to)
     }
 
+    /// Removes `path`: a file, or a folder with what it holds. A link is
+    /// removed itself, never what it points at.
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        let kind = std::fs::symlink_metadata(path)?.file_type();
+        if kind.is_symlink() {
+            // A link to a folder is removed as a folder on Windows.
+            std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path))
+        } else if kind.is_dir() {
+            std::fs::remove_dir_all(path)
+        } else {
+            std::fs::remove_file(path)
+        }
+    }
+
+    /// Removes the original of a move; see [`remove_moved_here`].
+    fn remove_moved(&self, path: &Path, copied: &Copied) -> Vec<MoveLeft> {
+        remove_moved_here(path, copied)
+    }
+
     /// Reads the entries of a local folder.
     fn list(&self, path: &Path) -> io::Result<Vec<Entry>> {
         crate::transfer_queue::local_listing(path)
     }
+}
+
+/// Removes `path`, the original of a move on this machine, only when all of
+/// it is in `copied` (by path) and unchanged. Otherwise nothing is removed.
+/// A link is removed as a link, never its target.
+pub fn remove_moved_here(path: &Path, copied: &Copied) -> Vec<MoveLeft> {
+    let name = |path: &Path| path.to_string_lossy().into_owned();
+    let failed = |path: &Path, error: io::Error| MoveLeft::Failed(name(path), error.to_string());
+    let top = match std::fs::symlink_metadata(path) {
+        Ok(top) => top,
+        Err(error) => return vec![failed(path, error)],
+    };
+    if top.file_type().is_symlink() {
+        let prefix = path.join("");
+        let prefix = name(&prefix);
+        return if copied
+            .keys()
+            .any(|key| *key == name(path) || key.starts_with(&prefix))
+        {
+            RealFs
+                .remove(path)
+                .err()
+                .map(|e| failed(path, e))
+                .into_iter()
+                .collect()
+        } else {
+            vec![MoveLeft::NotCopied(name(path))]
+        };
+    }
+    let (mut left, mut files, mut folders) = (Vec::new(), Vec::new(), Vec::new());
+    let mut pending = vec![(path.to_path_buf(), top)];
+    while let Some((at, data)) = pending.pop() {
+        if data.is_dir() {
+            match std::fs::read_dir(&at) {
+                Ok(entries) => {
+                    for entry in entries {
+                        match entry.and_then(|entry| {
+                            let data = std::fs::symlink_metadata(entry.path())?;
+                            Ok((entry.path(), data))
+                        }) {
+                            Ok(found) => pending.push(found),
+                            Err(error) => left.push(failed(&at, error)),
+                        }
+                    }
+                }
+                Err(error) => left.push(failed(&at, error)),
+            }
+            folders.push(at);
+        } else if let Some((size, mtime)) = copied.get(&name(&at)).filter(|_| data.is_file()) {
+            if data.len() != *size
+                || (*mtime != 0 && emuterra_core::transfer::mtime_of(&at) != *mtime)
+            {
+                left.push(MoveLeft::Changed(name(&at)));
+            } else {
+                files.push(at);
+            }
+        } else {
+            left.push(MoveLeft::NotCopied(name(&at)));
+        }
+    }
+    if !left.is_empty() {
+        return left;
+    }
+    for file in files {
+        if let Err(error) = std::fs::remove_file(&file) {
+            left.push(failed(&file, error));
+        }
+    }
+    // The deepest first: a folder that gained an entry meanwhile stays.
+    folders.sort_by_key(|folder| std::cmp::Reverse(folder.components().count()));
+    for folder in folders {
+        if let Err(error) = std::fs::remove_dir(&folder) {
+            left.push(failed(&folder, error));
+        }
+    }
+    left
 }
 
 /// The real file system.
@@ -71,6 +167,13 @@ enum Request {
     List {
         request: u64,
         path: PathBuf,
+    },
+    Remove {
+        paths: Vec<PathBuf>,
+    },
+    RemoveMoved {
+        originals: Vec<PathBuf>,
+        copied: Copied,
     },
 }
 
@@ -108,6 +211,16 @@ pub enum LocalEvent {
         name: String,
         /// `Ok`, the target being there, or the fault's text.
         result: Result<(), RenameFault>,
+    },
+    /// A removal ended.
+    Removed {
+        /// The paths that could not be removed, each with the fault's text.
+        failures: Vec<(PathBuf, String)>,
+    },
+    /// The originals of a move were dealt with.
+    OriginalsRemoved {
+        /// What stayed, and why.
+        left: Vec<MoveLeft>,
     },
     /// A listing ended: `request` is the id the window gave the ask, so an
     /// answer for a folder the person already left can be dropped.
@@ -172,6 +285,30 @@ impl LocalFilesWorker {
                             break;
                         }
                     }
+                    Request::Remove { paths } => {
+                        let failures = paths
+                            .into_iter()
+                            .filter_map(|path| {
+                                let why = fs.remove(&path).err()?.to_string();
+                                Some((path, why))
+                            })
+                            .collect();
+                        if event_tx.send(LocalEvent::Removed { failures }).is_err() {
+                            break;
+                        }
+                    }
+                    Request::RemoveMoved { originals, copied } => {
+                        let left = originals
+                            .iter()
+                            .flat_map(|path| fs.remove_moved(path, &copied))
+                            .collect();
+                        if event_tx
+                            .send(LocalEvent::OriginalsRemoved { left })
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
                     Request::List { request, path } => {
                         let result = fs.list(&path).map_err(|e| e.to_string());
                         if event_tx
@@ -200,6 +337,19 @@ impl LocalFilesWorker {
     pub fn rename(&self, from: PathBuf, to: PathBuf, name: String) -> bool {
         self.requests
             .send(Request::Rename { from, to, name })
+            .is_ok()
+    }
+
+    /// Asks for a removal; `false` when the worker is gone.
+    pub fn remove(&self, paths: Vec<PathBuf>) -> bool {
+        self.requests.send(Request::Remove { paths }).is_ok()
+    }
+
+    /// Asks for the removal of a move's originals; `false` when the worker is
+    /// gone.
+    pub fn remove_moved(&self, originals: Vec<PathBuf>, copied: Copied) -> bool {
+        self.requests
+            .send(Request::RemoveMoved { originals, copied })
             .is_ok()
     }
 
@@ -255,6 +405,23 @@ impl LocalFiles {
             .rename(from, to, name)
     }
 
+    /// Asks the worker (starting it when needed) for a removal.
+    pub fn remove(&mut self, paths: Vec<PathBuf>) -> bool {
+        let fs = Arc::clone(&self.fs);
+        self.worker
+            .get_or_insert_with(|| LocalFilesWorker::start(fs))
+            .remove(paths)
+    }
+
+    /// Asks the worker (starting it when needed) for the removal of a move's
+    /// originals.
+    pub fn remove_moved(&mut self, originals: Vec<PathBuf>, copied: Copied) -> bool {
+        let fs = Arc::clone(&self.fs);
+        self.worker
+            .get_or_insert_with(|| LocalFilesWorker::start(fs))
+            .remove_moved(originals, copied)
+    }
+
     /// Asks the worker (starting it when needed) for a listing, and hands
     /// back the request id the answer will carry.
     pub fn list(&mut self, path: PathBuf) -> Option<u64> {
@@ -270,5 +437,39 @@ impl LocalFiles {
     /// The next answer, if one is ready.
     pub fn drain(&self) -> Option<LocalEvent> {
         self.worker.as_ref().and_then(LocalFilesWorker::drain)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_moved_file_that_changed_stays() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let folder = dir.path().join("album");
+        std::fs::create_dir(&folder).expect("folder");
+        let file = folder.join("a.txt");
+        std::fs::write(&file, "one").expect("file");
+        let mtime = emuterra_core::transfer::mtime_of(&file);
+        let copied: Copied = [(file.to_string_lossy().into_owned(), (3, mtime))].into();
+
+        std::fs::write(&file, "longer").expect("changed");
+        let left = remove_moved_here(&folder, &copied);
+        assert_eq!(
+            left,
+            [MoveLeft::Changed(file.to_string_lossy().into_owned())]
+        );
+        assert!(file.is_file());
+
+        std::fs::write(&file, "one").expect("as copied");
+        let copied: Copied = [(file.to_string_lossy().into_owned(), (3, 0))].into();
+        std::fs::write(folder.join("late.txt"), "new").expect("a new file");
+        assert_eq!(remove_moved_here(&folder, &copied).len(), 1);
+        assert!(file.is_file(), "nothing is removed while something is new");
+
+        std::fs::remove_file(folder.join("late.txt")).expect("gone");
+        assert!(remove_moved_here(&folder, &copied).is_empty());
+        assert!(!folder.exists());
     }
 }

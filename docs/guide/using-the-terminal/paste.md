@@ -49,7 +49,7 @@ The window checks the text before sending it.
 | `invisible` | Characters that are not drawn, such as zero-width spaces or bidirectional overrides |
 | `redirect_profile` | A redirect into a shell startup file, such as `>> ~/.bashrc` |
 | `unpack_root` | An archive unpacked over `/`, such as `tar xf a.tar -C /`, or `tar` with an absolute path and no `-C` |
-| `newline` | A multi-line paste into a program without bracketed paste |
+| `newline` | A multi-line paste where any session it reaches (all of them in MultiExec or broadcast) is without bracketed paste, or bracketing is switched off |
 
 A finding opens a panel with the reason and the matched text. Choose **Paste**, **Paste without the newlines** (for `newline` only) or **Cancel**, which is the default. `terminal.paste_default_button = "paste"` makes `Enter` paste instead. A paste larger than `keyboard.paste_warning_kb` (1024 KB) also asks, and shows its size.
 

@@ -63,6 +63,8 @@ pub mod journal;
 pub mod levels;
 pub mod rate;
 pub mod retry;
+#[cfg(test)]
+mod scaling;
 pub mod sweep;
 pub mod textdiff;
 pub mod verify_hook;

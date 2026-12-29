@@ -337,6 +337,12 @@ impl DiagnosticsPage {
         changed
     }
 
+    /// Keeps the scroll from passing the last full page of `visible` rows, so
+    /// that one step back moves at once.
+    pub fn clamp_scroll(&mut self, visible: usize) {
+        self.scroll = self.scroll.min(self.rows().len().saturating_sub(visible));
+    }
+
     /// The first visible row — the page's scroll.
     pub fn scroll(&self) -> usize {
         self.scroll

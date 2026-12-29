@@ -336,6 +336,11 @@ impl BlockIndex {
         self.tree.len()
     }
 
+    /// Removes the newest slot. No other node covers it.
+    fn pop(&mut self) {
+        self.tree.pop();
+    }
+
     /// Adds a slot with `value` lines in it.
     ///
     /// The slot is the next one — the blocks are closed in order, so the
@@ -657,6 +662,8 @@ impl Scrollback {
         // A re-lay for another width starts again: the rows it would
         // produce are the rows of *that* width.
         if self.relay.as_ref().map(|r| r.width) != Some(width) {
+            // The rows the unfinished re-lay has taken are only in it.
+            self.abort_relay();
             let total = self.builder.len() + self.hot.len();
             self.relay = Some(Relay {
                 width,
@@ -716,7 +723,7 @@ impl Scrollback {
         // One group of the hot rows: the rows of one logical line.
         let group = take_group(&mut self.hot);
         let taken = group.len();
-        let relaid = crate::grid::relay_group(&group, width as usize);
+        let relaid = crate::grid::relay_group(&group, width as usize, 0);
         let produced = relaid.len();
         // The rows were re-laid: they may now be a different number of rows,
         // so the ids of the rows that follow them move.
@@ -727,6 +734,16 @@ impl Scrollback {
             relay.produced += produced;
         }
         true
+    }
+
+    /// Drops the cached rows of a block whose bytes are about to change.
+    fn forget_decoded(&mut self, index: usize) {
+        if let Some(serial) = self.blocks.get(index).map(|b| b.serial) {
+            self.cache
+                .get_mut()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|(cached, _)| *cached != serial);
+        }
     }
 
     /// Re-lays one block at `width` and puts it back.
@@ -753,6 +770,7 @@ impl Scrollback {
         let relaid = relay_rows(&live, width);
         let bytes = encode_block(&relaid, self.config.codec);
         let new_live = relaid.len();
+        self.forget_decoded(index);
         if let Some(block) = self.blocks.get_mut(index) {
             block.payload = Payload::Memory(bytes);
             block.lines = new_live as u32;
@@ -821,8 +839,7 @@ impl Scrollback {
     /// line at index `i` (counted from the oldest line still here) is
     /// `dropped() + i`, and a line whose id is below `dropped()` is gone.
     ///
-    /// It **never goes back** — not on a trim, not on a clear, not when a
-    /// line is pulled back onto the screen.
+    /// It **never goes back** — not on a trim, not on a clear.
     pub fn dropped(&self) -> u64 {
         self.dropped
     }
@@ -911,7 +928,11 @@ impl Scrollback {
         }
 
         // The hot area has a size. A line that leaves it starts the next block.
-        while self.hot.len() > self.config.hot_lines {
+        // A re-lay holds the oldest of the plain rows: none may move past them
+        // into the next block until it has put them back.
+        while self.relay.as_ref().is_none_or(|r| r.rows.is_empty())
+            && self.hot.len() > self.config.hot_lines
+        {
             let Some(line) = self.hot.pop_front() else {
                 break;
             };
@@ -983,6 +1004,7 @@ impl Scrollback {
         }
         line.set_marks(crate::grid::LineMarks::default());
         let encoded = encode_block(&lines, self.config.codec);
+        self.forget_decoded(block);
         // The block's own list of the lines that carry marks.
         let marked_at: Vec<u16> = lines
             .iter()
@@ -1112,20 +1134,87 @@ impl Scrollback {
         self.clones.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// The newest line.
+    fn newest(&self) -> Option<Cow<'_, Line>> {
+        let plain = self.hot.back().or_else(|| match self.relay.as_ref() {
+            // A re-lay holds the rows it has done beside the queue.
+            Some(relay) => relay.rows.last().or_else(|| self.builder.back()),
+            None => self.builder.back(),
+        });
+        match plain {
+            Some(line) => Some(Cow::Borrowed(line)),
+            None => self.get(self.total.checked_sub(1)?),
+        }
+    }
+
+    /// Whether the newest line continues in the screen's first row.
+    pub(crate) fn newest_wraps(&self) -> bool {
+        self.newest().is_some_and(|l| l.wrapped)
+    }
+
+    /// Whether a re-lay pushed the newest line out of the screen.
+    pub(crate) fn newest_from_reflow(&self) -> bool {
+        self.newest().is_some_and(|l| l.from_reflow)
+    }
+
+    /// Says that the newest line does not continue.
+    pub(crate) fn end_newest_line(&mut self) {
+        if self.newest_wraps() {
+            if let Some(mut line) = self.pop_back() {
+                line.wrapped = false;
+                self.push(line);
+            }
+        }
+    }
+
+    /// Takes the **newest** line out of the scrollback.
+    pub(crate) fn pop_back(&mut self) -> Option<Line> {
+        self.abort_relay();
+        if self.hot.is_empty() && self.builder.is_empty() {
+            self.open_newest_block();
+        }
+        let line = self.hot.pop_back().or_else(|| self.builder.pop_back())?;
+        if !line.marks().is_empty() {
+            self.marked = self.marked.saturating_sub(1);
+        }
+        self.total -= 1;
+        Some(line)
+    }
+
+    /// Turns the newest block back into plain rows.
+    fn open_newest_block(&mut self) {
+        let Some(last) = self.blocks.len().checked_sub(1) else {
+            return;
+        };
+        let Some(lines) = self.decode_block(last) else {
+            return;
+        };
+        let Some(block) = self.blocks.pop_back() else {
+            return;
+        };
+        self.index.pop();
+        if matches!(block.payload, Payload::Spilled { .. }) {
+            self.spilled -= block.live();
+        }
+        self.builder
+            .extend(lines.into_iter().skip(block.skip as usize));
+    }
+
+    /// Ends a re-lay that is under way, keeping what it has done.
+    fn abort_relay(&mut self) {
+        if self.relay.is_some() {
+            self.relay_finish();
+            self.laid_at = None;
+        }
+    }
+
     /// The **oldest** line, without taking it out.
     ///
-    /// The grid needs to look before it takes: a narrowing resize brings the
-    /// oldest rows back onto the screen, and a row that does not carry the
-    /// reflow mark has to be **put back** — so the mark is read before the
-    /// line is taken out.
     pub fn front(&self) -> Option<Line> {
         self.get(0).map(Cow::into_owned)
     }
 
     /// Takes the **oldest** line out of the scrollback.
-    ///
-    /// The grid needs this when a narrowing resize brings the rows back
-    /// (`Grid::pull_from_scrollback`): the rows it takes are the oldest ones.
     pub fn pop_front(&mut self) -> Option<Line> {
         if self.total == 0 {
             return None;
@@ -1761,6 +1850,7 @@ fn relay_rows(rows: &[Line], width: u16) -> Vec<Line> {
         out.extend(crate::grid::relay_group(
             &rows[i..i + group_len],
             width as usize,
+            0,
         ));
         i += group_len;
     }

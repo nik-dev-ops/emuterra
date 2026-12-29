@@ -865,7 +865,7 @@ impl ChromeConfig {
             // number, clamped at zero like the band heights (a bar of zero width is a
             // bar that is not drawn, which is what `terminal.scrollbar = "never"` is for
             // and this is not).
-            scrollbar_width: num("ui.scrollbar_width").max(0.0),
+            scrollbar_width: (num("ui.scrollbar_width") * scale).max(0.0),
             scrollbar_grab: if cfg!(target_os = "macos") {
                 12.0 * scale
             } else {

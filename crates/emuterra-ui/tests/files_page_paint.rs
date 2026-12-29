@@ -1229,6 +1229,7 @@ fn a_slow_local_listing_shows_the_same_loading_state() {
 #[test]
 fn the_path_is_one_text_in_a_box_with_an_arrow_and_without_the_alias_in_it() {
     let mut tab = a_tab();
+    tab.remote_available = true;
     tab.remote_path = "/srv/data/logs".to_string();
     tab.remote_alias = Some("fixture".to_string());
     let (painted, _, _, _) = paint_the_page(&tab, FilesRegion::Remote, 0);
@@ -1666,7 +1667,16 @@ fn the_queue_columns_share_the_spare_width_and_never_go_under_their_minimum() {
 fn after_a_fit_to_content_no_cell_text_is_cut() {
     let mut tab = a_queue_tab();
     let size = (2600, 900);
-    let fit = layout_at(&tab, size).queue_fit;
+    let fit = {
+        let cfg = ChromeConfig::from_settings(&Settings::default());
+        let font = a_font();
+        let m = chrome::Measurer::new(&font, cfg.font_px);
+        let page = tab.page(
+            std::time::Duration::from_secs(0),
+            emuterra_ui::clock::offset_at(0),
+        );
+        chrome::files_queue_fit(&cfg, &m, &page)
+    };
     tab.queue_widths = fit.iter().map(|w| w.ceil() as u32).collect();
     let layout = layout_at(&tab, size);
     let cfg = ChromeConfig::from_settings(&Settings::default());
@@ -1676,7 +1686,7 @@ fn after_a_fit_to_content_no_cell_text_is_cut() {
         std::time::Duration::from_secs(0),
         emuterra_ui::clock::offset_at(0),
     );
-    for row in &page.queue {
+    for row in page.queue.iter() {
         let cells = chrome::queue_cells(&page, row);
         let texts = [
             &cells.operation,
@@ -1878,7 +1888,7 @@ fn at_900_px_no_number_and_no_heading_is_elided() {
             m.width(&title) + lead + inner <= w + 0.5,
             "heading {title:?} in {w}"
         );
-        for row in &page.queue {
+        for row in page.queue.iter() {
             let cells = chrome::queue_cells(&page, row);
             let text = [
                 &cells.operation,
@@ -1893,4 +1903,107 @@ fn at_900_px_no_number_and_no_heading_is_elided() {
         // The widest value a cell can hold fits too.
         assert!(layout.queue_cols[i].1 >= layout.queue_mins[i] - 0.5);
     }
+}
+
+/// The arrow stands right after the word of the column it belongs to.
+#[test]
+fn the_sort_arrow_follows_the_heading_word() {
+    let tab = a_tab();
+    let (painted, _layout, _map, cfg) = paint_the_page(&tab, FilesRegion::Local, 0);
+    let font = a_font();
+    let m = chrome::Measurer::new(&font, cfg.font_px);
+    let arrow = painted
+        .labels
+        .iter()
+        .find(|label| label.text == "\u{2191}")
+        .expect("the arrow");
+    let word = painted
+        .labels
+        .iter()
+        .filter(|label| label.y == arrow.y && label.x < arrow.x)
+        .max_by(|a, b| a.x.total_cmp(&b.x))
+        .expect("the heading's word");
+    let gap = arrow.x - (word.x + m.width(&word.text));
+    assert!(
+        (0.0..=8.0 * cfg.scale).contains(&gap),
+        "the arrow is {gap} from {:?}",
+        word.text
+    );
+}
+
+/// *Time left* holds the minute form as well as the hour form.
+#[test]
+fn the_time_left_column_holds_minutes_and_hours() {
+    let cfg = ChromeConfig::from_settings(&Settings::default());
+    let font = a_font();
+    let m = chrome::Measurer::new(&font, cfg.font_px);
+    let mins = chrome::queue_col_mins(&cfg, &m);
+    for seconds in [59, 59 * 60, 99 * 3600] {
+        let text = emuterra_ui::transfer_queue::eta_label(seconds);
+        let need = m.width(&text) + chrome::queue_cell_lead(&cfg, 5) + cfg.units(1.0);
+        assert!(mins[5] >= need, "{text:?} needs {need}, has {}", mins[5]);
+    }
+}
+
+/// A batch's disclosure mark is drawn, with its own room, and is no character.
+#[test]
+fn a_batch_row_shows_a_drawn_chevron() {
+    let mut tab = a_queue_tab();
+    for (index, row) in tab.queue.rows_mut().iter_mut().enumerate() {
+        let details = row.details.as_mut().expect("details");
+        details.group = Some(2);
+        details.file_count = Some(2);
+        details.file_number = Some(index + 1);
+    }
+    let size = (2600, 900);
+    let (painted, ..) = paint_the_page_at(size, &tab, FilesRegion::Queue, 0);
+    let words: Vec<&str> = painted.labels.iter().map(|l| l.text.as_str()).collect();
+    assert!(
+        words.contains(&"Upload"),
+        "the operation has no mark in it: {words:?}"
+    );
+    let cfg = ChromeConfig::from_settings(&Settings::default());
+    let layout = layout_at(&tab, size);
+    let (x, _) = layout.queue_cols[0];
+    let word = painted
+        .labels
+        .iter()
+        .find(|label| label.text == "Upload")
+        .expect("the word");
+    assert!(
+        word.x >= x + chrome::queue_cell_lead(&cfg, 0) + 10.0 * cfg.scale,
+        "room is kept for the chevron"
+    );
+}
+
+/// **A session with no remote side has no remote folder**: the path box is
+/// empty and is not a target, like the toolbar under it.
+#[test]
+fn the_remote_path_box_is_empty_and_disabled_without_a_remote_side() {
+    use emuterra_ui::transfer_queue::PaneSide;
+    let mut tab = a_tab();
+    tab.remote_available = false;
+    let (painted, layout, map, _cfg) = paint_the_page(&tab, FilesRegion::Local, 0);
+    let field = layout.remote_field;
+    let inside: Vec<&str> = painted
+        .labels
+        .iter()
+        .filter(|l| {
+            l.x >= field.x && l.x < field.x + field.w && l.y >= field.y && l.y < field.y + field.h
+        })
+        .map(|l| l.text.as_str())
+        .filter(|text| !text.is_empty())
+        .collect();
+    assert!(inside.is_empty(), "the remote path box says {inside:?}");
+    let targets = |side: PaneSide| {
+        map.files_hits
+            .iter()
+            .filter(|spot| {
+                spot.hit == chrome::Hit::FilesPath(side)
+                    || spot.hit == chrome::Hit::FilesPathArrow(side)
+            })
+            .count()
+    };
+    assert_eq!(targets(PaneSide::Remote), 0, "the remote box is a target");
+    assert_eq!(targets(PaneSide::Local), 2, "the local box lost a target");
 }

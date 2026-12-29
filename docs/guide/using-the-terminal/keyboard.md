@@ -25,6 +25,8 @@ In a field, drag to select a range, double-click for a word, and triple-click fo
 
 Password fields do not copy or cut, keep no undo history, and treat the value as one word.
 
+In the sidebar search box, `Up`, `Down`, `PageUp` and `PageDown` move through the matches, and `Enter` opens the chosen one. See [search in the sidebar](../managing-hosts.md#search-in-the-sidebar).
+
 **Rename tab** starts with the current title selected. Leave it empty to restore the session name.
 
 ## Window shortcuts
@@ -32,7 +34,7 @@ Password fields do not copy or cut, keep no undo history, and treat the value as
 | Keys | Action | Setting and default |
 |---|---|---|
 | `Ctrl+Q` | Quit. Asks first if a session is open and `general.confirm_close_with_sessions` is on. | `terminal.quit_key` = `ctrl+q` |
-| `Ctrl+Shift+W` | Close the active tab or page. A live SSH session asks first. After the last session tab, **Home** is shown; with `ui.home_tab = false`, the window closes. | `terminal.close_tab_key` = `ctrl+shift+w` |
+| `Ctrl+Shift+W` | Close the active tab or page. A live SSH session, or a tab with unfinished transfers, asks first. After the last session tab, **Home** is shown; with `ui.home_tab = false`, the window closes. | `terminal.close_tab_key` = `ctrl+shift+w` |
 | `Ctrl+Shift+T` | Reopen the last closed tab, or open a local session | `terminal.new_tab_key` = `ctrl+shift+t` |
 | `Ctrl+Tab` | Next tab, including Home | `terminal.next_tab_key` = `ctrl+tab` |
 | `Ctrl+Shift+Tab` | Previous tab | `terminal.prev_tab_key` = `ctrl+shift+tab` |
@@ -49,7 +51,7 @@ Password fields do not copy or cut, keep no undo history, and treat the value as
 | `Ctrl+Shift+P` | Focus the sidebar search box | `ui.quick_connect_key` = `ctrl+shift+p` |
 | `Ctrl+Shift+J` | Collapse or show the sidebar | `ui.sidebar_toggle_key` = `ctrl+shift+j` |
 | `Ctrl+Shift+U` | Open the tunnels panel | `ui.tunnels_key` = `ctrl+shift+u` |
-| `Ctrl+Shift+Y` | Command palette: actions, hosts, tabs, panes, settings and recent destinations. `Up`/`Down`, `Enter`, `Esc`. | `ui.command_palette_key` = `ctrl+shift+y` |
+| `Ctrl+Shift+Y` | Command palette: actions, hosts, tabs, panes, settings and recent destinations. Also *Tools → Command palette…*. `Up`/`Down`, `Enter`, `Esc`. | `ui.command_palette_key` = `ctrl+shift+y` |
 | `Ctrl+Shift+I` | Open the AI palette. Nothing is sent until you act. | `ai.palette_key` = `ctrl+shift+i` |
 | `F1` | Help | `ui.help_key` = `f1` |
 | `F12` | Performance overlay: frame time, input latency, memory | `ui.overlay_key` = `f12` |

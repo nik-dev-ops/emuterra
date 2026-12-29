@@ -387,6 +387,8 @@ pub struct TerminalApp {
     /// just the button that was pressed. At most one, because the window shows one
     /// panel at a time and the rest wait in the inbox.
     prompt_open: Option<(crate::prompt::PromptId, crate::prompt::PromptRequest)>,
+    /// The panel under the open question, when its own work asked it.
+    parked: Option<Box<prompt::ParkedPanel>>,
     /// A caller that wants to be told what the window is showing, after every
     /// frame.
     ///
@@ -893,8 +895,15 @@ pub struct TerminalApp {
     conflict_dismissed: Vec<u64>,
     /// The transfer waiting for the confirmation form's answer.
     transfer_confirm: Option<files::PendingConfirm>,
-    /// The move whose originals are deleted after the copies.
-    move_batch: Option<files::MoveBatch>,
+    /// The moves whose originals are removed after the copies.
+    move_batches: Vec<files::MoveBatch>,
+    /// The move being queued: whether its originals are local, and its
+    /// connection.
+    pending_move: Option<(bool, Option<files::edit::Connection>)>,
+    /// The connection each row that asks a conflict question was queued over.
+    question_connections: std::collections::HashMap<u64, files::edit::Connection>,
+    /// The sessions whose transfers the queue is running.
+    when_done_panes: std::collections::HashSet<crate::pane_tree::PaneId>,
     /// Whether the queue had work that the *When done* action waits for.
     when_done_armed: bool,
     /// The splitter or the queue's height handle, while it is held.
@@ -975,6 +984,10 @@ pub struct TerminalApp {
     /// panel is closed and the run goes on, exactly as the rotation's worker
     /// does.
     parallel_worker: Option<crate::parallel_dialog::ParallelWorker>,
+    /// A run on many hosts whose panel was closed while it was going on.
+    kept_parallel: Option<crate::parallel_dialog::ParallelDialog>,
+    /// A key install or rotation whose panel was closed while it was going on.
+    kept_rotation: Option<crate::rotate_dialog::RotationState>,
     /// The **runner** the window runs the hosts with.
     ///
     /// `None` until a caller hands one over — the window owns no credential
@@ -1164,6 +1177,8 @@ pub struct TerminalApp {
     /// still to be selected when they come back — which is what every application with a
     /// sidebar list does.
     selected_row: Option<usize>,
+    /// The match the search box's `Enter` opens, an index into the tree.
+    search_row: usize,
     /// How far the tree is scrolled, in pixels.
     pub tree_scroll: f32,
     /// The click handler, if one was installed.
@@ -1715,14 +1730,22 @@ pub struct TerminalApp {
     /// on the server happen **here**, on a thread of their own: a frame must
     /// never wait for the network. `None` when the session has no remote
     /// side, or when the panel is over two folders of this machine.
-    sync_worker: Option<crate::sftp_worker::SyncWorker>,
+    sync_worker: Option<(files::edit::Connection, crate::sftp_worker::SyncWorker)>,
 
     /// The **edit worker** — the thread that edits a remote file.
     ///
     /// The fetch, the editor and every save happen **here**: a frame must
     /// never wait for the network, and a private copy of a server's file
     /// belongs to the thread that made it.
-    edit_worker: Option<crate::edit_worker::EditWorker>,
+    edit_workers: Vec<files::edit::EditHandle>,
+    /// The number the last edit worker got.
+    edit_next_id: u64,
+    /// The changes on a server still to be asked about: worker and file.
+    edit_conflicts: std::collections::VecDeque<(u64, String)>,
+    /// The worker the conflict panel on screen belongs to.
+    edit_asking: Option<u64>,
+    /// The connection the *Open the file* question is about.
+    edit_ask_owner: Option<files::edit::Connection>,
 
     /// The **queue worker** — the thread that moves the Files tab's queued
     /// bytes.
@@ -1794,10 +1817,10 @@ pub struct TerminalApp {
     /// person dropped.
     drop_name: Option<String>,
 
-    /// The file that is being **edited** — the path on the server.
-    ///
-    /// It is what the window shows and what the conflict is about.
-    edit_target: Option<String>,
+    /// Where the private copies of edited files are made.
+    edit_cache: std::path::PathBuf,
+    /// The person's directories, when the program handed them over.
+    state_paths: Option<emuterra_session::Paths>,
 
     /// The **panel** the edit is asking — the question the double click
     /// asked, or the conflict the server's change raised.
@@ -1816,6 +1839,8 @@ pub struct TerminalApp {
     /// the person asked and of which entry. `None` when no file-operation
     /// panel is open.
     file_ops: Option<crate::file_ops_dialog::FileOp>,
+    /// The host the open file-operation panel is about.
+    file_ops_owner: Option<files::edit::Connection>,
 
     /// What the window is waiting for the server's **attributes** for: the
     /// properties panel or the permission editor.
@@ -1886,6 +1911,19 @@ pub struct TerminalApp {
     ssh_config_path: Option<String>,
     /// A typed local SSH command awaiting the save offer's answer.
     typed_ssh_pending: Option<emuterra_session::typed_ssh::ParsedSshCommand>,
+    /// Unsaved targets being dialled from the search box, by the name their
+    /// session comes back under.
+    save_offers_waiting: Vec<(String, emuterra_session::typed_ssh::ParsedSshCommand)>,
+    /// A connected target whose save offer waits for the screen to be free.
+    save_offer_ready: Option<(
+        emuterra_session::typed_ssh::ParsedSshCommand,
+        Option<crate::pane_tree::PaneId>,
+    )>,
+    /// The session the open save offer is about, and the target it was for.
+    offered_session: Option<(
+        crate::pane_tree::PaneId,
+        emuterra_session::typed_ssh::ParsedSshCommand,
+    )>,
     /// Commands already offered in this process, keyed by canonical host text.
     typed_ssh_offered: std::collections::BTreeSet<String>,
     /// Password keystrokes received only during an SSH password prompt.
@@ -1989,6 +2027,10 @@ pub struct TerminalApp {
     /// `None` when nothing is being recorded, and the panel's *Stop* button
     /// says so when it is pressed with nothing running.
     macro_recorder: Option<crate::macro_recorder::Recorder>,
+
+    /// The pane each macro was recorded in by this window, by macro name. The
+    /// number in a macro file alone does not say which run it belongs to.
+    macro_recorded_panes: std::collections::HashMap<String, crate::pane_tree::PaneId>,
 
     /// The **macros** this machine has — the names, in the store's order.
     macro_names: Vec<String>,
@@ -2929,6 +2971,8 @@ pub struct TerminalApp {
     /// open without an editor coming up. The shipped binary installs
     /// [`crate::urls::SystemFileOpener`] in `main.rs`.
     file_opener: crate::urls::SharedFileOpener,
+    /// The bell's sound. Silent until the program installs the system's one.
+    system_bell: fn(),
     /// The **SSH config diagnostics** — the **page's** model, when its tab is
     /// open.
     ///

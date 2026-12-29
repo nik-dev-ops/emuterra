@@ -350,6 +350,7 @@ mod rotate {
             operation,
             folder: Some("WEB".into()),
             default_target: KeyTarget::Own,
+            key_type: Default::default(),
         }
     }
 
@@ -416,6 +417,7 @@ mod rotate {
             )),
             key_origin: KeyOrigin::Generated,
             old_key_still_used_by: Vec::new(),
+            old_key_kept_for: None,
             steps: Vec::new(),
             server_state: ServerState::NewKeyOnly,
             files_state: FilesState::OldKeyRetired,

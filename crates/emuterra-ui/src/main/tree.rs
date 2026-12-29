@@ -92,8 +92,8 @@ pub(super) struct LazySshRunner {
     pub(super) bookmarks: std::path::PathBuf,
     /// The provider of the run — the store, the session cache and nobody.
     pub(super) provider: std::sync::Arc<dyn emuterra_core::parallel::RunProvider>,
-    /// Whether the **weak (legacy) algorithms** are offered.
-    pub(super) legacy: bool,
+    /// Which hosts are offered the **weak (legacy) algorithms**.
+    pub(super) legacy: emuterra_core::connect::LegacyRule,
     /// The runner itself, once it is built — and the fault, once it is not.
     ///
     /// The **adapter** is the window's own (`SshHostRunner`), so the window's
@@ -119,7 +119,7 @@ impl emuterra_ui::parallel_dialog::HostRunner for LazySshRunner {
             )
             .map(|runner| {
                 emuterra_ui::parallel_dialog::SshHostRunner::new(
-                    runner.with_legacy_algorithms(self.legacy),
+                    runner.with_legacy_rule(self.legacy.clone()),
                 )
             })
         }) {

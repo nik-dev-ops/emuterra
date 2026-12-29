@@ -463,13 +463,11 @@ impl Line {
         &self.cells[col as usize]
     }
 
-    /// The row has no character and no wide cell — only empty cells.
-    ///
-    /// Reflow uses this so that it **does not** push empty rows into
-    /// scrollback: a row without content in the history is noise, and
-    /// `scrollback_len` has to stay the number of lines the user actually saw.
-    fn is_blank_row(&self) -> bool {
-        self.cells.iter().all(|c| c.is_blank())
+    /// Whether the row shows nothing: no character, background or reverse video.
+    fn is_empty_on_screen(&self) -> bool {
+        self.cells
+            .iter()
+            .all(|c| c.is_blank() && c.bg() == Color::Default && !c.attrs().inverse())
     }
 
     fn cell_mut(&mut self, col: u16) -> &mut Cell {
@@ -709,6 +707,14 @@ impl Line {
         self.cells_upto(limit)
     }
 
+    /// How many columns a continuing row fills: all of its cells.
+    fn full_width(&self) -> usize {
+        self.full_content()
+            .iter()
+            .map(|(c, _, _)| c.width().columns().max(1))
+            .sum()
+    }
+
     /// How many cells of the row hold **content**.
     ///
     /// The cells after the last character the program wrote are the padding
@@ -852,6 +858,14 @@ struct Saved {
     pending_wrap: bool,
 }
 
+/// A cursor position on the shell's screen while its rows are re-laid.
+#[derive(Clone, Copy)]
+struct Anchor {
+    row: usize,
+    col: usize,
+    pending: bool,
+}
+
 /// The terminal grid with scrolling.
 pub struct Grid {
     cols: u16,
@@ -870,6 +884,11 @@ pub struct Grid {
     /// so that a line printed at 80 columns is whole again at 120, and
     /// `false` cuts them at the new width.
     reflow_enabled: bool,
+    /// Whether the host repaints the screen itself after a resize.
+    host_repaints: bool,
+    /// The width the shell's screen is still laid at, while a repainting host
+    /// shows the alternate screen over it.
+    shell_cols_behind: Option<u16>,
     /// How far the **viewport** is scrolled back, in lines. `0` is the live bottom.
     ///
     /// ## Why this is a number and not a moving of the lines
@@ -881,8 +900,8 @@ pub struct Grid {
     /// With `scroll_up`/`scroll_down` as the only primitives, scroll up then scroll down
     /// returns **blank lines** — which is what `scroll_down` inserts.
     viewport_top: usize,
-    /// Lines ever pushed into the scrollback (never decreases): `scrolled_total + row` is a
-    /// row's absolute line, which is how an inline image stays on its text.
+    /// Lines pushed into the scrollback, less those a resize took back: `scrolled_total + row`
+    /// is a row's absolute line, which is how an inline image stays on its text.
     scrolled_total: u64,
     /// Bumped whenever the screen's pictures must go: `ED 2`/`ED 3`, `RIS`, an alt-screen switch.
     image_epoch: u64,
@@ -900,7 +919,11 @@ pub struct Grid {
     top: usize,
     bottom: usize,
     cursor: Cursor,
+    /// The saved cursor of the screen that is shown.
     saved: Option<Saved>,
+    /// The saved cursor of the screen that is not shown: each screen has its
+    /// own, so a full-screen program cannot overwrite the shell's.
+    saved_hidden: Option<Saved>,
     modes: Modes,
     palette: Palette,
     tab_stops: Vec<bool>,
@@ -990,6 +1013,8 @@ impl Grid {
                 history
             },
             reflow_enabled: true,
+            host_repaints: false,
+            shell_cols_behind: None,
             viewport_top: 0,
             scrolled_total: 0,
             image_epoch: 0,
@@ -999,6 +1024,7 @@ impl Grid {
             bottom: rows as usize - 1,
             cursor: Cursor::default(),
             saved: None,
+            saved_hidden: None,
             modes: Modes::default(),
             palette: Palette::default(),
             tab_stops: default_tab_stops(cols as usize),
@@ -1252,8 +1278,8 @@ impl Grid {
     /// Keeps `viewport_top` inside the history that exists.
     ///
     /// Two things shorten the history under a fixed offset: the scrollback limit
-    /// trimming its oldest line, and a narrowing resize **pulling** lines out of
-    /// it (`relay` → `pull_from_scrollback`). Either one can leave `viewport_top`
+    /// trimming its oldest line, and a resize taking lines back onto the screen.
+    /// Either one can leave `viewport_top`
     /// pointing past the end, and `line_at_viewport` then reads `None` — a
     /// scrolled-back window drawing **blank rows** for a history it still has.
     fn clamp_viewport(&mut self) {
@@ -1975,6 +2001,8 @@ impl Grid {
         self.bottom = rows as usize - 1;
         self.cursor = Cursor::default();
         self.saved = None;
+        self.saved_hidden = None;
+        self.shell_cols_behind = None;
         self.modes = Modes::default();
         self.style = Style::default();
         self.pending_wrap = false;
@@ -2112,15 +2140,20 @@ impl Grid {
         });
     }
 
-    /// `DECRC` / `CSI u`.
+    /// `DECRC` / `CSI u`. The saved cursor stays saved; with none, the cursor
+    /// goes home with the default style.
     pub fn restore_cursor(&mut self) {
-        if let Some(s) = self.saved.take() {
-            self.cursor = s.cursor;
-            self.style = s.style;
-            self.modes.origin = s.origin;
-            self.pending_wrap = s.pending_wrap;
-            self.clamp_cursor();
-        }
+        let s = self.saved.unwrap_or(Saved {
+            cursor: Cursor::default(),
+            style: Style::default(),
+            origin: false,
+            pending_wrap: false,
+        });
+        self.cursor = s.cursor;
+        self.style = s.style;
+        self.modes.origin = s.origin;
+        self.pending_wrap = s.pending_wrap;
+        self.clamp_cursor();
     }
 
     fn clamp_cursor(&mut self) {
@@ -2479,9 +2512,7 @@ impl Grid {
         let Some(line) = self.lines_mut().get_mut(row) else {
             return (from, to);
         };
-        if col as usize >= line.cells.len() {
-            line.pad_to(col as usize + w);
-        }
+        line.pad_to(usize::from(cols).max(col as usize + w));
         // We write **over a wide cell** → its continuation is left without a
         // pair. Without this, a row that had `日` in columns 0–1 and whose
         // column 0 is overwritten with `X` keeps a width-1 `X` and a width-0
@@ -2737,6 +2768,10 @@ impl Grid {
         // from home (what `clear` and some shells send as `ESC[H ESC[J`).
         if mode == 2 || mode == 3 || (mode == 0 && row == 0 && col == 0) {
             self.image_epoch += 1;
+            // What is written next does not continue the history's last line.
+            if !self.modes.alt_screen {
+                self.scrollback.end_newest_line();
+            }
         }
         match mode {
             0 => {
@@ -2779,9 +2814,11 @@ impl Grid {
         let mut erased_from: Option<u16> = None;
         let mut erased_to: usize = 0;
         {
+            let cols = usize::from(self.cols);
             let Some(l) = self.lines_mut().get_mut(row as usize) else {
                 return;
             };
+            l.pad_to(cols);
             let upper = (start as usize).min(l.cells.len());
             let lower = (end as usize).min(l.cells.len());
             for c in upper..lower {
@@ -2839,6 +2876,7 @@ impl Grid {
         }
         let bg = self.style.bg;
         if let Some(l) = self.lines_mut().get_mut(row as usize) {
+            l.pad_to(cols);
             let actual = n.min(cols - col).min(l.cells.len().saturating_sub(col));
             let length_before = l.cells.len();
             for k in 0..actual {
@@ -2858,7 +2896,9 @@ impl Grid {
             self.mark_row(row, col as u16, self.cols);
         }
         let bg = self.style.bg;
+        let cols = usize::from(self.cols);
         if let Some(l) = self.lines_mut().get_mut(row as usize) {
+            l.pad_to(cols);
             let actual = n.min(l.cells.len().saturating_sub(col));
             let length_before = l.cells.len();
             l.cells.drain(col..col + actual);
@@ -3019,6 +3059,13 @@ impl Grid {
             self.top = 0;
             self.bottom = rows - 1;
         } else {
+            // Before the switch: the live cursor still belongs to the
+            // full-screen program.
+            if let Some(laid_at) = self.shell_cols_behind.take() {
+                let now = std::mem::replace(&mut self.cols, laid_at);
+                self.resize_shell_screen(cols, rows, &mut ReflowReport::default());
+                self.cols = now;
+            }
             if clear_on_exit {
                 self.alt = vec![Line::blank(cols); rows];
             }
@@ -3026,6 +3073,7 @@ impl Grid {
             self.bottom = rows - 1;
         }
         self.modes.alt_screen = on;
+        std::mem::swap(&mut self.saved, &mut self.saved_hidden);
         self.image_epoch += 1;
         // The two screens' rows take the **same** ids, so a selection taken
         // on one of them would point at the other one's text: the epoch says
@@ -3053,6 +3101,15 @@ impl Grid {
         let mut report = ReflowReport::default();
         let changed = cols != self.cols || rows != self.rows;
 
+        if changed {
+            if self.host_repaints && self.modes.alt_screen {
+                // The host re-lays it once, when the full-screen program ends.
+                self.shell_cols_behind.get_or_insert(self.cols);
+            } else {
+                self.resize_shell_screen(usize::from(cols), usize::from(rows), &mut report);
+            }
+        }
+
         if cols != self.cols {
             // The rows are re-laid, so the ids of the rows after the re-laid
             // ones move: the epoch says so, and anything taken under the
@@ -3061,19 +3118,6 @@ impl Grid {
             // The rows are re-laid, so the ids move: the place the search for
             // the **oldest** marked line starts at is not the place it was.
             self.marked_cursor = None;
-            // The history is **read** at the new width: the blocks are
-            // re-laid when they are read, and the plain rows are re-laid by
-            // [`Grid::relay_scrollback`].
-            self.scrollback.set_read_width(cols);
-            if cols > self.cols && self.reflow_enabled {
-                report.restored_from_scrollback = self.pull_from_scrollback();
-            }
-            let height = self.primary.len();
-            if self.reflow_enabled {
-                self.relay(cols as usize, &mut report, height, !self.modes.alt_screen);
-            } else {
-                self.truncate(cols as usize);
-            }
             self.cols = cols;
             for l in self.alt.iter_mut() {
                 // The alternate screen is cut, never re-laid and never pushed
@@ -3086,28 +3130,13 @@ impl Grid {
         }
 
         if rows != self.rows {
-            let old = self.rows as usize;
             let new = rows as usize;
-            if new < old {
-                let extract = old - new;
-                let to_scrollback = !self.modes.alt_screen;
-                for _ in 0..extract {
-                    let l = self.primary.remove(0);
-                    if to_scrollback {
-                        self.push_scrollback(l);
-                    }
-                }
-                if self.alt.len() > new {
-                    self.alt.truncate(new);
-                }
-            } else {
-                let add = new - old;
-                for _ in 0..add {
-                    self.primary.push(Line::blank(self.cols as usize));
-                }
-                for _ in 0..add {
-                    self.alt.push(Line::blank(self.cols as usize));
-                }
+            self.alt
+                .resize_with(new, || Line::blank(self.cols as usize));
+            if self.modes.alt_screen {
+                // The alternate rows are numbered after the history, which
+                // may have grown: their ids now name other rows.
+                self.scrollback.bump_epoch();
             }
             self.rows = rows;
             self.top = 0;
@@ -3120,8 +3149,8 @@ impl Grid {
             // cursor; there is no smaller region that stays true.
             self.mark_full();
         }
-        // A width change can **shorten** the history under a fixed offset —
-        // `pull_from_scrollback` takes lines out of it — and a height change pushes
+        // A width change can **shorten** the history under a fixed offset — it
+        // takes lines back onto the screen — and a height change pushes
         // lines in, which `push_scrollback` has already anchored. Either way the
         // offset has to be inside the history that exists, or the view draws blank
         // rows for a history it still has.
@@ -3141,6 +3170,20 @@ impl Grid {
     /// Whether a width change re-lays the rows or truncates them.
     pub fn reflow_enabled(&self) -> bool {
         self.reflow_enabled
+    }
+
+    /// Says that the host draws the screen again after a resize, from a buffer
+    /// that holds only the screen. The Windows console does.
+    ///
+    /// A resize then never moves a row from the history to the screen: the
+    /// repaint would write over it.
+    pub fn set_host_repaints(&mut self, repaints: bool) {
+        self.host_repaints = repaints;
+    }
+
+    /// Whether the host draws the screen again after a resize.
+    pub fn host_repaints(&self) -> bool {
+        self.host_repaints
     }
 
     /// Re-lays the **history** at `width`, in pieces that fit in
@@ -3169,8 +3212,14 @@ impl Grid {
         // search for the **oldest** marked line starts at is not the place it
         // was.
         self.marked_cursor = None;
-        self.scrollback
-            .relay(width, std::time::Duration::from_millis(budget_ms))
+        let before = self.scrollback_len();
+        let progress = self
+            .scrollback
+            .relay(width, std::time::Duration::from_millis(budget_ms));
+        if self.scrollback_len() != before {
+            self.image_epoch += 1;
+        }
+        progress
     }
 
     /// How far the re-lay of the history has got.
@@ -3178,118 +3227,270 @@ impl Grid {
         self.scrollback.relay_progress()
     }
 
-    /// Cuts the screen's rows at `new_cols` instead of re-laying them.
-    ///
-    /// This is what `terminal.reflow = false` asks for: the rows are cut,
-    /// and the text that does not fit is gone. The rows that were cut are
-    /// **not** put into the history — a truncation is not a reflow, and the
-    /// history would then hold rows that the screen does not have.
-    fn truncate(&mut self, new_cols: usize) {
-        for row in self.primary.iter_mut() {
-            row.cut_to(new_cols);
-        }
-        for row in self.alt.iter_mut() {
-            row.cut_to(new_cols);
-        }
-    }
-
-    /// Brings back the rows that **narrowing** pushed into scrollback.
-    /// The condition is strictly defined: a row comes back only if the first
-    /// screen group (rows from 0 while `wrapped`) ends with a row marked as a
-    /// continuation **and** the first scrollback row carries the reflow mark.
-    /// The first condition says the group does not end on screen; the second says
-    /// the scrollback continues exactly that group and not something the user
-    /// scrolled down to long ago.
-    fn pull_from_scrollback(&mut self) -> usize {
+    /// The saved cursor of the shell's (primary) screen.
+    fn shell_saved_mut(&mut self) -> &mut Option<Saved> {
         if self.modes.alt_screen {
-            return 0;
+            &mut self.saved_hidden
+        } else {
+            &mut self.saved
         }
-        let mut pulled = 0;
-        while self.group_from_zero_has_continuation() {
-            let Some(mut l) = self.scrollback.front() else {
-                break;
-            };
-            if !l.from_reflow {
-                break;
-            }
-            self.scrollback.pop_front();
-            l.from_reflow = false;
-            self.primary.push(l);
-            pulled += 1;
-        }
-        pulled
     }
 
-    fn group_from_zero_has_continuation(&self) -> bool {
-        let mut i = 0;
-        while i + 1 < self.primary.len() && self.primary[i].wrapped {
-            i += 1;
+    /// Puts a row that a resize took off the shell's screen into the history.
+    fn keep_shell_row(&mut self, line: Line) {
+        if self.modes.alt_screen {
+            // `scrolled_total` anchors the pictures of the screen that is
+            // shown, and no row of the alternate screen has moved.
+            self.scrollback.push(line);
+            self.anchor_to_content();
+        } else {
+            self.push_scrollback(line);
         }
-        self.primary.get(i).is_some_and(|l| l.wrapped)
     }
 
-    /// Re-lays the screen rows at the `new_cols` width.
-    ///
-    /// It runs on **narrowing** as well, not only on widening. The reason is not a pretty look: a
-    /// row that ends with a wide character at position 5 at width 6, displayed at width 3, gives a
-    /// **half glyph**, and that is exactly the invariant
-    /// `tests/reflow.rs::a_wide_character_is_not_split_in_half_on_a_narrower_grid` asks for. The
-    /// re-lay also repairs everything else that was "hidden" in the width.
-    ///
-    /// The rows that do not fit on screen go into scrollback with the
-    /// `from_reflow` mark, so that `pull_from_scrollback` knows to bring them
-    /// back on widening.
-    fn relay(
-        &mut self,
-        new_cols: usize,
-        report: &mut ReflowReport,
-        height: usize,
-        to_scrollback: bool,
-    ) {
-        let old = std::mem::take(&mut self.primary);
-        let mut screen: Vec<Line> = Vec::with_capacity(height);
-        let mut overflow: Vec<Line> = Vec::new();
-        let mut overflowed = 0usize;
-        let mut i = 0;
-        while i < old.len() {
-            let mut group_len = 1;
-            while old[i + group_len - 1].wrapped && i + group_len < old.len() {
-                group_len += 1;
-            }
-            if group_len > 1 {
-                // Only a group that was **actually merged**; a row that already
-                // was a single row is not a "merge" and counting it would inflate
-                // the report (every empty screen row would be a "group").
-                report.merging_wrap_groups += 1;
-            }
+    /// Takes the newest row of the history back for the shell's screen.
+    fn take_back_shell_row(&mut self) -> Option<Line> {
+        let line = self.scrollback.pop_back()?;
+        if !self.modes.alt_screen {
+            self.scrolled_total = self.scrolled_total.saturating_sub(1);
+        }
+        self.viewport_top = self.viewport_top.saturating_sub(1);
+        self.unseen = self.unseen.saturating_sub(1);
+        Some(line)
+    }
 
-            let rows = relay_group(&old[i..i + group_len], new_cols);
-            // The rows of the group: each of them but the last continues in
-            // the next, and `relay_group` has said so on the row itself.
-            report.relay_rows += rows.len().saturating_sub(1);
-            for mut row in rows {
-                if screen.len() < height {
-                    screen.push(row);
-                } else if !row.is_blank_row() {
-                    row.from_reflow = true;
-                    overflow.push(row);
-                    overflowed += 1;
+    /// The newest logical line of the history, oldest row first: its last row
+    /// and every row that wraps into it.
+    fn take_back_shell_line(&mut self) -> Vec<Line> {
+        let mut rows = Vec::new();
+        while let Some(row) = self.take_back_shell_row() {
+            rows.push(row);
+            if !self.scrollback.newest_wraps() {
+                break;
+            }
+        }
+        rows.reverse();
+        rows
+    }
+
+    /// Fits the shell's screen to `cols` × `rows`, before `self.cols` and
+    /// `self.rows` change.
+    ///
+    /// A new width re-lays the logical lines, including the one that began in
+    /// the history. The blank rows below the cursor and the last text go
+    /// first; the rows that still do not fit leave from the top. A wider screen
+    /// takes back the rows a re-lay pushed out, as far as there is room. The
+    /// cursors stay on their characters.
+    ///
+    /// On a host that repaints, only the screen's own rows are re-laid, as the
+    /// host does, and nothing comes back from the history.
+    fn resize_shell_screen(&mut self, cols: usize, rows: usize, report: &mut ReflowReport) {
+        let alt = self.modes.alt_screen;
+        let widening = cols > usize::from(self.cols);
+        let rewrap = cols != usize::from(self.cols) && self.reflow_enabled;
+        let anchor = |cursor: Cursor, pending: bool| Anchor {
+            row: usize::from(cursor.row),
+            col: usize::from(cursor.col),
+            pending,
+        };
+        let live = (!alt).then(|| anchor(self.cursor, self.pending_wrap));
+        let saved = self
+            .shell_saved_mut()
+            .map(|s| anchor(s.cursor, s.pending_wrap));
+        let mut anchors = [live, saved];
+        let mut screen = std::mem::take(&mut self.primary);
+        let mut brought_back = 0;
+        let mut moved = false;
+
+        if rewrap {
+            self.scrollback.set_read_width(cols as u16);
+            if !self.host_repaints && self.scrollback.newest_wraps() {
+                let mut head = self.take_back_shell_line();
+                brought_back = head.len();
+                head.append(&mut screen);
+                screen = head;
+                for a in anchors.iter_mut().flatten() {
+                    a.row += brought_back;
                 }
             }
-            i += group_len;
-        }
-        while screen.len() < height {
-            screen.push(Line::blank(new_cols));
-        }
-        self.primary = screen;
-        if to_scrollback {
-            for mut l in overflow {
-                l.from_reflow = true;
-                self.push_scrollback(l);
+            (screen, moved) = self.rewrap(screen, cols, brought_back, &mut anchors, report);
+        } else if cols != usize::from(self.cols) {
+            for row in screen.iter_mut() {
+                row.cut_to(cols);
             }
         }
-        report.truncated_lines = overflowed;
+
+        let cursor_row = anchors[0].or(anchors[1]).map_or(0, |a| a.row);
+        let last_shown = screen
+            .iter()
+            .rposition(|l| !l.is_empty_on_screen())
+            .unwrap_or(0);
+        screen.truncate(rows.max(cursor_row.max(last_shown) + 1).min(screen.len()));
+
+        let over = screen.len().saturating_sub(rows);
+        for mut line in screen.drain(..over) {
+            line.from_reflow |= rewrap;
+            self.keep_shell_row(line);
+        }
+        for a in anchors.iter_mut().flatten() {
+            a.row = a.row.saturating_sub(over);
+        }
+        if rewrap {
+            report.truncated_lines = over;
+        }
+
+        // Rows an earlier re-lay pushed out come back into the free room.
+        let mut pulled = Vec::new();
+        let mut free = rows - screen.len();
+        while rewrap
+            && widening
+            && !self.host_repaints
+            && free > 0
+            && self.scrollback.newest_from_reflow()
+        {
+            let group = self.take_back_shell_line();
+            let mut laid = relay_group(&group, cols, 0);
+            let keep = laid.len().min(free);
+            for mut line in laid.drain(..laid.len() - keep) {
+                line.from_reflow = true;
+                self.keep_shell_row(line);
+            }
+            free -= keep;
+            pulled.push(laid);
+        }
+        let pulled: Vec<Line> = pulled.into_iter().rev().flatten().collect();
+        if !pulled.is_empty() {
+            moved = true;
+            for a in anchors.iter_mut().flatten() {
+                a.row += pulled.len();
+            }
+        }
+        if rewrap && widening {
+            report.restored_from_scrollback = brought_back + pulled.len();
+        }
+
+        let mut primary = pulled;
+        primary.append(&mut screen);
+        primary.resize_with(rows, || Line::blank(cols));
+        self.primary = primary;
+
+        let [live, saved] = anchors;
+        if let Some(a) = live {
+            self.cursor.row = a.row.min(rows - 1) as u16;
+            self.cursor.col = a.col.min(cols - 1) as u16;
+            self.pending_wrap = a.pending && a.col + 1 >= cols;
+        }
+        if let (Some(a), Some(s)) = (saved, self.shell_saved_mut()) {
+            s.cursor.row = a.row.min(rows - 1) as u16;
+            s.cursor.col = a.col.min(cols - 1) as u16;
+            s.pending_wrap = a.pending && a.col + 1 >= cols;
+        }
+        if alt {
+            self.cursor.row = self.cursor.row.min(rows as u16 - 1);
+            self.cursor.col = self.cursor.col.min(cols as u16 - 1);
+            self.pending_wrap &= usize::from(self.cursor.col) + 1 == cols;
+        } else if moved {
+            // Pictures are anchored by row: drop them rather than let one sit
+            // beside other text.
+            self.image_epoch += 1;
+        }
     }
+
+    /// Re-lays the logical lines of `old` at `cols` and moves the anchors with
+    /// their characters. The flag says whether any line changed place.
+    fn rewrap(
+        &self,
+        old: Vec<Line>,
+        cols: usize,
+        brought_back: usize,
+        anchors: &mut [Option<Anchor>; 2],
+        report: &mut ReflowReport,
+    ) -> (Vec<Line>, bool) {
+        let mut out: Vec<Line> = Vec::with_capacity(old.len());
+        let mut moved = false;
+        // An anchor is moved once: its new row can fall into a later group.
+        let mut done = [false; 2];
+        let mut i = 0;
+        while i < old.len() {
+            let mut len = 1;
+            while old[i + len - 1].wrapped && i + len < old.len() {
+                len += 1;
+            }
+            let group = &old[i..i + len];
+            if len > 1 {
+                report.merging_wrap_groups += 1;
+            }
+            // Where each anchor of this line is, in columns from its start.
+            let mut offsets = [None; 2];
+            for (n, a) in anchors.iter().enumerate() {
+                let Some(a) = a.filter(|a| !done[n] && (i..i + len).contains(&a.row)) else {
+                    continue;
+                };
+                let before: usize = old[i..a.row].iter().map(Line::full_width).sum();
+                let cell = old[a.row].cells.get(a.col);
+                let past = if a.pending {
+                    cell.map_or(1, |c| c.width().columns().max(1))
+                } else {
+                    0
+                };
+                offsets[n] = Some(before + a.col + past);
+            }
+            // Measured only for the lines that hold a cursor.
+            let reach = offsets.iter().flatten().copied().max().unwrap_or(0);
+            let text = if offsets.iter().any(Option::is_some) {
+                line_width(group)
+            } else {
+                0
+            };
+            let laid = relay_group(group, cols, if text > 0 { reach } else { 0 });
+            report.relay_rows += laid.len() - 1;
+            for (n, offset) in offsets.into_iter().enumerate() {
+                let (Some(mut offset), Some(a)) = (offset, anchors[n].as_mut()) else {
+                    continue;
+                };
+                done[n] = true;
+                if text == 0 {
+                    a.row = out.len();
+                    a.col = a.col.min(cols - 1);
+                    continue;
+                }
+                let pending = a.pending;
+                let mut index = 0;
+                while index + 1 < laid.len() {
+                    let width = laid[index].full_width();
+                    if offset < width || (pending && offset == width) {
+                        break;
+                    }
+                    offset -= width;
+                    index += 1;
+                }
+                a.row = out.len() + index;
+                a.pending = offset >= cols && self.modes.autowrap;
+                a.col = offset.min(cols - 1);
+            }
+            moved |= out.len() + brought_back != i || laid.len() != len;
+            out.extend(laid);
+            i += len;
+        }
+        (out, moved)
+    }
+}
+
+/// The columns the text of one logical line takes.
+fn line_width(rows: &[Line]) -> usize {
+    rows.iter()
+        .enumerate()
+        .map(|(n, l)| {
+            if n + 1 < rows.len() || l.wrapped {
+                l.full_width()
+            } else {
+                l.content()
+                    .iter()
+                    .map(|(c, _, _)| c.width().columns().max(1))
+                    .sum()
+            }
+        })
+        .sum()
 }
 
 /// Re-lays **one group** of rows — one logical line — at `new_cols`.
@@ -3323,7 +3524,11 @@ impl Grid {
 /// * the cluster and the link of a cell are written **after** the cell: the
 ///   cell that was copied carries the index of the **old** row's extra, and
 ///   the extra of the new row lives at the new column.
-pub(crate) fn relay_group(rows: &[Line], new_cols: usize) -> Vec<Line> {
+///
+/// A row that continues is exactly as long as what it holds, so the room a
+/// wide character left behind never turns into a space. `reach` asks for blank
+/// cells up to that column, so that a cursor past the text keeps its place.
+pub(crate) fn relay_group(rows: &[Line], new_cols: usize, reach: usize) -> Vec<Line> {
     // The `OSC 133` marks of the group, gathered onto its **first** row.
     //
     // The first row is where they were to begin with (a mark is written on
@@ -3347,7 +3552,7 @@ pub(crate) fn relay_group(rows: &[Line], new_cols: usize) -> Vec<Line> {
 
     let mut content: Vec<(Cell, Option<Box<str>>, Option<u32>)> = Vec::new();
     for (n, l) in rows.iter().enumerate() {
-        let continues = n + 1 < rows.len();
+        let continues = n + 1 < rows.len() || l.wrapped;
         content.extend(if continues {
             l.full_content()
         } else {
@@ -3355,14 +3560,21 @@ pub(crate) fn relay_group(rows: &[Line], new_cols: usize) -> Vec<Line> {
         });
     }
 
+    let width: usize = content
+        .iter()
+        .map(|(c, _, _)| c.width().columns().max(1))
+        .sum();
+    content.extend((width..reach).map(|_| (Cell::default(), None, None)));
+
     let mut out: Vec<Line> = Vec::new();
     let mut row = Line::blank(new_cols);
     let mut col = 0usize;
     for (c, cluster, link) in content {
         let w = c.width().columns().max(1);
-        if col + w > new_cols {
+        if col > 0 && col + w > new_cols {
             // It does not fit in this row: a wide character must never end in
             // the last column without a continuation.
+            row.cells.truncate(col);
             row.wrapped = true;
             out.push(row);
             row = Line::blank(new_cols);
@@ -3393,8 +3605,15 @@ pub(crate) fn relay_group(rows: &[Line], new_cols: usize) -> Vec<Line> {
         }
         col += w;
     }
-    row.wrapped = false;
+    row.wrapped = rows.last().is_some_and(|l| l.wrapped);
+    if row.wrapped && col > 0 {
+        row.cells.truncate(col);
+    }
     out.push(row);
+    let from_reflow = rows.iter().any(|l| l.from_reflow);
+    for line in &mut out {
+        line.from_reflow = from_reflow;
+    }
     if let Some(first) = out.first_mut() {
         first.marks = marks;
     }

@@ -174,3 +174,49 @@ fn a_local_tabs_folder_is_the_cwd_and_the_tooltip_says_the_path() {
         tip.text
     );
 }
+
+/// Puts the pointer in the middle of the first session tab's title and asks
+/// what the tooltip says.
+fn tab_tooltip(app: &mut TerminalApp) -> Option<String> {
+    let map = app.refresh_hits(WINDOW);
+    let index = emuterra_ui::tabs::tab_of_session(app.home_tab(), 0);
+    let band = map
+        .tabs
+        .iter()
+        .find(|s| s.hit == emuterra_ui::chrome::Hit::Tab(index))
+        .expect("the session tab has a band")
+        .band;
+    app.on_pointer_moved(band.x + band.w * 0.25, band.y + band.h * 0.5);
+    app.tooltip().map(|tip| tip.text)
+}
+
+#[test]
+fn a_cut_tab_title_is_whole_in_the_tooltip_and_a_whole_one_has_none() {
+    let mut app = an_app();
+    app.set_window_size(WINDOW);
+    app.paint_frame(WINDOW);
+    name_tabs(&mut app, &["short"]);
+    assert_eq!(tab_tooltip(&mut app), None);
+    let long = "a very long title of a session that no tab is wide enough to show in full";
+    name_tabs(&mut app, &[long]);
+    assert_eq!(tab_tooltip(&mut app).as_deref(), Some(long));
+}
+
+#[test]
+fn a_cut_pane_header_is_whole_in_the_tooltip_and_a_whole_one_has_none() {
+    let mut app = an_app();
+    app.set_window_size(WINDOW);
+    app.paint_frame(WINDOW);
+    assert!(app.split_pane(emuterra_ui::split::SplitAxis::Vertical));
+    let over = |app: &mut TerminalApp| {
+        app.refresh_hits(WINDOW);
+        let band = app.pane_headers(WINDOW)[0].band;
+        app.on_pointer_moved(band.x + band.w * 0.5, band.y + band.h * 0.5);
+        app.tooltip().map(|tip| tip.text)
+    };
+    assert_eq!(over(&mut app), None);
+    let mut app = app.with_local_shell(format!("{}.exe", "long-shell-name-".repeat(8)).into());
+    let whole = app.pane_headers(WINDOW)[0].text.clone();
+    assert!(whole.len() > 100, "{whole}");
+    assert_eq!(over(&mut app), Some(whole));
+}

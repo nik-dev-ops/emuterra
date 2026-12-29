@@ -34,55 +34,76 @@ impl TerminalApp {
             .unwrap_or_default();
         let algo = self.settings_algo();
         let remote = self.files_remote_directory();
-        let panel = match remote {
-            Some(path) if self.start_sync_worker() => crate::sync_dialog::SyncPanel::with_remote(
-                source,
-                path,
-                crate::sync_dialog::RemoteEnd::Destination,
-                algo,
-                false,
-            ),
+        let host = match remote {
+            Some(_) => self.start_sync_worker(),
+            None => None,
+        };
+        let panel = match (remote, host) {
+            (Some(path), Some(host)) => {
+                let mut panel = crate::sync_dialog::SyncPanel::with_remote(
+                    source,
+                    path,
+                    crate::sync_dialog::RemoteEnd::Destination,
+                    algo,
+                    false,
+                );
+                panel.set_host(host);
+                panel
+            }
             _ => crate::sync_dialog::SyncPanel::new(source, String::new(), algo, false),
         };
         self.sync_panel = Some(panel);
         self.open_sync_panel();
     }
 
-    /// Starts the **sync worker** — over the session's own connection.
+    /// Starts a **sync worker** over the connection of the pane whose folder
+    /// is in the panel, and answers that host's name.
     ///
-    /// `false` when the session has no remote side: the panel then compares
-    /// two folders of this machine, which is what it did before the server
-    /// could be reached.
-    ///
-    /// The worker is started **once**: a second `F9` reuses the one that is
-    /// there, because dropping a worker that is in the middle of a comparison
-    /// would make the window **wait** for the network.
-    pub(crate) fn start_sync_worker(&mut self) -> bool {
-        if self.sync_worker.is_some() {
-            return true;
-        }
+    /// `None` when that pane has no remote side: the panel then compares two
+    /// folders of this machine. Every panel gets a worker of its own, so that
+    /// none reaches the host an earlier one was opened on.
+    pub(crate) fn start_sync_worker(&mut self) -> Option<String> {
+        self.end_sync_worker();
+        let connection = self.browser_connection()?;
+        let pane = self.panes.get(self.connection_index(&connection)?)?;
         // **SCP mode** has no SFTP channel: this feature needs one, and the
         // strip says so instead of failing later with the refusal.
-        if self
-            .active_session()
-            .is_some_and(|session| session.is_scp())
-        {
+        if pane.session.is_scp() {
             self.note = tr!("status.scp-needs-sftp");
-            return false;
+            return None;
         }
-        let Some(channels) = self
-            .active_session()
-            .and_then(|session| session.sync_channels())
-        else {
-            return false;
+        let channels = pane.session.sync_channels()?;
+        let host = pane.tab.title.clone();
+        let worker = crate::sftp_worker::SyncWorker::start(
+            channels,
+            self.settings.bool_or_default("ssh.sftp_subsystem"),
+            self.settings.clone(),
+            self.settings_algo(),
+        );
+        self.sync_worker = Some((connection, worker));
+        Some(host)
+    }
+
+    /// Ends the sync worker without waiting for what it is doing.
+    pub(crate) fn end_sync_worker(&mut self) {
+        if let Some((_, worker)) = self.sync_worker.take() {
+            crate::app::window::drop_off_thread(worker);
+        }
+    }
+
+    /// The panel's worker, while the session it belongs to is still there;
+    /// otherwise the reason is said.
+    fn live_sync_worker(&mut self) -> Option<&crate::sftp_worker::SyncWorker> {
+        let Some((connection, _)) = self.sync_worker.as_ref() else {
+            self.note = tr!("sync-panel.no-remote");
+            return None;
         };
-        let subsystem = self.settings.bool_or_default("ssh.sftp_subsystem");
-        let settings = self.settings.clone();
-        let algo = self.settings_algo();
-        self.sync_worker = Some(crate::sftp_worker::SyncWorker::start(
-            channels, subsystem, settings, algo,
-        ));
-        true
+        if self.connection_index(connection).is_none() {
+            self.end_sync_worker();
+            self.note = tr!("sync-panel.session-gone");
+            return None;
+        }
+        self.sync_worker.as_ref().map(|(_, worker)| worker)
     }
 
     /// Puts the **sync panel** up.
@@ -194,11 +215,12 @@ impl TerminalApp {
     /// The answer arrives as an event, and the panel shows the plan when it
     /// does: a frame must never wait for the network.
     pub(crate) fn sync_request_compare(&mut self) {
-        let Some(worker) = self.sync_worker.as_ref() else {
-            self.note = tr!("sync-panel.no-remote");
+        if self.live_sync_worker().is_none() {
             return;
-        };
-        let Some(panel) = self.sync_panel.as_ref() else {
+        }
+        let (Some((_, worker)), Some(panel)) =
+            (self.sync_worker.as_ref(), self.sync_panel.as_ref())
+        else {
             return;
         };
         if panel.request_compare(worker) {
@@ -211,11 +233,12 @@ impl TerminalApp {
 
     /// Asks the **worker** to carry the plan out — and returns at once.
     pub(crate) fn sync_request_run(&mut self) {
-        let Some(worker) = self.sync_worker.as_ref() else {
-            self.note = tr!("sync-panel.no-remote");
+        if self.live_sync_worker().is_none() {
             return;
-        };
-        let Some(panel) = self.sync_panel.as_ref() else {
+        }
+        let (Some((_, worker)), Some(panel)) =
+            (self.sync_worker.as_ref(), self.sync_panel.as_ref())
+        else {
             return;
         };
         match panel.request_run(worker) {
@@ -233,7 +256,7 @@ impl TerminalApp {
     /// The drain is **not** a wait: the answers that have arrived are applied,
     /// and the ones that have not are waited for on the **next** frame.
     pub fn collect_sync_events(&mut self) -> bool {
-        let Some(worker) = self.sync_worker.as_mut() else {
+        let Some((_, worker)) = self.sync_worker.as_mut() else {
             return false;
         };
         let events = worker.drain();
@@ -339,8 +362,10 @@ impl TerminalApp {
     /// the reading happens on the worker's thread: a frame must never wait
     /// for the network.
     pub(crate) fn sync_request_text(&mut self, index: usize) {
-        let Some(worker) = self.sync_worker.as_ref() else {
-            self.note = tr!("sync-panel.no-remote");
+        if self.live_sync_worker().is_none() {
+            return;
+        }
+        let Some((_, worker)) = self.sync_worker.as_ref() else {
             return;
         };
         let settings = emuterra_transfer::textdiff::DiffSettings::from_settings(&self.settings);

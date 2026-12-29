@@ -23,13 +23,15 @@ A host that is neither saved nor in the SSH config exits `5`. A `user@host` or I
 
 Progress goes to standard error, the result to standard output. Each file is written to a part file and renamed at the end, so an interrupted transfer leaves the destination unchanged.
 
+If part of a source folder cannot be read, the rest is copied, the folder is named, and the command exits `6`. With `--json`, see `refused_folders`.
+
 | Flag | Meaning |
 |---|---|
 | `--verify [LEVEL]` | `off`, `length`, `remote-hash`, `local` or `full`. Without a level, `transfer.verify` applies. A mismatch keeps the destination and exits `6` |
 | `--parallel N` | Files in flight at once, for this run; replaces `transfer.parallel_files` and `transfer.max_files` |
 | `--sudo` | Write or read through sudo on the host; the password is asked on the terminal and never stored |
 | `--stdin` | Read the host password from a pipe |
-| `--json` | Output `command`, `alias`, `files` (`name`, `state`, `done`, `total`, `verification`) and `notes` |
+| `--json` | Output `command`, `alias`, `files` (`name`, `state`, `done`, `total`, `verification`), `refused_folders` and `notes` |
 
 `Ctrl+C` stops the transfer (exit `130`). Run the same command again, or `emt transfer resume`, to continue from the `.emuterra-part-<hash>` file.
 
@@ -65,7 +67,7 @@ Commands: `ls [-a] [-l]`, `cd`, `lcd`, `pwd`, `get`, `put`, `mkdir`, `touch`, `r
 |---|---|
 | `--batch FILE` | Run one command per line; stop at the first failure |
 | `--stdin` | Read the host password from a pipe |
-| `--scp` | Use SCP for this session; it cannot resume and checks the size only |
+| `--scp` | Use SCP for this session; it cannot resume and checks the size only. A transfer that stops moving for `transfer.timeout.stall_ms` fails |
 | `--sudo` | Run the SFTP server under sudo; put it before the host, not with `--scp` |
 | `--json` | JSON output; names that are not valid UTF-8 are escaped |
 
@@ -93,7 +95,7 @@ The editor is `sftp.editor`; empty means the system's default application.
 
 ### The file changed on the server
 
-If the server copy changed since you fetched it, nothing is written and you are asked to `overwrite`, `save as` (written beside the original) or discard. Any other answer discards the save.
+If the server copy changed since you fetched it, nothing is written and you are asked to `overwrite`, `save as` (written beside the original) or `discard`. With no answer, or any other one, the command ends with an error (exit `6`) and keeps your copy, naming its path. Only `discard` (or `d`) throws your change away. A copy with a change that did not reach the server is never removed, and a failed save is reported and tried again while the editor is open.
 
 ## See also
 

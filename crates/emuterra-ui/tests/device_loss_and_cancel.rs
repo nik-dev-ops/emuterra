@@ -1384,3 +1384,100 @@ fn a_stale_listing_answer_is_dropped() {
         "the stale answer is still dropped"
     );
 }
+
+/// A file system whose **removal** is held until the test lets it go, and then
+/// refused.
+struct HeldRemove {
+    started: std::sync::mpsc::Sender<()>,
+    release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl emuterra_ui::local_files::LocalFs for HeldRemove {
+    fn remove(&self, _path: &std::path::Path) -> std::io::Result<()> {
+        let _ = self.started.send(());
+        let _ = self
+            .release
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5));
+        Err(std::io::Error::other("the share refused it"))
+    }
+}
+
+/// **Deleting a local folder does not block the UI thread**, and a failure is
+/// said whole.
+#[test]
+fn deleting_a_local_folder_does_not_block_the_ui_thread() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    std::fs::create_dir(dir.path().join("album")).expect("the folder");
+
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let mut app = an_app().with_local_fs(std::sync::Arc::new(HeldRemove {
+        started: started_tx,
+        release: std::sync::Mutex::new(release_rx),
+    }));
+    app.open_files_tab();
+    {
+        let tab = app.files_tab_mut().expect("the tab");
+        tab.local_path = dir.path().to_path_buf();
+        tab.local
+            .set_entries(vec![emuterra_ui::file_pane::Entry::dir("album")]);
+        tab.local.move_cursor(0);
+        tab.focus = emuterra_ui::transfer_queue::PaneSide::Local;
+    }
+    app.files_delete();
+    assert!(app.file_ops_is_open(), "the delete panel is up");
+
+    let begun = Instant::now();
+    app.file_ops_button(emuterra_ui::file_ops_dialog::DELETE, &[]);
+    assert!(
+        begun.elapsed() < Duration::from_millis(500),
+        "the press waited for the removal: {:?}",
+        begun.elapsed()
+    );
+    started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the worker began the removal");
+    release_tx.send(()).expect("the worker waits");
+
+    let path = dir.path().join("album").display().to_string();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !app.note().contains("the share refused it") {
+        app.tick();
+        assert!(Instant::now() < deadline, "no answer: {}", app.note());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(app.note().contains(&path), "{}", app.note());
+}
+
+/// Removing a link removes the link and leaves its target.
+#[test]
+fn removing_a_link_leaves_its_target() {
+    use emuterra_ui::local_files::{LocalFs, RealFs};
+
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let target = dir.path().join("target");
+    std::fs::create_dir(&target).expect("the target");
+    std::fs::write(target.join("kept.txt"), b"x").expect("a file");
+    let link = dir.path().join("link");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, &link).expect("a link");
+    #[cfg(windows)]
+    {
+        // A junction needs no privilege, unlike a symbolic link.
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&target)
+            .output()
+            .expect("mklink");
+        assert!(made.status.success(), "{made:?}");
+    }
+    RealFs.remove(&link).expect("the link goes");
+    assert!(
+        std::fs::symlink_metadata(&link).is_err(),
+        "the link is gone"
+    );
+    assert!(target.join("kept.txt").exists(), "the target stays");
+}

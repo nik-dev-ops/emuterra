@@ -79,6 +79,12 @@ pub trait HopProvider: Send + Sync {
     /// hop — **made together**.
     fn hop(&self, hop: &ResolvedHost) -> Hop;
 
+    /// Whether this hop is offered the legacy algorithms. `is_target` marks the
+    /// last one, the host the chain is for.
+    fn legacy_algorithms(&self, _hop: &ResolvedHost, _is_target: bool) -> bool {
+        false
+    }
+
     /// Whether a hop's missing identity file is fatal.
     ///
     /// The same decision as

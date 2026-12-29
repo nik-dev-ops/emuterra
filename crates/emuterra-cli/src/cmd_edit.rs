@@ -6,7 +6,8 @@
 //!
 //! ## The rules it keeps
 //!
-//! * **The private copy is removed** when the edit ends.
+//! * **The private copy is removed** when the edit ends, unless it holds a
+//!   change that did not reach the server: then it is kept and named.
 //! * **A remote change is never overwritten silently**: when the server's
 //!   file changed since the download, the command asks — *overwrite*, *save
 //!   as …* or *discard*.
@@ -190,7 +191,7 @@ fn execute(
         ))
     })?;
 
-    let mut session = EditSession::begin(&mut remote, &host_path.path, &root)
+    let session = EditSession::begin(&mut remote, &host_path.path, &root)
         .map_err(|error| Fault::Edit(format!("✗ {error}\n")))?;
 
     let mut opener = ProcessOpener::new();
@@ -202,80 +203,17 @@ fn execute(
     let mut stderr = String::new();
     let mut uploaded = 0u64;
 
-    // The **loop**: the copy is looked at every `sftp.edit_poll_ms`, and a
-    // save is uploaded at once.
-    let work = (|| -> Result<(), Fault> {
-        loop {
-            if process.finished() {
-                break;
-            }
-            std::thread::sleep(poll);
-            let outcome = session
-                .save(&mut remote)
-                .map_err(|error| Fault::Edit(format!("✗ {}\n", fault_sentence(&error))))?;
-            match outcome {
-                SaveOutcome::Uploaded => {
-                    uploaded += 1;
-                    stderr.push_str(&format!("  · {}\n", i18n::t("command.edit.save-uploaded")));
-                }
-                SaveOutcome::Nothing => {}
-                SaveOutcome::Conflict { .. } => {
-                    let choice = ask_conflict(&mut stderr)?;
-                    answer(
-                        &mut session,
-                        &mut remote,
-                        choice,
-                        &mut stdout,
-                        &mut stderr,
-                        &mut uploaded,
-                    )?;
-                }
-                SaveOutcome::SavedAs { path } => {
-                    stdout.push_str(&format!(
-                        "{}\n",
-                        i18n::t_with("command.edit.saved-as", &[("path", &path)])
-                    ));
-                }
-                SaveOutcome::Discarded => {}
-            }
-        }
-
-        // The **last** save — the one the editor made as it ended.
-        let outcome = session
-            .save(&mut remote)
-            .map_err(|error| Fault::Edit(format!("✗ {}\n", fault_sentence(&error))))?;
-        match outcome {
-            SaveOutcome::Uploaded => {
-                uploaded += 1;
-                stderr.push_str(&format!("  · {}\n", i18n::t("command.edit.save-uploaded")));
-            }
-            SaveOutcome::Conflict { .. } => {
-                let choice = ask_conflict(&mut stderr)?;
-                answer(
-                    &mut session,
-                    &mut remote,
-                    choice,
-                    &mut stdout,
-                    &mut stderr,
-                    &mut uploaded,
-                )?;
-            }
-            SaveOutcome::SavedAs { path } => {
-                stdout.push_str(&format!(
-                    "{}\n",
-                    i18n::t_with("command.edit.saved-as", &[("path", &path)])
-                ));
-            }
-            SaveOutcome::Nothing | SaveOutcome::Discarded => {}
-        }
-        Ok(())
-    })();
-
-    // The **private copy** goes away with the edit — and it goes away even
-    // when the edit failed: a copy of a server's file is not left behind.
-    let cleaned = session.finish();
-    work?;
-    cleaned.map_err(|error| Fault::Edit(format!("✗ {}\n", fault_sentence(&error))))?;
+    run_edit(
+        session,
+        &mut remote,
+        process.as_mut(),
+        poll,
+        &mut ask_conflict,
+        &mut |line| eprintln!("{line}"),
+        &mut stdout,
+        &mut stderr,
+        &mut uploaded,
+    )?;
 
     if uploaded == 0 {
         stdout.push_str(&format!("{}\n", i18n::t("command.edit.not-changed")));
@@ -298,6 +236,107 @@ fn execute(
         stderr,
         code: EXIT_OK,
     })
+}
+
+/// The edit, from the open editor to the removal of the private copy.
+#[allow(clippy::too_many_arguments, reason = "the seams a test replaces")]
+fn run_edit(
+    mut session: EditSession,
+    remote: &mut dyn EditRemote,
+    process: &mut dyn EditProcess,
+    poll: Duration,
+    ask: &mut dyn FnMut(&mut String) -> Result<ConflictChoice, Fault>,
+    report: &mut dyn FnMut(&str),
+    stdout: &mut String,
+    stderr: &mut String,
+    uploaded: &mut u64,
+) -> Result<(), Fault> {
+    let copy = session.path().display().to_string();
+    // The failures of a save that have been told, so each is told once.
+    let mut told = String::new();
+    // The **loop**: the copy is looked at every `sftp.edit_poll_ms`, and a
+    // save is uploaded at once.
+    let work = (|| -> Result<(), Fault> {
+        loop {
+            if process.finished() {
+                break;
+            }
+            std::thread::sleep(poll);
+            let outcome = match session.save(remote) {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    // The editor is still open: the save is tried again.
+                    let line = i18n::t_with(
+                        "edit.save-failed",
+                        &[("reason", &fault_sentence(&error)), ("path", &copy)],
+                    );
+                    if line != told {
+                        report(&line);
+                        told = line;
+                    }
+                    continue;
+                }
+            };
+            told.clear();
+            match outcome {
+                SaveOutcome::Uploaded => {
+                    *uploaded += 1;
+                    stderr.push_str(&format!("  · {}\n", i18n::t("command.edit.save-uploaded")));
+                }
+                SaveOutcome::Nothing => {}
+                SaveOutcome::Conflict { .. } => {
+                    let choice = ask(stderr)?;
+                    answer(&mut session, remote, choice, stdout, stderr, uploaded)?;
+                }
+                SaveOutcome::SavedAs { path } => {
+                    stdout.push_str(&format!(
+                        "{}\n",
+                        i18n::t_with("command.edit.saved-as", &[("path", &path)])
+                    ));
+                }
+                SaveOutcome::Discarded => {}
+            }
+        }
+
+        // The **last** save — the one the editor made as it ended.
+        let outcome = session
+            .save(remote)
+            .map_err(|error| Fault::Edit(format!("✗ {}\n", fault_sentence(&error))))?;
+        match outcome {
+            SaveOutcome::Uploaded => {
+                *uploaded += 1;
+                stderr.push_str(&format!("  · {}\n", i18n::t("command.edit.save-uploaded")));
+            }
+            SaveOutcome::Conflict { .. } => {
+                let choice = ask(stderr)?;
+                answer(&mut session, remote, choice, stdout, stderr, uploaded)?;
+            }
+            SaveOutcome::SavedAs { path } => {
+                stdout.push_str(&format!(
+                    "{}\n",
+                    i18n::t_with("command.edit.saved-as", &[("path", &path)])
+                ));
+            }
+            SaveOutcome::Nothing | SaveOutcome::Discarded => {}
+        }
+        Ok(())
+    })();
+
+    // The private copy goes away with the edit, unless it holds a change the
+    // server does not have: then it is the only one, and it stays.
+    if !matches!(session.has_save(), Ok(false)) {
+        let reason = match work {
+            Err(fault) => fault.into_parts().1,
+            Ok(()) => String::new(),
+        };
+        return Err(Fault::Edit(format!(
+            "{reason}✗ {}\n",
+            i18n::t_with("edit.copy-kept", &[("path", &copy)])
+        )));
+    }
+    let cleaned = session.finish();
+    work?;
+    cleaned.map_err(|error| Fault::Edit(format!("✗ {}\n", fault_sentence(&error))))
 }
 
 /// The **answer** to the conflict — and what it did.
@@ -344,51 +383,53 @@ fn answer(
 ///
 /// *overwrite*, *save as …* and *discard*.
 fn ask_conflict(stderr: &mut String) -> Result<ConflictChoice, Fault> {
+    read_conflict(&mut std::io::stdin().lock(), stderr)
+}
+
+/// The answer to the conflict question, read from `input`.
+fn read_conflict(input: &mut dyn BufRead, stderr: &mut String) -> Result<ConflictChoice, Fault> {
     stderr.push_str(&format!(
         "{}\n  {}? ",
         i18n::t("command.edit.conflict-question"),
         i18n::t("command.edit.conflict-choices")
     ));
     let mut line = String::new();
-    let read = std::io::stdin()
-        .lock()
-        .read_line(&mut line)
-        .map_err(|error| {
-            Fault::General(format!(
-                "✗ {}\n",
-                i18n::t_with(
-                    "command.edit.answer-not-read",
-                    &[("error", &error.to_string())]
-                )
-            ))
-        })?;
+    let read = input.read_line(&mut line).map_err(|error| {
+        Fault::General(format!(
+            "✗ {}\n",
+            i18n::t_with(
+                "command.edit.answer-not-read",
+                &[("error", &error.to_string())]
+            )
+        ))
+    })?;
+    // Nothing is written and nothing is thrown away without an answer: the
+    // fault ends the command, which keeps the copy.
+    let unanswered = || Fault::Edit(format!("✗ {}\n", i18n::t("command.edit.no-answer")));
     if read == 0 {
-        // No answer: nothing is written.
-        return Ok(ConflictChoice::Discard);
+        return Err(unanswered());
     }
     match line.trim().to_ascii_lowercase().as_str() {
         "overwrite" | "o" => Ok(ConflictChoice::Overwrite),
         "save as" | "save-as" | "s" => {
             stderr.push_str(&format!("{} ", i18n::t("command.edit.new-name")));
             let mut name = String::new();
-            let read = std::io::stdin()
-                .lock()
-                .read_line(&mut name)
-                .map_err(|error| {
-                    Fault::General(format!(
-                        "✗ {}\n",
-                        i18n::t_with(
-                            "command.edit.answer-not-read",
-                            &[("error", &error.to_string())]
-                        )
-                    ))
-                })?;
-            if read == 0 {
-                return Ok(ConflictChoice::Discard);
+            let read = input.read_line(&mut name).map_err(|error| {
+                Fault::General(format!(
+                    "✗ {}\n",
+                    i18n::t_with(
+                        "command.edit.answer-not-read",
+                        &[("error", &error.to_string())]
+                    )
+                ))
+            })?;
+            if read == 0 || name.trim().is_empty() {
+                return Err(unanswered());
             }
             Ok(ConflictChoice::SaveAs(name.trim().to_string()))
         }
-        _ => Ok(ConflictChoice::Discard),
+        "discard" | "d" => Ok(ConflictChoice::Discard),
+        _ => Err(unanswered()),
     }
 }
 
@@ -522,5 +563,124 @@ fn describe(event: &cmd_transfer::TransferProgress, tracker: &mut progress::Rate
             }
         }
         cmd_transfer::TransferProgress::Note(note) => note.trim_end().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use emuterra_core::edit::FileStamp;
+    use std::path::PathBuf;
+
+    /// A remote that holds one file and refuses the first `refused` uploads.
+    struct Remote {
+        file: PathBuf,
+        refused: u32,
+    }
+
+    impl EditRemote for Remote {
+        fn stat(&mut self, _: &str) -> Result<FileStamp, EditFault> {
+            FileStamp::of(&self.file)
+        }
+        fn download(&mut self, _: &str, local: &Path) -> Result<(), EditFault> {
+            std::fs::copy(&self.file, local).expect("copy");
+            Ok(())
+        }
+        fn upload(&mut self, local: &Path, _: &str) -> Result<(), EditFault> {
+            if self.refused > 0 {
+                self.refused -= 1;
+                return Err(EditFault::Remote {
+                    detail: "network down".to_string(),
+                });
+            }
+            std::fs::copy(local, &self.file).expect("copy");
+            Ok(())
+        }
+    }
+
+    /// An editor that saves on its first look and ends after `looks` of them.
+    struct Editor {
+        copy: PathBuf,
+        looks: u32,
+    }
+
+    impl EditProcess for Editor {
+        fn finished(&mut self) -> bool {
+            if self.looks == 0 {
+                return true;
+            }
+            self.looks -= 1;
+            std::fs::write(&self.copy, b"first\nchanged\n").expect("save");
+            false
+        }
+    }
+
+    /// Runs one edit; `(result, the copy, the file on the server, the reports)`.
+    fn edit(refused: u32, looks: u32) -> (Result<(), Fault>, bool, PathBuf, String, Vec<String>) {
+        let temp = tempfile::tempdir().expect("temp");
+        let file = temp.path().join("a.txt");
+        std::fs::write(&file, b"first\n").expect("file");
+        let mut remote = Remote { file, refused };
+        let session =
+            EditSession::begin(&mut remote, "/a.txt", &temp.path().join("cache")).expect("begin");
+        let copy = session.path().to_path_buf();
+        std::fs::write(&copy, b"first\nchanged\n").expect("save");
+        let mut editor = Editor {
+            copy: copy.clone(),
+            looks,
+        };
+        let mut reports = Vec::new();
+        let (mut stdout, mut stderr, mut uploaded) = (String::new(), String::new(), 0);
+        let result = run_edit(
+            session,
+            &mut remote,
+            &mut editor,
+            Duration::ZERO,
+            &mut |_| Ok(ConflictChoice::Discard),
+            &mut |line| reports.push(line.to_string()),
+            &mut stdout,
+            &mut stderr,
+            &mut uploaded,
+        );
+        let server = std::fs::read_to_string(&remote.file).expect("read");
+        (result, copy.exists(), copy, server, reports)
+    }
+
+    #[test]
+    fn a_failed_last_save_keeps_the_copy_and_names_it() {
+        let (result, kept, copy, _, _) = edit(u32::MAX, 0);
+        assert!(kept, "the unsaved copy is gone");
+        let (code, message) = result.expect_err("a fault").into_parts();
+        assert_eq!(code, EXIT_TRANSFER_FAILED);
+        assert!(
+            message.contains(&copy.display().to_string()),
+            "the message does not name the copy: {message}"
+        );
+    }
+
+    #[test]
+    fn a_failed_save_with_the_editor_open_is_reported_and_tried_again() {
+        let (result, kept, copy, server, reports) = edit(1, 3);
+        assert!(result.is_ok(), "{:?}", result.map_err(Fault::into_parts));
+        assert_eq!(server, "first\nchanged\n");
+        assert!(!kept, "a saved copy is removed");
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        assert!(
+            reports[0].contains(&copy.display().to_string()),
+            "{reports:?}"
+        );
+    }
+
+    /// Only the word *discard* throws the person's change away: no answer at
+    /// all, or one that is none of the choices, is a fault, and a fault keeps
+    /// the copy.
+    #[test]
+    fn an_unanswered_conflict_does_not_discard() {
+        for input in ["", "\n", "owerwrite\n", "save as\n"] {
+            let answer = read_conflict(&mut input.as_bytes(), &mut String::new());
+            assert!(answer.is_err(), "{input:?} was taken as an answer");
+        }
+        let answer = read_conflict(&mut "discard\n".as_bytes(), &mut String::new());
+        assert!(matches!(answer, Ok(ConflictChoice::Discard)));
     }
 }

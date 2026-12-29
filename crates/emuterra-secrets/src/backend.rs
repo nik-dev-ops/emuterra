@@ -652,7 +652,21 @@ impl VaultStore {
         let vault = guard.as_mut().ok_or_else(|| locked(&self.path))?;
         // A real use of the vault restarts the idle clock.
         self.idle.touch();
-        operation(vault)
+        // Another process may have written the file since it was read.
+        let result = match vault.is_current() {
+            Ok(true) => operation(vault),
+            Ok(false) => vault
+                .reload()
+                .map_err(vault_error)
+                .and_then(|()| operation(vault)),
+            Err(e) => Err(vault_error(e)),
+        };
+        // A key that no longer opens the file is of no further use: lock, so
+        // the next use asks for the master password.
+        if vault.key_refused() {
+            *guard = None;
+        }
+        result
     }
 
     /// The slot, as a guard.
@@ -740,16 +754,14 @@ impl SecretStore for VaultStore {
 
     fn set(&self, key: &SecretKey, secret: &Secret) -> Result<(), SecretError> {
         self.with_vault(|vault| {
-            vault.set(key, secret).map_err(vault_error)?;
-            vault.save().map_err(vault_error)
+            vault
+                .commit(|vault| vault.set(key, secret))
+                .map_err(vault_error)
         })
     }
 
     fn delete(&self, key: &SecretKey) -> Result<(), SecretError> {
-        self.with_vault(|vault| {
-            vault.delete(key).map_err(vault_error)?;
-            vault.save().map_err(vault_error)
-        })
+        self.with_vault(|vault| vault.commit(|vault| vault.delete(key)).map_err(vault_error))
     }
 
     fn lock(&self) -> Result<(), SecretError> {

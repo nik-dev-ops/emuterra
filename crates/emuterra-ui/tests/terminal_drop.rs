@@ -685,3 +685,22 @@ fn a_reported_host_is_accepted_when_it_is_the_sessions_own() {
         );
     }
 }
+
+/// Each dragged path is looked at once, however often the preview is asked
+/// for while the drag stays.
+#[test]
+fn a_drag_reads_each_path_once() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (mut app, _) = an_app(true, None);
+    app.open_files_tab();
+    for name in ["a", "b", "c"] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, b"x").expect("a file");
+        app.drag_hover(path);
+    }
+    for _ in 0..5 {
+        let _ = app.drop_preview(DropRegion::FilesRemote(None));
+    }
+    app.refresh_drop_preview_at(None);
+    assert_eq!(app.dragged_kinds_read(), 3);
+}

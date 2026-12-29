@@ -64,9 +64,9 @@ emt bookmark rm web-1
 
 ## Save a connection you typed
 
-When you type `ssh deploy@web-1` in Quick connect, or an interactive `ssh` command in a local shell, Emuterra offers to save it. In a local shell the offer appears after the remote prompt. Choose:
+When you connect from the sidebar search box to a target that is not saved (`deploy@web-1`, or `ssh deploy@web-1 -p 2222` as in a shell), or type an interactive `ssh` command in a local shell, Emuterra offers to save it. From the box the offer appears once the session opens; in a local shell, after the remote prompt. Choose:
 
-- **Save**: opens an editable form with host, user, port, identity file and `-J`/`ProxyJump` filled in;
+- **Save**: opens an editable form with host, user, port, identity file and `-J`/`ProxyJump` filled in. **Save** there stores the host and connects nothing; a tab opened from the search box takes the saved name;
 - **Not now**: dismisses it;
 - **Never for this host**: stops future offers.
 

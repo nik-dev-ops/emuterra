@@ -632,8 +632,8 @@ fn plate_of(out: &Chrome, band: &Band) -> Option<Band> {
 }
 
 /// One value column: the number field, the select, the secret, the inline action
-/// buttons and the tag chips all start at the text fields' x, and the controls end at
-/// the column's right edge.
+/// buttons and the tag chips all start at the text fields' x. The controls end at
+/// the column's right edge, except the number field, which is short.
 #[test]
 fn every_control_kind_stands_in_one_value_column() {
     let fx = Fixture::new();
@@ -661,7 +661,14 @@ fn every_control_kind_stands_in_one_value_column() {
                 (plate.x - column_x).abs() < 0.6,
                 "{w}x{h}: row {i} at {plate:?}, column {column_x}"
             );
-            if i != 12 {
+            if matches!(&modal.rows[i], emuterra_ui::modal::ModalRow::Input { key, .. } if key.ends_with("port"))
+            {
+                // A number keeps the short field.
+                assert!(
+                    (plate.w - 96.0 * fx.cfg.scale).abs() < 0.6,
+                    "{w}x{h}: row {i} {plate:?} is not a number's field"
+                );
+            } else if i != 12 {
                 assert!(
                     (plate.x + plate.w - right).abs() < 0.6,
                     "{w}x{h}: row {i} {plate:?} right {right}"

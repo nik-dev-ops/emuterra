@@ -738,3 +738,48 @@ fn an_ordinary_frame_is_a_full_frame() {
         "an ordinary frame must redraw the whole grid"
     );
 }
+
+/// Every session a paste reaches must have asked for bracketed paste, or each
+/// line of it could run as it arrives.
+#[test]
+fn a_multiline_paste_asks_when_any_target_is_not_bracketed() {
+    let mut fixture = fixture_with_modes([true, false, true], true);
+    assert!(fixture.app.focus_pane(0));
+
+    fixture.app.paste_text("one\ntwo".to_string());
+
+    assert!(
+        fixture.app.paste_dialog_is_open(),
+        "the paste was not asked about"
+    );
+    for recorder in &fixture.recorders {
+        assert!(recorder.0.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_multiline_paste_into_bracketed_targets_only_does_not_ask() {
+    let mut fixture = fixture_with_modes([true; 3], true);
+
+    fixture.app.paste_text("one\ntwo".to_string());
+
+    assert!(!fixture.app.paste_dialog_is_open());
+    for recorder in &fixture.recorders {
+        assert!(!recorder.0.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_multiline_paste_asks_when_bracketing_is_switched_off() {
+    let mut fixture = fixture_with_modes([true; 3], false);
+    let mut config = emuterra_ui::paste_dialog::PasteConfig::from_settings(&Settings::default());
+    config.bracketed = false;
+    fixture.app = fixture.app.with_paste_config(config);
+
+    fixture.app.paste_text("one\ntwo".to_string());
+
+    assert!(
+        fixture.app.paste_dialog_is_open(),
+        "the paste was not asked about"
+    );
+}

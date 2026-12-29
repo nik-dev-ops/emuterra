@@ -115,7 +115,7 @@ fn round_trip_of_a_big_file_and_an_empty_one() {
 }
 
 #[test]
-fn a_cut_upload_leaves_only_the_part_file() {
+fn a_cut_upload_leaves_nothing_behind() {
     let f = fixture("cut");
     let local = f.root.parent().unwrap().join("local");
     std::fs::create_dir_all(&local).unwrap();
@@ -128,9 +128,7 @@ fn a_cut_upload_leaves_only_the_part_file() {
         .unwrap_err();
     assert!(matches!(err, SftpFault::Other(_)), "{err:?}");
     assert!(!remote.exists(), "the final name must not exist");
-    let left = names(&f.root);
-    assert_eq!(left.len(), 1, "{left:?}");
-    assert!(left[0].starts_with("cut.bin.emuterra-part-"), "{left:?}");
+    assert!(names(&f.root).is_empty(), "{:?}", names(&f.root));
 }
 
 #[test]
@@ -186,7 +184,7 @@ fn resume_is_refused_in_words() {
 }
 
 #[test]
-fn a_cancelled_upload_leaves_only_the_part_file_and_a_cancelled_download_leaves_nothing() {
+fn a_cancelled_transfer_leaves_nothing_behind_either_way() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     let f = fixture("cancel");
@@ -202,9 +200,7 @@ fn a_cancelled_upload_leaves_only_the_part_file_and_a_cancelled_download_leaves_
         .unwrap_err();
     assert!(err.sentence().contains("cancelled"), "{err:?}");
     assert!(!remote.exists(), "the final name must not exist");
-    let left = names(&f.root);
-    assert_eq!(left.len(), 1, "{left:?}");
-    assert!(left[0].starts_with("c.bin.emuterra-part-"), "{left:?}");
+    assert!(names(&f.root).is_empty(), "{:?}", names(&f.root));
 
     // A download: put the file there first (flag down), then cancel.
     flag.store(false, Ordering::Relaxed);

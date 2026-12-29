@@ -130,6 +130,16 @@ impl TerminalApp {
             self.fill_export_passwords(&mut set, &source);
         }
         let path = std::path::PathBuf::from(&dialog.path);
+        // A file that is already there is replaced only after the panel asked.
+        if path.exists() && dialog.replace.as_deref() != Some(dialog.path.as_str()) {
+            if let Some(shown) = self.export_dialog.as_mut() {
+                shown.replace = Some(dialog.path.clone());
+                shown.note = None;
+                let modal = shown.modal();
+                self.replace_modal(modal);
+            }
+            return;
+        }
         match self.write_export(format, &set, &dialog, &path) {
             Ok(()) => {
                 let summary =

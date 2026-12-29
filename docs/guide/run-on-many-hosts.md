@@ -7,7 +7,7 @@ Run one command on many hosts at once and compare the results, from the window o
 1. Open **Tools → Run on many hosts…** or press `Ctrl+Shift+X` (`ui.parallel_key`).
 2. Fill in the form.
 3. Check the preview, which lists each host and the exact command it will get.
-4. Press **Run**. More than `parallel.confirm_above` hosts (default 10; `0` asks every time) need a second **Run**.
+4. Press **Run**. More than `parallel.confirm_above` hosts (default 10; `0` asks every time) need a second **Run**. If the hosts or the command change in between, you are asked again.
 
 | Field | Meaning | Default |
 |---|---|---|
@@ -40,9 +40,11 @@ Values are inserted verbatim, without quoting.
 | **Stream** | one block per host under `host$` |
 | **Unified** | every line prefixed with its host |
 
+If you close the panel while a run is going on, the run goes on. A notice says how many hosts succeeded and how many did not, and **Run on many hosts…** shows the run again.
+
 **Cancel run** stops a running command. To rerun every host that did not succeed, press **Retry the failed rows**.
 
-A run never prompts. A host with an untrusted key or no saved password fails its row with the reason. A host with a `ProxyJump` is reached through it; a failed hop is named in the row.
+A run never asks for a host's password or key passphrase, or whether to trust a host key. It can ask for the vault's master password, over the panel. A host with an untrusted key or no saved password fails its row with the reason. A host with a `ProxyJump` is reached through it; a failed hop is named in the row.
 
 ## Run from the command line
 

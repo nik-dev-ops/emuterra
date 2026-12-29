@@ -403,3 +403,124 @@ fn the_help_page_has_a_title_and_a_search_icon() {
         icon.x + icon.w
     );
 }
+
+/// The search fields of the Help page and of the table pages are the shared
+/// field, keep a gap to what follows, and the foot link is a whole button.
+#[test]
+fn the_page_search_fields_are_framed_and_the_about_link_is_a_button() {
+    use emuterra_ui::look::FormTokens;
+    for theme in emuterra_session::themes::names() {
+        for scale in [1.0f32, 1.5, 2.0] {
+            let mut settings = Settings::default();
+            settings.set("ui.theme", theme).expect("a theme");
+            let cfg = ChromeConfig::from_settings_with_scale(&settings, scale);
+            let tokens = FormTokens::from(&cfg);
+            let size = ((1200.0 * scale) as u32, (800.0 * scale) as u32);
+            let l = chrome::layout(size, &cfg);
+            let font = a_font();
+            let m = chrome::Measurer::new(&font, cfg.font_px);
+            let page = emuterra_ui::help_page::HelpPage::new();
+            let view = page.view(emuterra_ui::help_page::binding_rows(&bindings()));
+            let layout = chrome::help_page_layout(l.terminal, &cfg, &m, &view);
+            assert!(
+                layout.rows.y >= layout.search.y + layout.search.h + tokens.button_gap - 0.1,
+                "{theme} at {scale}: the rows touch the search field"
+            );
+            assert!(
+                (layout.about.h - tokens.button_h).abs() < 0.1,
+                "{theme} at {scale}: the About link is {} px high",
+                layout.about.h
+            );
+            let state = a_state(&view, &layout);
+            let map = chrome::hit_map(&font, &l, &cfg, &state, 0.0);
+            let painted = chrome::paint(
+                &font,
+                &mut emuterra_ui::icons::no_icons(),
+                &l,
+                &cfg,
+                &state,
+                &map,
+            );
+            let framed = |rects: &[emuterra_termgpu::pipeline::Rect], y: f32| {
+                rects.iter().any(|r| {
+                    r.color == tokens.field_fill
+                        && r.border == tokens.hairline
+                        && (r.y - y).abs() < 0.1
+                })
+            };
+            assert!(
+                framed(&painted.rects, layout.search_well.y),
+                "{theme} at {scale}: the Help search has no field frame"
+            );
+        }
+    }
+}
+
+/// *About this build* shows a long label or value whole, on as many lines as
+/// it takes.
+#[test]
+fn long_build_facts_wrap_whole() {
+    use emuterra_ui::help::{AboutFact, AboutSection};
+    let path =
+        "/home/a-person-with-a-long-name/.config/emuterra/profiles/the-second-one/settings.toml";
+    for scale in [1.0f32, 1.5, 2.0] {
+        let cfg = ChromeConfig::from_settings_with_scale(&Settings::default(), scale);
+        let size = ((900.0 * scale) as u32, (700.0 * scale) as u32);
+        let l = chrome::layout(size, &cfg);
+        let font = a_font();
+        let m = chrome::Measurer::new(&font, cfg.font_px);
+        let mut page = emuterra_ui::help_page::HelpPage::new();
+        page.set_about(vec![
+            AboutFact {
+                section: AboutSection::Build,
+                label: "Settings file".into(),
+                value: path.into(),
+            },
+            AboutFact {
+                section: AboutSection::Build,
+                label: "Logs".into(),
+                value: "short".into(),
+            },
+        ]);
+        page.set_about_open(true);
+        let view = page.view(Vec::new());
+        let layout = chrome::help_page_layout(l.terminal, &cfg, &m, &view);
+        let state = a_state(&view, &layout);
+        let map = chrome::hit_map(&font, &l, &cfg, &state, 0.0);
+        let painted = chrome::paint(
+            &font,
+            &mut emuterra_ui::icons::no_icons(),
+            &l,
+            &cfg,
+            &state,
+            &map,
+        );
+        let inside: Vec<_> = painted
+            .labels
+            .iter()
+            .filter(|t| t.x >= layout.rows.x && t.y >= layout.rows.y && t.y < layout.about.y)
+            .collect();
+        let all: String = inside.iter().map(|t| t.text.as_str()).collect();
+        assert!(all.contains(path), "at {scale}: the path is cut: {all}");
+        for t in &inside {
+            assert!(
+                t.x + m.width(&t.text) <= layout.rows.x + layout.rows.w + 0.5,
+                "at {scale}: {:?} runs off the page",
+                t.text
+            );
+        }
+        let logs = inside
+            .iter()
+            .find(|t| t.text == "Logs")
+            .expect("the next fact");
+        let last = inside
+            .iter()
+            .filter(|t| path.ends_with(t.text.as_str()))
+            .map(|t| t.y)
+            .fold(0.0, f32::max);
+        assert!(
+            logs.y > last,
+            "at {scale}: the next fact lies over the path"
+        );
+    }
+}

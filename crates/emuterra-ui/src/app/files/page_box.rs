@@ -367,7 +367,14 @@ impl TerminalApp {
             return;
         };
         if double {
-            let Some(fit) = layout.queue_fit.get(index).copied() else {
+            let Some(page) = self.files_page_chrome() else {
+                return;
+            };
+            let m = chrome::Measurer::new(&self.faces.ui, self.chrome.font_px);
+            let Some(fit) = chrome::files_queue_fit(&self.chrome, &m, &page)
+                .get(index)
+                .copied()
+            else {
                 return;
             };
             self.files_queue_column_set(&layout, index, fit.ceil());

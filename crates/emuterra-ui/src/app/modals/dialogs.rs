@@ -255,6 +255,14 @@ impl TerminalApp {
     /// A close that was not an answer (the toolbar button that toggles a panel closed)
     /// must not tell a waiting worker that its question was refused.
     pub fn close_modal(&mut self) {
+        // A question shown over a panel: the panel comes back as it was.
+        if self.restore_parked_panel() {
+            return;
+        }
+        // A tunnel's port or restart question goes back to the filled form.
+        if self.return_to_tunnel_form() {
+            return;
+        }
         self.dialog_panel_closed();
         if matches!(
             self.modal_purpose(),
@@ -391,16 +399,23 @@ impl TerminalApp {
         self.sync_panel = None;
         self.preset_save = None;
         self.preset_new = None;
+        // A run that is going on keeps its state, to be shown again.
+        if self.parallel_worker.is_some() {
+            self.kept_parallel = self.parallel.take().or(self.kept_parallel.take());
+        }
         self.parallel = None;
         self.tunnel_form = None;
         self.tunnel_edit = None;
         self.tunnel_question = None;
         self.tree_prompt = None;
         self.connect_editing = None;
-        // The **rotation's state** goes with the panel, and its **worker**
-        // does not: the worker outlives the panel (the rotation goes on), and
-        // a rotation whose panel is gone has no state to answer for it.
-        self.rotation = None;
+        // A rotation that is going on keeps its state, to be shown again; a
+        // finished one has been read and goes with the panel.
+        if let Some(state) = self.rotation.take() {
+            if self.rotation_worker.is_some() && !state.finished() {
+                self.kept_rotation = Some(state);
+            }
+        }
         self.modal = None;
         self.modal_scroll = 0;
         // The **container** goes with the panel: the next panel opens in the
@@ -1470,6 +1485,13 @@ impl TerminalApp {
     /// chord `ui.parallel_key` call, so the three cannot open different
     /// panels.
     pub fn open_parallel_dialog(&mut self) -> bool {
+        // A run that was closed while it went on is shown again, not replaced.
+        if let Some(dialog) = self.kept_parallel.take() {
+            let modal = dialog.results_modal();
+            self.open_modal(modal, crate::icons::dialog_icon("dialog.parallel"));
+            self.parallel = Some(dialog);
+            return true;
+        }
         let candidates: Vec<emuterra_parallel::Candidate> = self
             .host_facts
             .iter()
@@ -1893,6 +1915,10 @@ impl TerminalApp {
     /// Called every frame: the worker's rows arrive on a channel, and the
     /// window is the only thing that reads it.
     pub fn drain_parallel(&mut self) -> bool {
+        // The panel is under a question: the rows wait in the channel.
+        if self.parked.is_some() {
+            return false;
+        }
         let Some(worker) = self.parallel_worker.as_mut() else {
             return false;
         };
@@ -1901,6 +1927,19 @@ impl TerminalApp {
         let changed = worker.drain(&mut rows, &mut done);
         if done {
             self.parallel_worker = None;
+        }
+        // The panel is closed: the rows go to the kept run, and its end is said.
+        if let Some(dialog) = self.kept_parallel.as_mut() {
+            if changed {
+                dialog.set_results(rows);
+            }
+            if done {
+                dialog.set_running(false);
+                self.say_parallel_outcome();
+            }
+            return changed;
+        }
+        if done {
             if let Some(dialog) = self.parallel.as_mut() {
                 // The run is **over**: the panel offers *Close* and *Retry*
                 // again (QA5C).
@@ -1921,6 +1960,29 @@ impl TerminalApp {
             self.replace_modal(modal);
         }
         true
+    }
+
+    /// Says how a run that ended behind a closed panel went: a notice with the
+    /// counts, and every failed host's whole reason in the status details.
+    fn say_parallel_outcome(&mut self) {
+        let Some(results) = self.kept_parallel.as_ref().and_then(|d| d.results()) else {
+            return;
+        };
+        let results = results.results();
+        let failed: Vec<String> = results
+            .iter()
+            .filter(|r| !r.state.is_ok())
+            .map(|r| format!("{}: {} {}", r.target.alias(), r.state, r.stderr.trim()))
+            .collect();
+        let summary = tr!(
+            "notice.run-finished",
+            "ok" => &(results.len() - failed.len()).to_string(),
+            "failed" => &failed.len().to_string()
+        );
+        if !failed.is_empty() {
+            self.remember_event(format!("{summary}\n{}", failed.join("\n")));
+        }
+        self.raise_notice(crate::notice::NoticeKind::Fact, summary);
     }
 
     /// The panel's buttons, as `(ordinal, row, label)`, in the order the hit map numbers
@@ -2819,7 +2881,6 @@ impl TerminalApp {
                     self.copy_error_details(&text);
                 }
             } else if button == crate::rotate_dialog::CLOSE {
-                self.rotation = None;
                 self.close_modal();
             }
             return true;

@@ -180,7 +180,13 @@ pub fn table_page_layout(
     // The **header** row: the columns' names, 28 px, and the rule under them.
     let header = Band::at(
         terminal.x,
-        field.y + field.h,
+        field.y
+            + field.h
+            + if spec.has_field {
+                tokens.button_gap
+            } else {
+                0.0
+            },
         terminal.w,
         if spec.has_header { row_h } else { 0.0 },
     );
@@ -313,8 +319,7 @@ pub fn paint_table_page(
     // icon inside and the text after it.
     if let Some(field) = view.field.as_ref() {
         if layout.field.h > 0.0 {
-            let look = crate::look::surface_for(crate::look::Interaction::Rest, cfg);
-            plate(c, &layout.field_well, &look, cfg);
+            crate::chrome::modal_draw::paint_field_plate(c, cfg, &layout.field_well, field.focused);
             if let Some(image) = icons(
                 crate::icons::IconId("search"),
                 layout.field_icon.w.round().max(1.0) as u32,

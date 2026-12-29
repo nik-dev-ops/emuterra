@@ -64,7 +64,7 @@ use std::time::Duration;
 use emuterra_ipc::{
     Answer, Client, Command, Endpoint, ErrorCode, IpcError, Response, ResponseData,
 };
-use emuterra_session::{IpcSettings, Paths, Settings};
+use emuterra_session::{lock_options, FileLock, IpcSettings, Paths, Settings};
 use serde_json::Value;
 
 use crate::mcp::tools::{Approval, Bridge, BridgeError, SessionHost};
@@ -535,8 +535,13 @@ impl<T: Transport> Bridge for WindowBridge<T> {
         let failed = |error: String| BridgeError::Failed {
             reason: format!("the answer could not be saved: {error}"),
         };
-        let settings =
-            Settings::load(&self.settings_path).map_err(|error| failed(error.to_string()))?;
+        let load =
+            || Settings::load(&self.settings_path).map_err(|error| failed(error.to_string()));
+        // One lock over the read and the write, so that of two answers given at
+        // once neither is lost.
+        let lock = FileLock::acquire_with(&self.settings_path, lock_options(&load()?))
+            .map_err(|error| failed(error.to_string()))?;
+        let mut settings = load()?;
         let mut grants = settings.get_list("ai.mcp.grants").unwrap_or_default();
         let entry = format!("{host}={rule}");
         if grants.contains(&entry) {
@@ -544,7 +549,9 @@ impl<T: Transport> Bridge for WindowBridge<T> {
         }
         grants.push(entry);
         let value = serde_json::to_string(&grants).map_err(|error| failed(error.to_string()))?;
-        Settings::update(&self.settings_path, "ai.mcp.grants", &value)
+        settings
+            .set("ai.mcp.grants", &value)
+            .and_then(|()| settings.save_under_lock(&self.settings_path, &lock))
             .map_err(|error| failed(error.to_string()))
     }
 
@@ -758,5 +765,48 @@ fn value_of(answer: Answer) -> Result<Value, BridgeError> {
                 reason: format!("{other}: {message}"),
             }),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Barrier;
+
+    use super::*;
+
+    struct Silent;
+
+    impl Transport for Silent {
+        fn call(&self, _: Command, _: Duration) -> Result<Answer, IpcError> {
+            unreachable!("saving an answer asks the window nothing")
+        }
+    }
+
+    #[test]
+    fn answers_saved_at_once_are_all_kept() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let settings = dir.path().join("settings.toml");
+        const ROUNDS: usize = 25;
+        let start = Barrier::new(2);
+        std::thread::scope(|scope| {
+            for writer in ["one", "two"] {
+                let bridge = WindowBridge::new(Silent, Duration::from_secs(1))
+                    .with_bookmark_paths(dir.path().join("bookmarks.toml"), settings.clone());
+                let start = &start;
+                scope.spawn(move || {
+                    for round in 0..ROUNDS {
+                        start.wait();
+                        bridge
+                            .remember_always(writer, &format!("rule-{round}"))
+                            .expect("saved");
+                    }
+                });
+            }
+        });
+        let grants = Settings::load(&settings)
+            .expect("the settings")
+            .get_list("ai.mcp.grants")
+            .expect("the list");
+        assert_eq!(grants.len(), 2 * ROUNDS, "{grants:?}");
     }
 }

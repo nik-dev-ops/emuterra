@@ -246,6 +246,10 @@ pub enum CommandsKey {
     PageUp,
     /// The page scrolls **down**.
     PageDown,
+    /// The selection goes to the **newest** command.
+    First,
+    /// The selection goes to the **oldest** command.
+    Last,
     /// The focused thing is **activated** — `Enter`.
     Activate,
     /// The focused thing is **left** — `Esc`.
@@ -272,6 +276,8 @@ pub fn page_key(region: CommandsRegion, key: &emuterra_termcore::Key) -> Command
             KeyCode::Down => CommandsKey::Down,
             KeyCode::PageUp => CommandsKey::PageUp,
             KeyCode::PageDown => CommandsKey::PageDown,
+            KeyCode::Home => CommandsKey::First,
+            KeyCode::End => CommandsKey::Last,
             KeyCode::Enter => CommandsKey::Activate,
             KeyCode::Escape => CommandsKey::Leave,
             _ => CommandsKey::Pass,
@@ -367,6 +373,19 @@ impl CommandsPage {
         let changed = self.selected != Some(next);
         self.selected = Some(next);
         changed
+    }
+
+    /// Chooses the first or the last command.
+    pub fn select_end(&mut self, last: bool) {
+        if !self.rows.is_empty() {
+            self.selected = Some(if last { self.rows.len() - 1 } else { 0 });
+        }
+    }
+
+    /// Keeps the scroll from passing the last full page of `visible` rows, so
+    /// that one step back moves at once.
+    pub fn clamp_scroll(&mut self, visible: usize) {
+        self.scroll = self.scroll.min(self.rows.len().saturating_sub(visible));
     }
 
     /// The first visible row — the page's scroll.

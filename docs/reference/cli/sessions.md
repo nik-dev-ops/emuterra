@@ -113,12 +113,15 @@ emt export [OPTIONS] --format <FORMAT> <PATH>
 | `--plaintext` | Confirm that a plain-text format may hold the passwords |
 | `--passphrase-stdin` | Read the export passphrase from standard input |
 | `--mremoteng-password-stdin` | Read mRemoteNG's master password from standard input |
+| `--force` | Replace a file that is already there |
 
 Example:
 
 ```sh
 emt export --format json --folder PROD sessions.json
 ```
+
+An existing file is not replaced: the command exits `2`. Pass `--force` to replace it.
 
 ## `emt bookmark`
 

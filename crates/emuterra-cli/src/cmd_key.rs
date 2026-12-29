@@ -581,8 +581,18 @@ pub(crate) mod trust {
             ))
         };
 
-        let target = emuterra_core::rotate::BookmarkTarget::new(files.bookmarks, &bookmark.name);
+        let target = emuterra_core::rotate::BookmarkTarget::new(
+            files.bookmarks,
+            &bookmark.name,
+            &files.ssh_config,
+        );
+        let legacy_algorithms = emuterra_core::connect::LegacyRule::from_settings(
+            &files.settings,
+            ctx.bookmarks_path.clone(),
+        )
+        .allows(&bookmark.name);
         let context = RotationContext {
+            legacy_algorithms,
             resolved: &resolved,
             passwords: Box::new(source),
             // The passphrase is read from the terminal, with the reader the
@@ -653,7 +663,7 @@ pub(crate) mod trust {
     /// compare it with the summary at the end.
     fn step_line(step: Step, result: &StepResult) -> String {
         let what = match result {
-            StepResult::Done { detail } => detail.clone(),
+            StepResult::Done { detail } => detail.to_string(),
             StepResult::Skipped { reason } => format!("skipped: {reason}"),
             StepResult::Failed { detail } => format!("failed: {detail}"),
         };
@@ -697,6 +707,9 @@ pub(crate) mod trust {
                 report.old_key_still_used_by.join(", ")
             ));
         }
+        if let Some(hold) = &report.old_key_kept_for {
+            out.push_str(&format!("  old key kept      {}\n", hold.describe()));
+        }
         out.push_str(&format!(
             "  the server holds  {}\n",
             report.server_state.as_str()
@@ -711,9 +724,9 @@ pub(crate) mod trust {
             .iter()
             .map(|(step, result)| {
                 let (outcome, detail) = match result {
-                    StepResult::Done { detail } => ("done", detail.clone()),
-                    StepResult::Skipped { reason } => ("skipped", reason.clone()),
-                    StepResult::Failed { detail } => ("failed", detail.clone()),
+                    StepResult::Done { detail } => ("done", detail.to_string()),
+                    StepResult::Skipped { reason } => ("skipped", reason.to_string()),
+                    StepResult::Failed { detail } => ("failed", detail.to_string()),
                 };
                 serde_json::json!({
                     "step": step.number(),
@@ -734,6 +747,7 @@ pub(crate) mod trust {
                 .as_ref()
                 .map(|p| p.display().to_string()),
             "old_key_still_used_by": report.old_key_still_used_by,
+            "old_key_kept_for": report.old_key_kept_for.as_ref().map(|h| h.as_str()),
             "server_state": report.server_state.as_str(),
             "files_state": report.files_state.as_str(),
             "steps": steps,

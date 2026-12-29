@@ -8,7 +8,7 @@ mod settings;
 mod table;
 mod table_views;
 
-pub(crate) use commands::{commands_page_hits, paint_commands_page};
+pub(crate) use commands::{command_cells, commands_page_hits, paint_commands_page};
 pub use commands::{
     list_foot_bands, list_page_layout, list_page_layout_titled, paint_list_foot,
     paint_list_foot_with, paint_list_rows, CommandsPageView, ListPageLayout, ListRow,

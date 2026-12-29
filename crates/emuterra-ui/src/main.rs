@@ -789,7 +789,7 @@ fn collect_window_faults<'a>(
 /// cache and **nobody**. It is the *same function* `emt run` builds its
 /// provider with, so the window and the command line cannot disagree about how
 /// a host is reached — and the weak algorithms come from the same place
-/// (`emuterra_core::parallel::run_legacy_allowed`).
+/// (`emuterra_core::connect::LegacyRule`).
 ///
 /// The runner itself is **lazy** ([`LazySshRunner`]): the core crate's runner
 /// owns a tokio runtime, and a runtime's workers are **threads of this
@@ -809,7 +809,10 @@ fn build_parallel_runner(
             std::sync::Arc::clone(&password_setup.cache),
             settings,
         ),
-        legacy: emuterra_core::parallel::run_legacy_allowed(settings),
+        legacy: emuterra_core::connect::LegacyRule::from_settings(
+            settings,
+            Some(bookmarks.to_path_buf()),
+        ),
         runner: std::sync::OnceLock::new(),
     })
 }
@@ -1080,7 +1083,7 @@ mod tests {
                 )),
                 &settings,
             ),
-            legacy: false,
+            legacy: emuterra_core::connect::LegacyRule::from_settings(&settings, None),
             runner: std::sync::OnceLock::new(),
         };
 
@@ -1182,7 +1185,10 @@ mod tests {
                 )),
                 &emuterra_session::Settings::default(),
             ),
-            legacy: false,
+            legacy: emuterra_core::connect::LegacyRule::from_settings(
+                &emuterra_session::Settings::default(),
+                None,
+            ),
             runner: std::sync::OnceLock::new(),
         };
         let request = TaskRequest {

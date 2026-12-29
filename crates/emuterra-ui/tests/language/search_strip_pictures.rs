@@ -68,7 +68,7 @@ fn a_searching_window(theme: &str, rows: usize) -> (Settings, TerminalApp) {
     let metrics = RenderMetrics::from_settings_and_font(&s, &faces.terminal);
     let mut app = TerminalApp::with_session(
         "search-strip-pictures",
-        emuterra_ui::session::Session::spawn_local_with(&s, 80, 24).expect("a local shell"),
+        emuterra_ui::session::Session::spawn_local_with(&s, None, 80, 24).expect("a local shell"),
         metrics,
         faces,
         emuterra_ui::app::Bindings::from_settings(&s).expect("the bindings parse"),

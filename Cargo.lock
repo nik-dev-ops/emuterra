@@ -1572,7 +1572,7 @@ dependencies = [
 
 [[package]]
 name = "emuterra-cli"
-version = "0.1.0-rc3"
+version = "0.1.0-rc4"
 dependencies = [
  "base64 0.22.1",
  "blake2",
@@ -1669,6 +1669,7 @@ dependencies = [
 name = "emuterra-ptyx"
 version = "0.1.0"
 dependencies = [
+ "emuterra-termcore",
  "libc",
  "portable-pty",
  "tempfile",
@@ -1811,7 +1812,7 @@ dependencies = [
 
 [[package]]
 name = "emuterra-ui"
-version = "0.1.0-rc3"
+version = "0.1.0-rc4"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -1883,7 +1884,7 @@ dependencies = [
 
 [[package]]
 name = "emuterra-viewmodel"
-version = "0.1.0-rc3"
+version = "0.1.0-rc4"
 dependencies = [
  "emuterra-core",
  "emuterra-session",

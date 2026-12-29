@@ -56,6 +56,7 @@ fn the_rotation_default_target_is_localized_in_both_catalogues() {
                 operation: Operation::Rotate,
                 folder: Some("PROD".to_string()),
                 default_target: target,
+                key_type: Default::default(),
             };
             let modal = setup_modal(&facts);
             assert!(

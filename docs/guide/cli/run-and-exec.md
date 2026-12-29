@@ -57,7 +57,7 @@ emt run web-1 web-2 -- 'systemctl restart nginx'
 emt run --group prod -J bastion -- 'uptime -p'
 ```
 
-Each host follows its own `ProxyJump`, signing in at every hop. A failed hop fails that host's row and names the hop. `-J` replaces the hop for every host.
+Each host follows its own `ProxyJump`, signing in at every hop. A failed hop fails that host's row and names the hop. `-J` replaces the hop for every host. [Legacy algorithms](../cli.md#timeouts-and-keepalive) are decided for each host and hop by itself.
 
 ### Naming the hosts
 

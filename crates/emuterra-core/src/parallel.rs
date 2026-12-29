@@ -54,6 +54,7 @@ use crate::connect::{
     connect_chain_on_current_runtime, connect_on_current_runtime, ConnectError, ConnectFailure,
     ConnectOptions,
 };
+use crate::connect::{LegacyRule, LegacySetting};
 use crate::host_key::{KnownHostsVerifier, NoDecider};
 use crate::password::SessionCache;
 use crate::target::{prepare_target, ConnectTarget, TargetError, TargetResolver};
@@ -108,13 +109,8 @@ pub struct SshRunner {
     resolver: Arc<dyn TargetResolver>,
     /// The provider: the trust decision and the credential of every host.
     provider: Arc<dyn RunProvider>,
-    /// Whether the **legacy (weak) algorithms** are offered.
-    ///
-    /// The other seams of a connect — the passphrase source and the two agent
-    /// decisions — belong to the **host**, and the provider is what knows them
-    /// ([`Hop`]). Only this one is a property of the **run**, so only this one
-    /// is kept here.
-    legacy_algorithms: bool,
+    /// Which hosts of the run are offered the legacy algorithms.
+    legacy: LegacyRule,
     /// The run's **command-line directives**, applied to **every** host of it.
     ///
     /// These are the pairs `emt ssh -J` and `emt exec -J` hand the
@@ -146,7 +142,11 @@ impl SshRunner {
             runtime,
             resolver,
             provider,
-            legacy_algorithms: false,
+            legacy: LegacyRule {
+                setting: LegacySetting::Off,
+                per_host_allowed: false,
+                bookmarks: None,
+            },
             command_line: Vec::new(),
         })
     }
@@ -175,11 +175,9 @@ impl SshRunner {
         Self::new(Arc::new(resolver), provider)
     }
 
-    /// The runner with the **legacy (weak) algorithms** offered.
-    ///
-    /// The runner does not read the settings itself.
-    pub fn with_legacy_algorithms(mut self, legacy: bool) -> Self {
-        self.legacy_algorithms = legacy;
+    /// The rule that says which hosts of the run get the legacy algorithms.
+    pub fn with_legacy_rule(mut self, rule: LegacyRule) -> Self {
+        self.legacy = rule;
         self
     }
 
@@ -227,6 +225,7 @@ impl SshRunner {
         let resolver = Arc::clone(&self.resolver);
         let name = alias.clone();
         let command_line = self.command_line.clone();
+        let rule = self.legacy.clone();
         let prepared = self
             .runtime
             .spawn_blocking(move || {
@@ -235,6 +234,7 @@ impl SshRunner {
                 // uses — the directives are not read twice.
                 let mut target = ConnectTarget::named(name);
                 target.command_line = command_line;
+                let legacy_algorithms = rule.allows(&target.name);
                 prepare_target(
                     &target,
                     resolver.as_ref(),
@@ -244,9 +244,10 @@ impl SshRunner {
                     // starts them.
                     crate::target::ConfigForwards::Ignore,
                 )
+                .map(|prepared| (prepared, legacy_algorithms))
             })
             .await;
-        let prepared = match prepared {
+        let (prepared, legacy_algorithms) = match prepared {
             Ok(Ok(prepared)) => prepared,
             Ok(Err(error)) => return Err(target_error(&alias, error)),
             Err(error) => {
@@ -272,15 +273,17 @@ impl SshRunner {
         // other.
         let chain = prepared.chain.clone();
         let hops = if chain.len() > 1 {
-            Some(Arc::new(RunHopProvider::new(Arc::clone(&self.provider)))
-                as Arc<dyn crate::chain::HopProvider>)
+            Some(Arc::new(RunHopProvider {
+                provider: Arc::clone(&self.provider),
+                rule: self.legacy.clone(),
+                target_legacy: legacy_algorithms,
+            }) as Arc<dyn crate::chain::HopProvider>)
         } else {
             None
         };
 
         let (events, mut received) = tokio::sync::mpsc::channel::<Event>(64);
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-        let legacy_algorithms = self.legacy_algorithms;
         let alias_for_task = alias.clone();
         let mut handle = Some(self.runtime.spawn(async move {
             run_the_command(
@@ -430,8 +433,7 @@ async fn run_the_command(
         // disk does not have is a refusal that names the path rather than a
         // host that quietly tried something else.
         missing_identity_is_fatal: true,
-        max_auth_attempts: crate::connect::default_max_auth_attempts(),
-        connect_timeout: crate::connect::default_connect_timeout(),
+        ..ConnectOptions::default()
     };
 
     // The hops' connections are bound **here**, outside the match, so that they
@@ -729,24 +731,6 @@ pub fn run_provider(
     ))
 }
 
-/// The **weak (legacy) algorithms** of a parallel run.
-///
-/// ## The rule, and why it is the run's
-///
-/// So no host of a run asks for the weak algorithms on its own, `auto` is
-/// `off` here, and `always` still turns them on for every host.
-///
-/// The rule is **here** and not in either front-end, because the window and
-/// `emt run` must not disagree about whether a run offers the weak
-/// algorithms.
-pub fn run_legacy_allowed(settings: &emuterra_session::Settings) -> bool {
-    crate::connect::legacy_allowed(
-        crate::connect::LegacySetting::parse(settings.str_or_default("ssh.legacy_algorithms")),
-        settings.bool_or_default("ssh.allow_legacy_algorithms_per_host"),
-        false,
-    )
-}
-
 /// The password source of the **window**'s seams, as a parallel run sees it.
 ///
 /// It reads the store and the cache and never asks — but the runner does not
@@ -882,16 +866,21 @@ impl PasswordSource for OnePasswordSource {
 struct RunHopProvider {
     /// The run's own provider.
     provider: Arc<dyn RunProvider>,
-}
-
-impl RunHopProvider {
-    /// The adapter over the run's provider.
-    fn new(provider: Arc<dyn RunProvider>) -> Self {
-        Self { provider }
-    }
+    /// The run's rule, for the jump hosts.
+    rule: LegacyRule,
+    /// The rule's answer for the name the run was given.
+    target_legacy: bool,
 }
 
 impl crate::chain::HopProvider for RunHopProvider {
+    fn legacy_algorithms(&self, hop: &ResolvedHost, is_target: bool) -> bool {
+        if is_target {
+            self.target_legacy
+        } else {
+            self.rule.allows(&hop.alias)
+        }
+    }
+
     fn hop(&self, hop: &ResolvedHost) -> crate::chain::Hop {
         let seams = self.provider.seams(hop);
         crate::chain::Hop {

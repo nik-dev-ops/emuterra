@@ -31,6 +31,8 @@ pub mod lockout;
 pub mod parse;
 pub mod remote;
 pub mod service;
+#[cfg(test)]
+pub(crate) mod test_sh;
 
 /// The step an operation was in when it stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

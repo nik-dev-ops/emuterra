@@ -873,9 +873,9 @@ impl TerminalApp {
                 self.add_the_tunnel();
             }
             crate::tunnel_form::CANCEL => {
-                self.tunnel_form = None;
-                self.tunnel_edit = None;
-                self.tunnel_question = None;
+                if self.return_to_tunnel_form() {
+                    return;
+                }
                 self.close_modal();
             }
             crate::tunnel_form::DELETE_CONFIRM_KEY => {
@@ -943,6 +943,24 @@ impl TerminalApp {
             }
             _ => {}
         }
+    }
+
+    /// Puts the filled form back in place of a question its *Add* or *Save*
+    /// asked. `false` when the open panel is not such a question.
+    pub(super) fn return_to_tunnel_form(&mut self) -> bool {
+        use crate::tunnel_form::TunnelQuestion;
+        if !matches!(
+            self.tunnel_question,
+            Some(TunnelQuestion::PortTaken { .. } | TunnelQuestion::Restart { .. })
+        ) {
+            return false;
+        }
+        let Some(modal) = self.tunnel_form.as_ref().map(|form| form.modal()) else {
+            return false;
+        };
+        self.tunnel_question = None;
+        self.open_modal(modal, crate::icons::dialog_icon("dialog.tunnel-form"));
+        true
     }
 
     /// Rebuilds the form's panel around the form's **own** values.

@@ -69,6 +69,8 @@ bash ci/linux-docker.sh build-release <commit>
 bash ci/linux-docker.sh package <commit> --out dist
 ```
 
+The image links with `lld`. Do not switch it to the `mold` of Debian bookworm: it binds some C library functions to wrong addresses, and opening a serial port then crashes. Both commands open a serial port with the built `emt` to check this.
+
 ## Packages
 
 | Script | Builds |

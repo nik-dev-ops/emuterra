@@ -33,6 +33,14 @@ pub(super) fn picker_foot(primary: &str, label: &str) -> crate::modal::ModalRow 
 /// The close question's *Close* button.
 pub(super) const CLOSE_CONFIRM_CLOSE: &str = "close";
 
+/// The counted rows of the sentence that says how many transfers a close
+/// cancels.
+const CLOSE_TRANSFERS_KEYS: [&str; 3] = [
+    "close.transfers-one",
+    "close.transfers-few",
+    "close.transfers-many",
+];
+
 /// The close question's *Cancel* button.
 pub(super) const CLOSE_CONFIRM_CANCEL: &str = "cancel";
 
@@ -137,12 +145,9 @@ impl TerminalApp {
         if let Some(mut tunnels) = self.tunnels.take() {
             tunnels.release();
         }
-        if let Some(worker) = self.sync_worker.take() {
-            drop_off_thread(worker);
-        }
-        if let Some(worker) = self.edit_worker.take() {
-            drop_off_thread(worker);
-        }
+        self.end_sync_worker();
+        // Dropping it does not wait; the last saves run on its own thread.
+        self.edit_workers.clear();
         self.cancel_pending_prompts();
     }
 
@@ -373,6 +378,8 @@ impl TerminalApp {
         app.recent_connections = self.recent_connections.clone();
         app.connect_defaults = self.connect_defaults.clone();
         app.keygen_defaults = self.keygen_defaults.clone();
+        app.state_paths = self.state_paths.clone();
+        app.edit_cache = self.edit_cache.clone();
         app.parallel_setup = self.parallel_setup.clone();
         app.parallel_runner = self.parallel_runner.clone();
         app.credential_cache = self.credential_cache.clone();
@@ -390,6 +397,7 @@ impl TerminalApp {
         app.url_underline = self.url_underline;
         app.url_opener = self.url_opener.clone();
         app.file_opener = self.file_opener.clone();
+        app.system_bell = self.system_bell;
         Some(app)
     }
 
@@ -482,6 +490,12 @@ impl TerminalApp {
         if self.modal_purpose() == Some(crate::modal::ModalPurpose::CloseConfirm) {
             return;
         }
+        // A question shown over a panel is answered "cancel" first, so its
+        // worker is not left waiting behind the close question.
+        if self.parked.is_some() {
+            self.finish_modal(crate::modal::ModalResult::Cancelled);
+            self.answer_prompts();
+        }
         self.close_scope = scope;
         let (title, text) = match scope {
             CloseScope::Window => (tr!("close.confirm-title"), tr!("close.confirm-text")),
@@ -533,6 +547,14 @@ impl TerminalApp {
                 rows.push(crate::modal::ModalRow::Text(sentence));
             }
             _ => rows.push(crate::modal::ModalRow::Text(text.to_string())),
+        }
+        let transfers = self.unfinished_transfers(scope);
+        if transfers > 0 {
+            rows.push(crate::modal::ModalRow::Text(emuterra_session::tr_counted!(
+                CLOSE_TRANSFERS_KEYS,
+                transfers,
+                "count" => &transfers.to_string()
+            )));
         }
         rows.push(crate::modal::ModalRow::Buttons {
             buttons: vec![
@@ -712,28 +734,67 @@ impl TerminalApp {
     pub(super) fn close_needs_confirm(&self) -> bool {
         self.chrome.confirm_quit
             && ((self.confirm_close_with_sessions && !self.panes.is_empty())
-                || self.macro_recorder.is_some())
+                || self.macro_recorder.is_some()
+                || self.unfinished_transfers(CloseScope::Window) > 0)
+    }
+
+    /// How many transfers a close of `scope` would cancel: the queue's
+    /// unfinished rows of the panes it closes.
+    fn unfinished_transfers(&self, scope: CloseScope) -> usize {
+        let Some(files) = self.files.as_ref() else {
+            return 0;
+        };
+        let owners = match scope {
+            CloseScope::Window | CloseScope::Quit | CloseScope::AllTabs => None,
+            CloseScope::Pane(id) => Some(vec![id]),
+            CloseScope::Tab(id) => Some(
+                self.tabs
+                    .iter()
+                    .find(|tab| tab.id == id)
+                    .map(|tab| tab.tree.leaves())
+                    .unwrap_or_default(),
+            ),
+        };
+        files
+            .queue
+            .rows()
+            .iter()
+            .filter(|row| !row.state.is_finished())
+            .filter(|row| {
+                owners.as_ref().is_none_or(|owners| {
+                    self.queue_workers.iter().any(|entry| {
+                        let span =
+                            entry.id_base..entry.id_base + crate::queue_worker::WORKER_ID_SPAN;
+                        owners.contains(&entry.owner)
+                            && (span.contains(&row.id) || entry.planned.contains(&row.id))
+                    })
+                })
+            })
+            .count()
     }
 
     /// Whether closing **this pane** asks first: the setting says so and the
     /// pane is a live remote session.
     pub(super) fn pane_close_needs_confirm(&self, pane: usize) -> bool {
-        self.confirm_close_with_sessions
-            && self
-                .panes
-                .get(pane)
-                .is_some_and(|pane| pane.origin.is_host() && pane.tab.connected)
+        let Some(pane) = self.panes.get(pane) else {
+            return false;
+        };
+        (self.confirm_close_with_sessions && pane.origin.is_host() && pane.tab.connected)
+            || self.unfinished_transfers(CloseScope::Pane(pane.id)) > 0
     }
 
     /// Whether closing **this tab** asks first: the setting says so and the
     /// tab holds a **live remote** session.
     pub(super) fn tab_close_needs_confirm(&self, session_tab: usize) -> bool {
-        if !self.confirm_close_with_sessions {
-            return false;
-        }
         let Some(tab) = self.tabs.get(session_tab) else {
             return false;
         };
+        if self.unfinished_transfers(CloseScope::Tab(tab.id)) > 0 {
+            return true;
+        }
+        if !self.confirm_close_with_sessions {
+            return false;
+        }
         tab.tree.leaves().iter().any(|id| {
             self.pane_index_of(*id)
                 .and_then(|index| self.panes.get(index))
@@ -838,7 +899,7 @@ impl TerminalApp {
 
 /// Drops a worker on a thread of its own: its `Drop` joins the worker's thread,
 /// and the window that is closing must not wait for it.
-fn drop_off_thread<T: Send + 'static>(value: T) {
+pub(super) fn drop_off_thread<T: Send + 'static>(value: T) {
     let _ = std::thread::Builder::new()
         .name("emuterra-shutdown".to_string())
         .spawn(move || drop(value));

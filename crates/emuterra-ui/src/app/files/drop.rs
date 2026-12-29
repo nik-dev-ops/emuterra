@@ -47,12 +47,19 @@ impl TerminalApp {
             return;
         };
         self.apply_drag(&paths, region);
+        self.drag_files.forget_kinds();
         // The drag is over: its label goes with it.
         self.drag_files.set_preview(None);
     }
 
     /// The door a `HoveredFile` comes through: one more file of the set the
     /// drag is carrying.
+    /// How often a dragged path's kind was read from the file system.
+    #[doc(hidden)]
+    pub fn dragged_kinds_read(&self) -> u64 {
+        self.drag_files.kinds_read()
+    }
+
     pub fn drag_hover(&mut self, path: std::path::PathBuf) {
         self.drag_files.hover(path);
     }
@@ -106,11 +113,13 @@ impl TerminalApp {
     /// are two reasons for a frame.
     pub fn refresh_drop_preview_at(&mut self, point: Option<(f32, f32)>) -> bool {
         let region = point.map_or(DropRegion::Other, |at| self.drop_region_at(at));
-        let preview = self.drop_preview(region);
-        let moved = point != self.drop_anchor;
-        let changed = self.drag_files.preview() != preview.as_ref() || moved;
+        let mut changed = point != self.drop_anchor;
         self.drop_anchor = point;
-        self.drag_files.set_preview(preview);
+        if self.drag_files.preview_is_stale(region) {
+            let preview = self.drop_preview(region);
+            changed |= self.drag_files.preview() != preview.as_ref();
+            self.drag_files.set_preview(preview);
+        }
         changed
     }
 
@@ -385,11 +394,7 @@ impl TerminalApp {
     fn upload_plans(&self, paths: &[std::path::PathBuf], directory: &str) -> Vec<DropPlan> {
         let mut plans = Vec::with_capacity(paths.len());
         for path in paths {
-            let what = match std::fs::metadata(path) {
-                Ok(metadata) if metadata.is_dir() => crate::drop_upload::Dropped::Folder,
-                Ok(_) => crate::drop_upload::Dropped::File,
-                Err(_) => crate::drop_upload::Dropped::Missing,
-            };
+            let what = self.drag_files.kind_of(path);
             // The pane is the **server's** own by construction here: a drop on
             // a remote pane is an upload, and `plan_drop` still sanitises the
             // name and checks the directory.
@@ -490,11 +495,7 @@ impl TerminalApp {
             .cwd()
             .filter(|cwd| !remote || self.is_own_cwd(cwd))
             .map(|cwd| cwd.path.clone());
-        let what = match std::fs::metadata(path) {
-            Ok(metadata) if metadata.is_dir() => crate::drop_upload::Dropped::Folder,
-            Ok(_) => crate::drop_upload::Dropped::File,
-            Err(_) => crate::drop_upload::Dropped::Missing,
-        };
+        let what = self.drag_files.kind_of(path);
         crate::drop_upload::plan_drop(remote, cwd.as_deref(), path, what)
     }
 

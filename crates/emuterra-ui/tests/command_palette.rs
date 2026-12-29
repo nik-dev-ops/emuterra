@@ -169,6 +169,7 @@ fn the_list_has_every_built_action() {
                 row.action,
                 emuterra_ui::chrome::ChromeAction::NotBuilt(_)
                     | emuterra_ui::chrome::ChromeAction::OpenMenu
+                    | emuterra_ui::chrome::ChromeAction::ShowCommandPalette
             );
             if built {
                 assert!(
@@ -278,4 +279,40 @@ fn host_and_tab_results_are_typed() {
     assert!(results
         .iter()
         .any(|row| row.detail.contains("Open tab") && row.label.contains("Local")));
+}
+
+#[test]
+fn an_action_is_found_by_each_of_its_names() {
+    let mut app = open();
+    for c in "multiexec".chars() {
+        assert!(app.modal_press(plain(KeyCode::Char(c))));
+    }
+    assert_eq!(labels(&app)[0], "Multi-execution mode");
+}
+
+#[test]
+fn the_palette_lists_find_reopen_and_broadcast() {
+    use emuterra_ui::chrome::ChromeAction;
+    let bindings = Bindings::from_settings(&Settings::default()).expect("bindings");
+    let entries = command_palette::action_entries(&bindings);
+    for action in [
+        ChromeAction::FindInScrollback,
+        ChromeAction::ReopenClosedTab,
+        ChromeAction::ToggleBroadcast,
+    ] {
+        let entry = entries
+            .iter()
+            .find(|e| e.target == command_palette::Target::Action(action))
+            .unwrap_or_else(|| panic!("{action:?} is missing"));
+        assert!(entry.chord.is_some(), "{action:?} has a key");
+    }
+}
+
+#[test]
+fn a_menu_row_opens_the_palette() {
+    use emuterra_ui::chrome::ChromeAction;
+    assert!(emuterra_ui::menu_bar::MENUS
+        .iter()
+        .flat_map(|menu| menu.entries)
+        .any(|row| row.action == ChromeAction::ShowCommandPalette));
 }

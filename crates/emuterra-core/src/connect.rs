@@ -440,6 +440,17 @@ pub fn connect_timeout_from_settings(settings: &emuterra_session::Settings) -> D
     Duration::from_millis(settings.int_or_default("ssh.connect_timeout_ms").max(1) as u64)
 }
 
+/// The connect bound of one run: the command line's `--timeout` in
+/// milliseconds when it was given, else the setting.
+pub fn connect_timeout(settings: &emuterra_session::Settings, flag_ms: Option<u64>) -> Duration {
+    flag_ms.map_or_else(|| connect_timeout_from_settings(settings), flag_timeout)
+}
+
+/// A `--timeout` value as a bound (at least 1 ms).
+pub fn flag_timeout(milliseconds: u64) -> Duration {
+    Duration::from_millis(milliseconds.max(1))
+}
+
 /// The **smallest** channel window the schema allows (64 KiB).
 const MIN_CHANNEL_WINDOW: i64 = 65_536;
 /// The **largest** channel window the schema allows (64 MiB).
@@ -512,6 +523,10 @@ pub struct ConnectTuning {
     /// here so that a setting which cannot be honoured is said and not
     /// silent.
     pub x11_note: Option<String>,
+    /// The TCP connect bound (`ssh.connect_timeout_ms` or `--timeout`).
+    pub connect_timeout: Duration,
+    /// The authentication attempts (`ssh.max_auth_attempts`).
+    pub max_auth_attempts: u8,
 }
 
 impl ConnectTuning {
@@ -522,6 +537,8 @@ impl ConnectTuning {
             connection_attempts: connection_attempts_from_settings(settings),
             compression: settings.bool_or_default("ssh.compression"),
             x11_note: crate::x11::x11_note(settings),
+            connect_timeout: connect_timeout_from_settings(settings),
+            max_auth_attempts: max_auth_attempts_from_settings(settings),
         }
     }
 
@@ -532,6 +549,8 @@ impl ConnectTuning {
             connection_attempts: default_connection_attempts(),
             compression: emuterra_session::defaults::default_bool("ssh.compression"),
             x11_note: None,
+            connect_timeout: default_connect_timeout(),
+            max_auth_attempts: default_max_auth_attempts(),
         }
     }
 }
@@ -550,6 +569,16 @@ static TUNING: std::sync::Mutex<Option<ConnectTuning>> = std::sync::Mutex::new(N
 pub fn set_connect_tuning_from_settings(settings: &emuterra_session::Settings) {
     if let Ok(mut slot) = TUNING.lock() {
         *slot = Some(ConnectTuning::from_settings(settings));
+    }
+}
+
+/// Replaces the connect timeout of the **next** connects, for a front end whose
+/// run has a bound of its own.
+pub fn set_connect_timeout(timeout: Duration) {
+    let mut tuning = current_connect_tuning();
+    tuning.connect_timeout = timeout;
+    if let Ok(mut slot) = TUNING.lock() {
+        *slot = Some(tuning);
     }
 }
 
@@ -613,8 +642,11 @@ pub fn default_max_auth_attempts() -> u8 {
     emuterra_session::defaults::default_i64("ssh.max_auth_attempts").clamp(1, 10) as u8
 }
 
+/// The connection settings are the ones the front end handed over with
+/// [`set_connect_tuning_from_settings`], so every door starts from them.
 impl Default for ConnectOptions {
     fn default() -> Self {
+        let tuning = current_connect_tuning();
         Self {
             passphrases: None,
             agent_forward: None,
@@ -624,8 +656,8 @@ impl Default for ConnectOptions {
             // Strict unless a caller says otherwise: `-i PATH` is fatal and so
             // is every door that was written before this flag existed.
             missing_identity_is_fatal: true,
-            max_auth_attempts: default_max_auth_attempts(),
-            connect_timeout: default_connect_timeout(),
+            max_auth_attempts: tuning.max_auth_attempts,
+            connect_timeout: tuning.connect_timeout,
         }
     }
 }
@@ -1052,6 +1084,47 @@ pub fn legacy_allowed(setting: LegacySetting, per_host_allowed: bool, per_host_f
         LegacySetting::Off => false,
         LegacySetting::Always => true,
         LegacySetting::Auto => per_host_allowed && per_host_flag,
+    }
+}
+
+/// Who may be offered the legacy algorithms: the two settings, and the saved
+/// hosts that ask for them. The window and the command line share it.
+#[derive(Clone, Debug)]
+pub struct LegacyRule {
+    /// `ssh.legacy_algorithms`.
+    pub setting: LegacySetting,
+    /// `ssh.allow_legacy_algorithms_per_host`.
+    pub per_host_allowed: bool,
+    /// The bookmarks file, where a saved host's own answer is.
+    pub bookmarks: Option<std::path::PathBuf>,
+}
+
+impl LegacyRule {
+    /// The rule as the settings describe it.
+    pub fn from_settings(
+        settings: &emuterra_session::Settings,
+        bookmarks: Option<std::path::PathBuf>,
+    ) -> Self {
+        Self {
+            setting: LegacySetting::parse(settings.str_or_default("ssh.legacy_algorithms")),
+            per_host_allowed: settings.bool_or_default("ssh.allow_legacy_algorithms_per_host"),
+            bookmarks,
+        }
+    }
+
+    /// Whether a connect to `name` offers them. `name` is what the person
+    /// named: a saved host, an alias it covers, or `user@name[:port]`.
+    ///
+    /// Bookmarks that cannot be read ask for nothing.
+    pub fn allows(&self, name: &str) -> bool {
+        let host_asks = self.setting == LegacySetting::Auto
+            && self.per_host_allowed
+            && self
+                .bookmarks
+                .as_deref()
+                .and_then(|path| crate::target::typed_saved_host(name, path))
+                .is_some_and(|(bookmark, _)| bookmark.legacy_algorithms);
+        legacy_allowed(self.setting, self.per_host_allowed, host_asks)
     }
 }
 
@@ -1932,12 +2005,10 @@ async fn open_chain_raw(
         // even matter (a host that allows a password still has a method).
         let choices = auth_choices(hop);
         let keys = identity_files_for(hop, &choices, provider.missing_identity_is_fatal())?;
-        // The chain's hops use the **modern** algorithm set. The per-host
-        // legacy flag is a fact about a **host**, and a hop is a different
-        // host whose own bookmark this crate does not read: applying the
-        // target's flag to a hop would offer the weak algorithms to a machine
-        // that never asked for them.
-        let config = connect_config(hop, false, provider.connect_timeout());
+        // Every host of the chain is asked about by itself: a jump host is
+        // never offered the weak algorithms because the target asks for them.
+        let legacy = provider.legacy_algorithms(hop, index == last);
+        let config = connect_config(hop, legacy, provider.connect_timeout());
         let hop_parts = provider.hop(hop);
         let verifier = hop_parts.host_key;
         let mut passwords = hop_parts.passwords;

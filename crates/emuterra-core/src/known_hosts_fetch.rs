@@ -95,7 +95,10 @@ impl HostKeyVerifier for CaptureHostKey {
 /// The identity files are **not** used: a key exchange needs no credential, and
 /// a config that names a key file this machine does not have must not stop the
 /// question "what key does this host have?" from being answered.
-pub fn fetch_host_key(resolved: &ResolvedHost) -> Result<HostKeyEntry, ConnectError> {
+pub fn fetch_host_key(
+    resolved: &ResolvedHost,
+    legacy_algorithms: bool,
+) -> Result<HostKeyEntry, ConnectError> {
     let capture = Arc::new(CaptureHostKey::new());
 
     let mut host = resolved.clone();
@@ -109,7 +112,10 @@ pub fn fetch_host_key(resolved: &ResolvedHost) -> Result<HostKeyEntry, ConnectEr
         // The key exchange needs no credential, and a keyboard-interactive
         // question is a credential: nobody is here to answer it.
         None,
-        crate::connect::ConnectOptions::default(),
+        crate::connect::ConnectOptions {
+            legacy_algorithms,
+            ..Default::default()
+        },
     );
 
     match outcome {

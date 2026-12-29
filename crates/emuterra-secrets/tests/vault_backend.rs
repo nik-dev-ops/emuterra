@@ -789,3 +789,74 @@ mod remember {
         assert!(!remember::is_remembered(&a));
     }
 }
+
+/// A vault made by the first handle, and a second handle opened on the same
+/// file — the window and a command of another process.
+fn two_handles(path: &Path) -> (VaultStore, VaultStore) {
+    let first = store_at(path, Arc::new(ScriptedUnlocker::new(&[MASTER, MASTER])));
+    first.prepare().expect("the vault is created");
+    let second = store_at(path, Arc::new(ScriptedUnlocker::new(&[MASTER])));
+    second.prepare().expect("the second handle opens");
+    (first, second)
+}
+
+#[test]
+fn a_handle_reads_and_writes_on_top_of_what_another_one_wrote() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (first, second) = two_handles(&dir.path().join("vault.dat"));
+    let other = SecretKey::ssh("192.0.2.83", 22, "root");
+
+    first.set(&key(), &Secret::new("old")).expect("set");
+    second
+        .set(&other, &Secret::new("theirs"))
+        .expect("the second handle saves on top");
+    let read = |store: &VaultStore, key: &SecretKey| {
+        store
+            .get(key)
+            .expect("read")
+            .map(|s| s.expose().to_string())
+    };
+    assert_eq!(read(&first, &other).as_deref(), Some("theirs"));
+
+    second.set(&key(), &Secret::new("new")).expect("set");
+    assert_eq!(
+        read(&first, &key()).as_deref(),
+        Some("new"),
+        "not the old one"
+    );
+
+    first.delete(&other).expect("delete");
+    assert_eq!(read(&second, &other), None);
+    assert_eq!(read(&second, &key()).as_deref(), Some("new"));
+}
+
+#[test]
+fn a_handle_whose_key_no_longer_opens_the_file_locks() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (first, second) = two_handles(&dir.path().join("vault.dat"));
+    second
+        .change_master_password(MASTER, "another-master")
+        .expect("the master password is changed");
+
+    assert!(first.set(&key(), &Secret::new(MARKER)).is_err());
+    assert!(
+        !first.is_open(),
+        "the next use asks for the master password"
+    );
+}
+
+#[test]
+fn a_set_that_could_not_be_saved_leaves_nothing_in_memory() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().join("vault.dat");
+    let (first, _second) = two_handles(&path);
+    let held = emuterra_fsutil::FileLock::acquire_with(
+        &path,
+        emuterra_secrets::keyring_store::DEFAULT_LOCK_OPTIONS,
+    )
+    .expect("the lock");
+
+    assert!(first.set(&key(), &Secret::new(MARKER)).is_err());
+    drop(held);
+    assert_eq!(first.get(&key()).expect("read"), None);
+}

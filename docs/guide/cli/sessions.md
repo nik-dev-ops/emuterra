@@ -29,6 +29,8 @@ emt ssh web-1 -- uptime -p
 
 With a command, only that command runs and the exit code is the remote's.
 
+`user@web-1` or `web-1:2222` opens the saved host `web-1` with your user or port instead of its own.
+
 | Flag | Meaning |
 |---|---|
 | `-p`, `--port PORT` | Port |

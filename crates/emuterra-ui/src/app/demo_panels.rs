@@ -165,8 +165,8 @@ impl TerminalApp {
             buttons: vec![primary, ModalButton::new("cancel", tr!("button-cancel"))],
             selected: 0,
         });
-        let modal =
-            Modal::new(tr!("host-details-dialog.title"), rows).with_purpose(ModalPurpose::Host);
+        let title = tr!("host-details-dialog.title-for", "host" => alias);
+        let modal = Modal::new(title, rows).with_purpose(ModalPurpose::Host);
         self.open_demo_panel(modal, "dialog.host-details")
     }
 
@@ -566,6 +566,7 @@ impl TerminalApp {
                         operation: crate::rotate_dialog::Operation::Rotate,
                         folder: Some("PROD".into()),
                         default_target: emuterra_core::key_scope::KeyTarget::Folder("PROD".into()),
+                        key_type: Default::default(),
                     });
                 self.open_demo_panel(modal, "dialog.key-rotation")
             }
@@ -584,6 +585,7 @@ impl TerminalApp {
                         default_target: emuterra_core::key_scope::KeyTarget::Folder(
                             "Intra/Other Projects/API".into(),
                         ),
+                        key_type: Default::default(),
                     });
                 if state == "rotate-open" {
                     if let Some(at) = modal

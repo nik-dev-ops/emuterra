@@ -160,6 +160,11 @@ fn sftp_handler(root: PathBuf) -> SubsystemHandler {
 fn window_settings(fixture: &Fixture) -> emuterra_session::Settings {
     let mut settings = emuterra_session::Settings::default();
     let journal = fixture.dir.join("transfers.json");
+    // The hosts here are typed, not saved; the offer to save them is not what
+    // this journey is about.
+    settings
+        .set("ssh.offer_save_typed", "false")
+        .expect("the key is in the schema");
     settings
         .set("transfer.journal_path", &journal.to_string_lossy())
         .expect("the journal's path is a setting");

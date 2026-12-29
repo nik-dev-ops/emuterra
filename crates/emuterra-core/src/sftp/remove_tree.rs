@@ -21,7 +21,7 @@
 //! The walk is written against [`RemoteFiles`], so it is the same walk for
 //! the window, the command line and a test's in-memory server.
 
-use super::{RemoteEntryKind, RemoteFiles, SftpFault};
+use super::{RemoteEntry, RemoteEntryKind, RemoteFiles, SftpFault};
 
 /// How deep the walk goes. A tree deeper than this is refused at its
 /// bottom and reported, so a server that fabricates folders cannot keep the
@@ -79,6 +79,122 @@ impl RemoveReport {
     /// Whether everything asked for is gone.
     pub fn is_complete(&self) -> bool {
         self.failures.is_empty()
+    }
+}
+
+/// Why an original of a move is still there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MoveLeft {
+    /// The entry was not copied.
+    NotCopied(String),
+    /// The file is not the one that was copied any more.
+    Changed(String),
+    /// The entry could not be read or removed.
+    Failed(String, String),
+}
+
+/// What a move copied, by the path it was read from: the size and the
+/// modification time (`0` when unknown).
+pub type Copied = std::collections::BTreeMap<String, (u64, u64)>;
+
+/// Removes the original of a move, only when all of it is in `copied` and
+/// unchanged. Otherwise nothing is removed and the answer names what stands in
+/// the way. A link is removed as a link, never its target.
+pub fn remove_moved(
+    files: &mut (impl RemoteFiles + ?Sized),
+    path: &str,
+    copied: &Copied,
+) -> Vec<MoveLeft> {
+    let (parent, name) = match path.trim_end_matches('/').rsplit_once('/') {
+        Some(("", name)) => ("/", name),
+        Some((parent, name)) => (parent, name),
+        None => (".", path),
+    };
+    let entry = match files.list(parent) {
+        Ok(listing) => listing.entries.into_iter().find(|entry| entry.name == name),
+        Err(fault) => return vec![MoveLeft::Failed(path.to_string(), format!("{fault:?}"))],
+    };
+    let Some(entry) = entry else {
+        return vec![MoveLeft::Failed(path.to_string(), "not found".to_string())];
+    };
+    let mut left = Vec::new();
+    let mut plain = Vec::new();
+    let mut folders = Vec::new();
+    match entry.kind {
+        RemoteEntryKind::Symlink => {
+            let below = format!("{path}/");
+            if copied.contains_key(path) || copied.keys().any(|key| key.starts_with(&below)) {
+                plain.push(path.to_string());
+            } else {
+                left.push(MoveLeft::NotCopied(path.to_string()));
+            }
+        }
+        RemoteEntryKind::Directory => {
+            folders.push(path.to_string());
+            let mut next = 0;
+            while next < folders.len() {
+                let folder = folders[next].clone();
+                next += 1;
+                let listing = match files.list(&folder) {
+                    Ok(listing) if !listing.truncated => listing,
+                    Ok(_) => {
+                        left.push(MoveLeft::Failed(folder, "too many entries".to_string()));
+                        continue;
+                    }
+                    Err(fault) => {
+                        left.push(MoveLeft::Failed(folder, format!("{fault:?}")));
+                        continue;
+                    }
+                };
+                for child in listing.entries {
+                    if child.name == "." || child.name == ".." {
+                        continue;
+                    }
+                    let at = child_path(&folder, &child.name);
+                    match child.kind {
+                        RemoteEntryKind::Directory => folders.push(at),
+                        RemoteEntryKind::File => check(at, &child, copied, &mut plain, &mut left),
+                        _ => left.push(MoveLeft::NotCopied(at)),
+                    }
+                }
+            }
+        }
+        _ => check(path.to_string(), &entry, copied, &mut plain, &mut left),
+    }
+    if !left.is_empty() {
+        return left;
+    }
+    for file in plain {
+        if let Err(fault) = files.remove(&file, false) {
+            left.push(MoveLeft::Failed(file, format!("{fault:?}")));
+        }
+    }
+    // The deepest first: a folder that gained an entry meanwhile stays.
+    for folder in folders.into_iter().rev() {
+        if let Err(fault) = files.remove(&folder, true) {
+            left.push(MoveLeft::Failed(folder, format!("{fault:?}")));
+        }
+    }
+    left
+}
+
+fn check(
+    path: String,
+    entry: &RemoteEntry,
+    copied: &Copied,
+    plain: &mut Vec<String>,
+    left: &mut Vec<MoveLeft>,
+) {
+    match copied.get(&path) {
+        None => left.push(MoveLeft::NotCopied(path)),
+        Some((size, mtime)) => {
+            let moved = entry.modified.and_then(|time| u64::try_from(time).ok());
+            if entry.size != *size || (*mtime != 0 && moved.is_some_and(|now| now != *mtime)) {
+                left.push(MoveLeft::Changed(path));
+            } else {
+                plain.push(path);
+            }
+        }
     }
 }
 
@@ -441,5 +557,44 @@ mod tests {
             fault.request_sentence(),
             "the server refused the request: SSH_FX_FAILURE (4): Failure"
         );
+    }
+
+    fn copied(files: &[&str]) -> Copied {
+        files
+            .iter()
+            .map(|path| (path.to_string(), (0, 0)))
+            .collect()
+    }
+
+    #[test]
+    fn a_moved_folder_stays_whole_when_an_entry_was_not_copied() {
+        use RemoteEntryKind::{Directory, File, Symlink};
+        let mut server = Memory::with(&[
+            ("/top", Directory),
+            ("/top/a", File),
+            ("/top/link", Symlink),
+        ]);
+        let left = remove_moved(&mut server, "/top", &copied(&["/top/a"]));
+        assert_eq!(left, [MoveLeft::NotCopied("/top/link".to_string())]);
+        assert!(server.tree.contains_key("/top/a"), "nothing was removed");
+
+        server.tree.remove("/top/link");
+        let other_size = [("/top/a".to_string(), (7, 0))].into_iter().collect();
+        let left = remove_moved(&mut server, "/top", &other_size);
+        assert_eq!(left, [MoveLeft::Changed("/top/a".to_string())]);
+
+        assert!(remove_moved(&mut server, "/top", &copied(&["/top/a"])).is_empty());
+        assert!(server.tree.is_empty());
+    }
+
+    #[test]
+    fn a_moved_link_goes_as_a_link() {
+        use RemoteEntryKind::{Directory, File, Symlink};
+        let mut server =
+            Memory::with(&[("/top", Directory), ("/top/link", Symlink), ("/kept", File)]);
+        let left = remove_moved(&mut server, "/top/link", &copied(&["/top/link/a"]));
+        assert!(left.is_empty(), "{left:?}");
+        assert!(!server.tree.contains_key("/top/link"));
+        assert!(server.tree.contains_key("/kept"));
     }
 }

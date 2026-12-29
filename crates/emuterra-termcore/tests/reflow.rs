@@ -1,7 +1,7 @@
 //! This test covers the mechanics; the scheduling is not in this crate and
 //! `resize` deliberately does **not** interrupt.
 
-use emuterra_termcore::{CellWidth, Terminal};
+use emuterra_termcore::{CellWidth, Limits, Terminal};
 
 fn t(cols: u16, rows: u16) -> Terminal {
     Terminal::new(cols, rows)
@@ -245,22 +245,17 @@ fn content(term: &Terminal) -> String {
     out.join("\n")
 }
 
-/// A wide character that does not fit in the last column **moves to the next row
-/// and leaves a space behind it** — that is what every real terminal does, and it
-/// is the only way to avoid a half glyph. The space is part of the screen image,
-/// not a mistake: that is exactly why the content cannot be compared byte by
-/// byte across widths when a row contains CJK, and why
-/// `every_width_gives_the_same_logical_text` therefore uses only ASCII.
+/// A wide character is never split: when it does not fit, the whole of it moves
+/// to the next row and the column it leaves is not part of the line.
 #[test]
-fn a_wide_character_that_does_not_fit_moves_to_the_next_row_and_leaves_a_space() {
+fn a_wide_character_that_does_not_fit_moves_to_the_next_row_and_adds_no_space() {
     let mut term = t(6, 6);
     fill(&mut term, "\u{4E2D}\u{6587}x");
     term.resize(3, 6);
     assert_eq!(
         logical_text(&term),
-        "\u{4E2D} \u{6587}x",
-        "the first character stays, the second moves to the next row, the space is \
-         expected"
+        "\u{4E2D}\u{6587}x",
+        "the second character moves to the next row, and the column it left is not text"
     );
 
     // The invariant the renderer actually checks while drawing: a cell marked as
@@ -427,4 +422,500 @@ fn the_cursor_stays_in_the_grid_after_resize() {
         c.col
     );
     assert!(c.row < 3);
+}
+
+/// `count` numbered lines, `l00` onwards, with the cursor after the last one.
+fn numbered(term: &mut Terminal, count: usize) {
+    let text: Vec<String> = (0..count).map(|i| format!("l{i:02}")).collect();
+    term.advance(text.join("\r\n").as_bytes());
+}
+
+/// The history and the screen together, one line per row, trailing blanks dropped.
+fn everything(term: &Terminal) -> String {
+    let screen: Vec<String> = (0..term.grid().rows())
+        .map(|r| term.row_text(r).trim_end().to_string())
+        .collect();
+    format!("{}\n{}", term.scrollback_text(), screen.join("\n"))
+        .trim()
+        .to_string()
+}
+
+#[test]
+fn shrinking_behind_the_alternate_screen_keeps_the_shells_rows() {
+    let mut term = t(20, 20);
+    numbered(&mut term, 19);
+    let before = everything(&term);
+
+    term.advance(b"\x1b[?1049h");
+    term.advance(b"full screen program");
+    term.resize(20, 10);
+    term.advance(b"\x1b[?1049l");
+
+    assert_eq!(everything(&term), before);
+    assert!(
+        !term.scrollback_text().contains("full screen"),
+        "the alternate screen's rows are never kept"
+    );
+}
+
+#[test]
+fn narrowing_behind_the_alternate_screen_keeps_the_shells_rows() {
+    let mut term = t(8, 2);
+    term.advance(b"abcdefghijkl");
+
+    term.advance(b"\x1b[?1049h");
+    term.resize(3, 2);
+    term.advance(b"\x1b[?1049l");
+
+    let kept = everything(&term).replace('\n', "");
+    for piece in ["abc", "def", "ghi", "jkl"] {
+        assert!(kept.contains(piece), "{piece} is gone: {kept:?}");
+    }
+}
+
+#[test]
+fn the_shells_saved_cursor_follows_its_text_through_a_shrink() {
+    let mut term = t(20, 20);
+    numbered(&mut term, 19);
+
+    term.advance(b"\x1b[?1049h");
+    term.resize(20, 10);
+    term.advance(b"\x1b[?1049l");
+
+    let cursor = term.snapshot().cursor;
+    assert_eq!(term.row_text(cursor.row).trim_end(), "l18");
+    assert_eq!(cursor.col, 3);
+}
+
+#[test]
+fn the_shells_saved_cursor_follows_its_text_through_a_narrowing() {
+    let mut term = t(8, 8);
+    term.advance(b"abcdefgh\r\n$ ");
+
+    term.advance(b"\x1b[?1049h");
+    term.resize(4, 8);
+    term.advance(b"\x1b[?1049l");
+
+    let cursor = term.snapshot().cursor;
+    assert_eq!(term.row_text(cursor.row).trim_end(), "$");
+    assert_eq!(cursor.col, 2);
+}
+
+#[test]
+fn a_cursor_saved_by_the_full_screen_program_leaves_the_shells_alone() {
+    let mut term = t(20, 6);
+    term.advance(b"one\r\ntwo");
+
+    term.advance(b"\x1b[?1049h\x1b[5;9H\x1b7\x1b[H\x1b8\x1b[?1049l");
+
+    let cursor = term.snapshot().cursor;
+    assert_eq!((cursor.row, cursor.col), (1, 3));
+}
+
+#[test]
+fn a_shrink_behind_the_alternate_screen_does_not_move_its_pictures_or_selection() {
+    let mut term = t(20, 8);
+    numbered(&mut term, 8);
+    term.advance(b"\x1b[?1049h");
+    let total = term.grid().scrolled_total();
+    let epoch = term.grid().reflow_epoch();
+
+    term.resize(20, 4);
+
+    assert_eq!(
+        term.grid().scrolled_total(),
+        total,
+        "pictures are anchored to this count, and no alternate row moved"
+    );
+    assert_ne!(
+        term.grid().reflow_epoch(),
+        epoch,
+        "the alternate rows have new ids, so a selection over them is dropped"
+    );
+}
+
+#[test]
+fn shrinking_drops_the_blank_rows_below_the_cursor_first() {
+    let mut term = t(20, 40);
+    term.advance(b"one\r\ntwo\r\n$ ");
+
+    term.resize(20, 20);
+
+    assert_eq!(term.scrollback_len(), 0, "nothing had to leave the screen");
+    assert_eq!(term.row_text(2).trim_end(), "$");
+    let cursor = term.snapshot().cursor;
+    assert_eq!((cursor.row, cursor.col), (2, 2));
+}
+
+#[test]
+fn the_cursor_moves_up_with_the_rows_that_go_to_the_history() {
+    let mut term = t(20, 10);
+    numbered(&mut term, 10);
+    term.advance(b"\x1b[7;3H");
+
+    term.resize(20, 6);
+
+    assert_eq!(term.scrollback_text(), "l00\nl01\nl02\nl03");
+    let cursor = term.snapshot().cursor;
+    assert_eq!(term.row_text(cursor.row).trim_end(), "l06");
+    assert_eq!(cursor.col, 2);
+}
+
+#[test]
+fn text_below_the_cursor_is_kept_when_the_screen_shrinks() {
+    let mut term = t(20, 10);
+    term.advance(b"l00\r\nl01\r\nl02\r\nl03\r\nl04\r\nl05\x1b[1;1H\x1b[B\x1b[B\x1b[B");
+
+    term.resize(20, 4);
+
+    assert_eq!(everything(&term), "l00\nl01\nl02\nl03\nl04\nl05");
+    assert_eq!(term.scrollback_text(), "l00\nl01");
+    let cursor = term.snapshot().cursor;
+    assert_eq!(term.row_text(cursor.row).trim_end(), "l03");
+}
+
+#[test]
+fn a_coloured_blank_row_is_not_dropped_as_empty() {
+    let mut term = t(10, 6);
+    term.advance(b"a\x1b[6;1H\x1b[44m\x1b[K\x1b[0m\x1b[2;1H");
+
+    term.resize(10, 5);
+
+    assert_eq!(term.scrollback_text(), "a", "the bar at the bottom stays");
+}
+
+#[test]
+fn the_saved_cursor_moves_up_with_its_text() {
+    let mut term = t(20, 10);
+    numbered(&mut term, 10);
+    term.advance(b"\x1b[8;2H\x1b7\x1b[10;1H");
+
+    term.resize(20, 6);
+    term.advance(b"\x1b8");
+
+    let cursor = term.snapshot().cursor;
+    assert_eq!(term.row_text(cursor.row).trim_end(), "l07");
+}
+
+/// Every logical line of the history and the screen: rows are joined while they
+/// say they continue, trailing blanks and trailing empty lines dropped.
+fn logical_lines(term: &Terminal) -> Vec<String> {
+    let grid = term.grid();
+    let total = grid.scrollback_len() + usize::from(grid.rows());
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for index in 0..total {
+        let row = grid.line(grid.line_id_of(index)).expect("a row in range");
+        for cell in row.cells() {
+            if !cell.is_continuation() {
+                current.push(cell.ch());
+            }
+        }
+        if !row.is_wrapped() {
+            lines.push(std::mem::take(&mut current).trim_end().to_string());
+        }
+    }
+    lines.push(current.trim_end().to_string());
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines
+}
+
+/// The text of the cursor's logical line up to the cursor, and how many logical
+/// lines precede it.
+fn up_to_the_cursor(term: &Terminal) -> (usize, String) {
+    let grid = term.grid();
+    let cursor = grid.cursor();
+    let at = grid.scrollback_len() + usize::from(cursor.row);
+    let stop = usize::from(cursor.col) + usize::from(grid.pending_wrap());
+    let (mut number, mut text) = (0, String::new());
+    for index in 0..=at {
+        let row = grid.line(grid.line_id_of(index)).expect("a row in range");
+        let limit = if index == at { stop } else { usize::MAX };
+        for cell in row.cells().iter().take(limit) {
+            if !cell.is_continuation() {
+                text.push(cell.ch());
+            }
+        }
+        if index < at && !row.is_wrapped() {
+            number += 1;
+            text.clear();
+        }
+    }
+    (number, text.trim_end().to_string())
+}
+
+#[test]
+fn narrowing_keeps_the_newest_text_on_screen_and_the_history_in_order() {
+    let mut term = t(8, 3);
+    term.advance(b"oldold11\r\nnewnew22\r\n$ ");
+
+    term.resize(4, 3);
+
+    assert_eq!(term.scrollback_text(), "oldo\nld11");
+    assert_eq!(logical_lines(&term), ["oldold11", "newnew22", "$"]);
+    let cursor = term.grid().cursor();
+    assert_eq!((cursor.row, cursor.col), (2, 2));
+}
+
+#[test]
+fn a_pending_wrap_follows_its_character() {
+    let mut term = t(4, 3);
+    term.advance(b"abcd");
+
+    term.resize(8, 3);
+    assert_eq!(up_to_the_cursor(&term), (0, "abcd".to_string()));
+    assert_eq!(term.grid().cursor().col, 4);
+
+    term.resize(2, 3);
+    assert_eq!(up_to_the_cursor(&term), (0, "abcd".to_string()));
+    assert!(term.grid().pending_wrap());
+}
+
+#[test]
+fn widening_never_pushes_the_newest_rows_out() {
+    let mut term = t(8, 3);
+    term.advance(b"aaaaaaaabbbbbbbb\r\ncccc\r\n$ ");
+    let before = logical_lines(&term);
+
+    term.resize(4, 3);
+    term.resize(16, 3);
+
+    assert_eq!(logical_lines(&term), before);
+    assert_eq!(term.row_text(2).trim_end(), "$");
+}
+
+#[test]
+fn a_wide_character_moved_to_the_next_row_adds_no_space() {
+    let mut term = t(8, 4);
+    term.advance("abc\u{65e5}\u{672c}".as_bytes());
+    let before = logical_lines(&term);
+
+    for width in [4, 6, 5, 8] {
+        term.resize(width, 4);
+        assert_eq!(logical_lines(&term), before, "width {width}");
+    }
+}
+
+#[test]
+fn a_cleared_screen_is_not_joined_to_the_history_by_a_resize() {
+    let mut term = t(4, 2);
+    term.advance(b"abcdefghij\x1b[2J\x1b[Hnew");
+
+    term.resize(20, 2);
+
+    assert!(
+        logical_lines(&term).iter().any(|l| l == "new"),
+        "{:?}",
+        logical_lines(&term)
+    );
+}
+
+#[test]
+fn pictures_are_dropped_when_their_rows_move_and_kept_when_they_do_not() {
+    let mut term = t(8, 4);
+    term.advance(b"one\r\ntwo");
+    let epoch = term.grid().image_epoch();
+    term.resize(12, 4);
+    assert_eq!(term.grid().image_epoch(), epoch, "no row moved");
+
+    term.advance(b"\r\nabcdefghijkl\r\nx");
+    term.resize(4, 4);
+    assert_ne!(term.grid().image_epoch(), epoch);
+}
+
+/// Random text and random resizes lose nothing, reorder nothing and keep the
+/// cursor on its character, whatever the history is stored as.
+#[test]
+fn any_sequence_of_resizes_keeps_the_text_and_the_cursor() {
+    for seed in [
+        1u64, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597,
+    ] {
+        let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut next = move |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % n
+        };
+        let limits = Limits {
+            scrollback: 0,
+            scrollback_hot_lines: 1 + next(6) as usize,
+            scrollback_block_lines: 1 + next(5) as usize,
+            ..Limits::default()
+        };
+        let mut term = Terminal::with_limits(2 + next(20) as u16, 1 + next(8) as u16, limits);
+        for _ in 0..next(12) {
+            for _ in 0..next(50) {
+                let c = match next(12) {
+                    0 => ' ',
+                    1 => '\u{65e5}',
+                    n => char::from(b'a' + n as u8),
+                };
+                term.advance(c.to_string().as_bytes());
+            }
+            term.advance(b"\r\n");
+        }
+        term.advance(b"user$ ");
+        let text = logical_lines(&term);
+        let cursor = up_to_the_cursor(&term);
+
+        for step in 0..30 {
+            let full_screen = next(4) == 0;
+            if full_screen {
+                term.advance(b"\x1b[?1049h");
+            }
+            for _ in 0..1 + next(3) {
+                term.resize(2 + next(29) as u16, 1 + next(12) as u16);
+                if next(3) == 0 {
+                    let width = term.grid().cols();
+                    term.grid_mut().relay_scrollback(width, 0);
+                }
+                if next(3) == 0 {
+                    let width = term.grid().cols();
+                    term.grid_mut().relay_scrollback(width, 1000);
+                }
+            }
+            if full_screen {
+                term.advance(b"\x1b[?1049l");
+            }
+            let width = term.grid().cols();
+            term.grid_mut().relay_scrollback(width, 1000);
+            assert_eq!(logical_lines(&term), text, "seed {seed} step {step}");
+            assert_eq!(up_to_the_cursor(&term), cursor, "seed {seed} step {step}");
+        }
+    }
+}
+
+#[test]
+fn a_saved_cursor_can_be_restored_more_than_once() {
+    for (save, restore) in [("\x1b7", "\x1b8"), ("\x1b[s", "\x1b[u")] {
+        let mut term = t(20, 6);
+        term.advance(format!("\x1b[3;5H{save}\x1b[H{restore}\x1b[H{restore}").as_bytes());
+        let cursor = term.grid().cursor();
+        assert_eq!((cursor.row, cursor.col), (2, 4), "{save:?}");
+    }
+}
+
+#[test]
+fn restoring_without_a_save_goes_home_with_default_attributes() {
+    for restore in ["\x1b8", "\x1b[u"] {
+        let mut term = t(20, 6);
+        term.advance(format!("\x1b[3;5H\x1b[31;1m{restore}x").as_bytes());
+        assert_eq!(term.row_text(0).trim_end(), "x", "{restore:?}");
+        let plain = t(20, 6).grid().style();
+        assert_eq!(term.grid().style(), plain);
+    }
+}
+
+#[test]
+fn leaving_an_alternate_screen_that_was_never_entered_leaves_the_cursor() {
+    let mut term = t(20, 6);
+    term.advance(b"\x1b[3;5H\x1b[?1049l");
+    let cursor = term.grid().cursor();
+    assert_eq!((cursor.row, cursor.col), (2, 4));
+}
+
+#[test]
+fn re_laying_history_that_was_already_read_loses_no_row() {
+    let limits = Limits {
+        scrollback: 0,
+        scrollback_hot_lines: 1,
+        scrollback_block_lines: 4,
+        ..Limits::default()
+    };
+    let mut term = Terminal::with_limits(12, 2, limits);
+    for i in 0..12 {
+        term.advance(format!("line-{i:02}-abcd\r\n").as_bytes());
+    }
+    let before = logical_lines(&term);
+
+    term.resize(5, 2);
+    assert_eq!(logical_lines(&term), before, "read before the re-lay");
+    term.grid_mut().relay_scrollback(5, 1000);
+
+    assert_eq!(logical_lines(&term), before);
+}
+
+/// A 20x4 screen of three lines and a prompt, on a host that repaints.
+fn on_a_repainting_host() -> Terminal {
+    let mut term = t(20, 4);
+    term.grid_mut().set_host_repaints(true);
+    term.advance(b"one-0123456789\r\ntwo-0123456789\r\nthree-012345678\r\n$ ");
+    term
+}
+
+/// What the console sends after a resize: home, the rows it holds, the rest
+/// erased, the cursor.
+fn repaint(term: &mut Terminal, rows: &[&str], cursor: (u16, u16)) {
+    let mut bytes = String::from("\x1b[?25l\x1b[H");
+    for row in 0..usize::from(term.grid().rows()) {
+        if row > 0 {
+            bytes.push_str("\r\n");
+        }
+        let text = rows.get(row).copied().unwrap_or("");
+        bytes.push_str(text);
+        // A full row is not followed by an erase, which would take its last
+        // character.
+        if text.len() < usize::from(term.grid().cols()) {
+            bytes.push_str("\x1b[K");
+        }
+    }
+    bytes.push_str(&format!("\x1b[{};{}H\x1b[?25h", cursor.0 + 1, cursor.1 + 1));
+    term.advance(bytes.as_bytes());
+}
+
+#[test]
+fn a_repaint_after_widening_overwrites_no_history() {
+    let mut term = on_a_repainting_host();
+    let before = logical_lines(&term);
+
+    term.resize(10, 4);
+    // At ten columns the console holds the last four rows.
+    repaint(&mut term, &["6789", "three-0123", "45678", "$ "], (3, 2));
+    assert_eq!(logical_lines(&term), before, "narrowed");
+
+    term.resize(20, 4);
+    repaint(&mut term, &["6789", "three-012345678", "$ "], (2, 2));
+    assert_eq!(logical_lines(&term), before, "widened");
+}
+
+#[test]
+fn a_repainting_host_gets_no_row_back_from_the_history() {
+    let mut term = on_a_repainting_host();
+    term.resize(10, 4);
+    let history = term.scrollback_text();
+
+    let report = term.resize(40, 12);
+
+    assert_eq!(report.restored_from_scrollback, 0);
+    assert_eq!(term.scrollback_text(), history);
+    let screen: Vec<String> = (0..3)
+        .map(|r| term.row_text(r).trim_end().to_string())
+        .collect();
+    assert_eq!(screen, ["6789", "three-012345678", "$"]);
+    let cursor = term.grid().cursor();
+    assert_eq!((cursor.row, cursor.col), (2, 2));
+}
+
+/// The console re-lays the shell's screen once, when the full-screen program
+/// ends, from the size it had when the program started.
+#[test]
+fn a_repainting_host_re_lays_the_shells_screen_once_after_the_full_screen() {
+    let mut term = on_a_repainting_host();
+    term.advance(b"\x1b[?1049h");
+    term.resize(12, 4);
+    term.resize(9, 4);
+
+    term.advance(b"\x1b[?1049l");
+
+    // From twenty columns to nine directly: each line takes two rows, and the
+    // last four rows of the seven stay.
+    let screen: Vec<String> = (0..4)
+        .map(|r| term.row_text(r).trim_end().to_string())
+        .collect();
+    assert_eq!(screen, ["56789", "three-012", "345678", "$"]);
+    let cursor = term.grid().cursor();
+    assert_eq!((cursor.row, cursor.col), (3, 2));
 }

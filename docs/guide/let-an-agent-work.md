@@ -81,8 +81,15 @@ When the request is narrow enough, the panel shows what an answer would cover
 
 A remembered command covers a longer line only when every part of it is covered:
 after `cargo test`, `cargo test && rm -rf build` still asks. A destructive
-command, a pipe, a script and a new host are asked about each time. To take an
-answer back, remove its entry in Settings -> AI.
+command, a pipe, a script and a new host are asked about each time.
+
+To take an answer back:
+
+- **Allow while connected** is kept only by the running MCP server and is not
+  listed in Settings. It ends when the agent disconnects; to end it earlier,
+  disconnect the agent (quit it, or stop the MCP server in its settings).
+- **Always on this host** is listed in Settings -> AI, *Allowed without asking
+  again* (`ai.mcp.grants`). Remove the entry, and the next call asks again.
 
 ## Open hosts only
 

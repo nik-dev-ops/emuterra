@@ -422,3 +422,55 @@ fn the_serbian_picker_needs_the_same_scroll_the_english_one_does() {
         640.0 * cfg.scale
     );
 }
+
+/// **The sentence of an empty list stands inside the list's frame**, at the
+/// inset the list's rows have — and a long one wraps inside it instead of
+/// running over the frame.
+#[test]
+fn an_empty_lists_sentence_has_the_inset_of_its_rows() {
+    use emuterra_ui::parallel_dialog::ParallelDialog;
+    use emuterra_ui::parallel_panel::ParallelForm;
+
+    let form = ParallelForm::from_settings(&emuterra_session::Settings::default());
+    let mut modal = ParallelDialog::new(form, emuterra_parallel::Hosts::new(Vec::new(), 8)).modal();
+    let cfg = chrome_config();
+    let face = a_font();
+    let m = Measurer::new(&face, cfg.font_px);
+    let long = "Nothing matches the selection. ".repeat(6);
+    let index = modal
+        .rows
+        .iter()
+        .position(|row| matches!(row, ModalRow::List { .. }))
+        .expect("the form has a preview list");
+    for sentence in ["Nothing matches.", long.trim_end()] {
+        if let ModalRow::List { empty, .. } = &mut modal.rows[index] {
+            *empty = sentence.to_string();
+        }
+        let (chrome, geo) = painted(&modal);
+        let band =
+            emuterra_ui::chrome::modal_row_band(&geo, &cfg, &m, index).expect("the list is drawn");
+        let frame = emuterra_ui::chrome::modal_list_frame(&band);
+        let lines: Vec<_> = chrome
+            .labels
+            .iter()
+            .filter(|l| !l.text.is_empty() && sentence.contains(&l.text))
+            .collect();
+        assert!(!lines.is_empty(), "the sentence is not painted");
+        for line in &lines {
+            assert!(
+                (line.x - (frame.x + 12.0)).abs() < 0.01,
+                "{:?} starts at {} beside a frame at {}",
+                line.text,
+                line.x,
+                frame.x
+            );
+            assert!(
+                line.x + m.with_px(line.px).width(&line.text) <= frame.x + frame.w - 12.0 + 0.01,
+                "{:?} runs over the frame",
+                line.text
+            );
+        }
+        let said: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(said.join(" "), sentence, "the sentence is said whole");
+    }
+}

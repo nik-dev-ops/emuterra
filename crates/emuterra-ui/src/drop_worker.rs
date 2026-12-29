@@ -274,7 +274,7 @@ fn drive<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let journal = emuterra_session::Paths::resolve().transfers_journal(&settings);
+    let journal = crate::queue_worker::configured_journal(&settings);
     let mut streams = streams.into_iter();
     let Some(first) = streams.next() else {
         let _ = from_worker.send(DropEvent::Failed {
@@ -303,7 +303,10 @@ fn drive<S>(
             break;
         }
     }
-    let mut runner = runner.with_journal(&journal);
+    let mut runner = match &journal {
+        Some(journal) => runner.with_journal(journal),
+        None => runner,
+    };
     // The **progress**: the bytes that move, as they move.
     let progress_sender = from_worker.clone();
     runner.set_progress(Box::new(move |event| match event {

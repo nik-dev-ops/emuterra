@@ -597,8 +597,9 @@ pub struct ParallelDialog {
     refusal: Option<String>,
     /// The rows of the run, when it has any.
     results: Option<ResultsView>,
-    /// Whether the person has already said *Run* to a run over the threshold.
-    confirmed: bool,
+    /// Each host and its command that the person was asked about, for a run
+    /// over the threshold.
+    confirmed: Option<Vec<(String, String)>>,
     /// Whether a run is **going on** right now.
     ///
     /// The results panel's own answer: while the run is going on the panel
@@ -622,7 +623,7 @@ impl ParallelDialog {
             preview: None,
             refusal: None,
             results: None,
-            confirmed: false,
+            confirmed: None,
             running: false,
             mode: ViewMode::Table,
         };
@@ -842,10 +843,20 @@ impl ParallelDialog {
     /// *Run* again — which happens once, and only for a run over the
     /// threshold.
     pub fn confirm(&mut self) -> bool {
-        if !self.needs_confirmation() || self.confirmed {
+        if !self.needs_confirmation() {
             return true;
         }
-        self.confirmed = true;
+        let asked = self.preview.as_ref().map(|preview| {
+            preview
+                .rows()
+                .into_iter()
+                .map(|(alias, command)| (alias.to_string(), command.to_string()))
+                .collect()
+        });
+        if self.confirmed == asked {
+            return true;
+        }
+        self.confirmed = asked;
         false
     }
 

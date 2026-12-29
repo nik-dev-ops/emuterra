@@ -47,7 +47,7 @@ impl TerminalApp {
         &mut self,
         tasks: &[emuterra_transfer::journal::JournalTask],
     ) -> usize {
-        let path = emuterra_session::Paths::resolve().transfers_journal(&self.settings);
+        let path = self.journal_path();
         let mut sink =
             emuterra_transfer::journal::JournalSink::new(path, std::time::Duration::ZERO);
         let mut removed = Vec::new();
@@ -554,13 +554,15 @@ impl TerminalApp {
             SftpPick::Download {
                 items,
                 open_after,
-                owner,
+                connection,
                 ..
-            } => match self.pending_operation_pane(owner) {
+            } => match self.pending_connection_pane(connection) {
                 Some(pane) => self.download_answered(items, open_after, Some(pane), answer),
                 None => self.note = tr!("sftp-picker.session-gone"),
             },
-            SftpPick::Upload { remote, owner, .. } => match self.pending_operation_pane(owner) {
+            SftpPick::Upload {
+                remote, connection, ..
+            } => match self.pending_connection_pane(connection) {
                 Some(pane) => self.upload_answered(remote, Some(pane), answer),
                 None => self.note = tr!("sftp-picker.session-gone"),
             },
@@ -632,15 +634,14 @@ impl TerminalApp {
         pane: Option<usize>,
     ) {
         self.sftp_open_after_fetch = Some(local.clone());
-        let asked = self.start_edit_worker_on(pane)
-            && self.edit_worker.as_ref().is_some_and(|worker| {
-                worker.send(crate::edit_worker::EditRequest::Fetch { remote, local })
-            });
-        if !asked {
-            self.note = tr!("edit.no-remote").to_string();
-            return;
+        let connection = match pane {
+            Some(index) => self.connection_of(index),
+            None => self.browser_connection(),
+        };
+        let request = crate::edit_worker::EditRequest::Fetch { remote, local };
+        if self.ask_edit_worker(connection, request) {
+            self.note = tr!("edit.downloading").to_string();
         }
-        self.note = tr!("edit.downloading").to_string();
     }
 
     /// Queues the download **to the place the person chose**.
@@ -1087,7 +1088,7 @@ impl TerminalApp {
             return false;
         };
         let subsystem = self.settings.bool_or_default("ssh.sftp_subsystem");
-        let settings = self.settings.clone();
+        let settings = self.worker_settings();
         // The **durable identity** of this pane's connection: the journal
         // is written against the alias the connect dialled and the resolved
         // `user@host:port` store key, and **never** against the tab's
@@ -1158,7 +1159,7 @@ impl TerminalApp {
         want_sudo: bool,
         opener: crate::queue_worker::QueueStreamOpener,
     ) -> bool {
-        let settings = self.settings.clone();
+        let settings = self.worker_settings();
         let (alias, target) = self.queue_identity(pane);
         let id_base = self.next_queue_worker_base();
         let shared = self.queue_shared();
@@ -1212,7 +1213,7 @@ impl TerminalApp {
             .ssh_config_path
             .as_deref()
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| emuterra_session::Paths::resolve().ssh_config_file());
+            .unwrap_or_default();
         let target = dialed.unwrap_or_else(|| crate::connect::ConnectTarget::named(&alias));
         let resolved = crate::connect::resolve_target(&target, &ssh_config);
         let key = format!("{}@{}:{}", resolved.user, resolved.hostname, resolved.port);
@@ -1319,18 +1320,34 @@ impl TerminalApp {
         direction: emuterra_core::transfer::Direction,
         into: Option<crate::transfer_queue::Destination>,
     ) -> bool {
-        let owner = pane
-            .or_else(|| self.active_pane_index())
+        let index = pane.or_else(|| self.active_pane_index());
+        let owner = index
             .and_then(|index| self.panes.get(index))
             .map(|pane| pane.id);
+        let host = index.map(|index| self.queue_identity(index).0);
         self.ensure_files_tab();
         let Some(tab) = self.files.as_mut() else {
             return false;
         };
         let planned = tab.enqueue_ids(transfers.clone());
-        for transfer in &transfers {
-            tab.remember_retry_plan(transfer.name(), direction, transfer.clone());
+        if let Some((local, connection)) = self.pending_move.take() {
+            self.move_batches.push(super::MoveBatch {
+                items: planned
+                    .iter()
+                    .zip(&transfers)
+                    .map(|(id, transfer)| super::confirm::MoveItem {
+                        planned: *id,
+                        source: transfer.source.clone(),
+                        copied: None,
+                    })
+                    .collect(),
+                local,
+                connection,
+            });
         }
+        let Some(tab) = self.files.as_mut() else {
+            return false;
+        };
         // The **conflict** question: the destination is
         // the **other** pane's current folder, and the names it holds are
         // that pane's own. A transfer whose name is there already asks **in
@@ -1343,8 +1360,39 @@ impl TerminalApp {
             (None, emuterra_core::transfer::Direction::Download) => tab.destination_local(),
         };
         let mode = tab.copy_mode;
+        if let Some(host) = host {
+            let plans = planned
+                .iter()
+                .zip(&transfers)
+                .map(|(id, transfer)| crate::transfer_queue::RetryPlan {
+                    id: *id,
+                    direction,
+                    transfer: transfer.clone(),
+                    owner,
+                    host: host.clone(),
+                    destination: destination.clone(),
+                })
+                .collect();
+            tab.remember_retry_plans(plans);
+        }
         let ready =
             tab.ask_conflicts_for(mode, direction, transfers, &planned, &destination, owner);
+        let asking: Vec<u64> = planned
+            .iter()
+            .copied()
+            .filter(|id| tab.question_of(*id).is_some())
+            .collect();
+        if let Some(connection) = index.and_then(|index| self.connection_of(index)) {
+            for id in &asking {
+                self.question_connections.insert(*id, connection.clone());
+            }
+        }
+        // A file the mode skips is not copied, so a move keeps its originals.
+        for id in &planned {
+            if !asking.contains(id) && !ready.iter().any(|(sent, ..)| sent == id) {
+                self.keep_originals(*id, None);
+            }
+        }
         self.refresh_files_panel();
         // Every transfer is waiting for an answer: nothing goes to the worker
         // yet, and the rows are there with their questions.
@@ -1377,6 +1425,11 @@ impl TerminalApp {
             };
             group.push((id, transfer));
         }
+        let moving: Vec<u64> = planned
+            .iter()
+            .copied()
+            .filter(|id| self.row_is_moving(*id))
+            .collect();
         let mut sent = false;
         for (rule, transfers) in groups {
             let (ids, transfers): (Vec<u64>, Vec<crate::transfer_queue::PlannedTransfer>) =
@@ -1387,6 +1440,11 @@ impl TerminalApp {
                 transfers,
                 conflict: rule,
             };
+            let request = if plan.planned.iter().any(|id| moving.contains(id)) {
+                crate::queue_worker::QueueRequest::EnqueueMove(plan)
+            } else {
+                crate::queue_worker::QueueRequest::Enqueue(plan)
+            };
             // The plan goes to **that session's** worker; the planned ids
             // are recorded with it so a later `Failed` answer knows which
             // rows were this host's.
@@ -1396,9 +1454,7 @@ impl TerminalApp {
                 .find(|entry| Some(entry.owner) == owner)
             {
                 entry.planned.extend(ids);
-                sent |= entry
-                    .worker
-                    .send(crate::queue_worker::QueueRequest::Enqueue(plan));
+                sent |= entry.worker.send(request);
             }
         }
         sent
@@ -1449,8 +1505,19 @@ impl TerminalApp {
             return false;
         };
         let direction = question.direction;
-        let pane = self.pending_operation_pane(question.owner);
-        if question.owner.is_some() && pane.is_none() {
+        // The connection the row was queued over, not only its pane: a pane
+        // that connected again may be on another host.
+        let (pane, gone) = match self.question_connections.remove(&id) {
+            Some(connection) => {
+                let pane = self.connection_index(&connection);
+                (pane, pane.is_none())
+            }
+            None => {
+                let pane = self.pending_operation_pane(question.owner);
+                (pane, question.owner.is_some() && pane.is_none())
+            }
+        };
+        if gone {
             // The session the row was queued for is gone: the answer cannot
             // travel, and the row says so instead of waiting for an engine
             // that would move it over another host. The question is closed
@@ -1500,6 +1567,11 @@ impl TerminalApp {
             .or_else(|| self.active_pane_index())
             .and_then(|index| self.panes.get(index))
             .map(|pane| pane.id);
+        let request = if self.row_is_moving(id) {
+            crate::queue_worker::QueueRequest::EnqueueMove(plan)
+        } else {
+            crate::queue_worker::QueueRequest::Enqueue(plan)
+        };
         match self
             .queue_workers
             .iter_mut()
@@ -1507,9 +1579,7 @@ impl TerminalApp {
         {
             Some(entry) => {
                 entry.planned.push(id);
-                entry
-                    .worker
-                    .send(crate::queue_worker::QueueRequest::Enqueue(plan))
+                entry.worker.send(request)
             }
             None => false,
         }
@@ -1582,6 +1652,9 @@ impl TerminalApp {
                             tab.queue.remove(id);
                         }
                     }
+                }
+                crate::queue_worker::QueueEvent::Moved { planned, result } => {
+                    self.move_outcome(planned, result);
                 }
                 crate::queue_worker::QueueEvent::Rows(rows) => {
                     let newly_done: Vec<u64> = rows
@@ -1926,21 +1999,21 @@ impl TerminalApp {
         }
         let pick = match ask {
             PickerAsk::Upload { remote } => {
-                let owner = self.file_operation_owner();
+                let connection = self.browser_connection();
                 let handle = self.file_picker.pick_open(request);
                 SftpPick::Upload {
                     remote,
-                    owner,
+                    connection,
                     handle,
                 }
             }
             PickerAsk::Download { items, open_after } => {
-                let owner = self.file_operation_owner();
+                let connection = self.browser_connection();
                 let handle = self.file_picker.pick_save(request);
                 SftpPick::Download {
                     items,
                     open_after,
-                    owner,
+                    connection,
                     handle,
                 }
             }
@@ -2004,6 +2077,19 @@ impl TerminalApp {
             .or_else(|| self.active_pane().map(|pane| pane.id))
     }
 
+    /// The pane a dialog's answer may act on: the one it was asked from,
+    /// while that still has the connection it had then. `None` for the
+    /// connection is the window's older rule, the active pane.
+    pub(crate) fn pending_connection_pane(
+        &self,
+        connection: Option<super::edit::Connection>,
+    ) -> Option<usize> {
+        match connection {
+            Some(connection) => self.connection_index(&connection),
+            None => self.active_pane_index(),
+        }
+    }
+
     /// The pane a pending operation may act on: the session it was **created
     /// for** while that pane is open, and `None` when it has closed.
     ///
@@ -2039,8 +2125,8 @@ pub(crate) enum SftpPick {
         /// window's own opener. `None` for *Download…*, whose selection goes
         /// through the transfer queue.
         open_after: Option<String>,
-        /// The session the dialog was opened **for** — the browser's pane.
-        owner: Option<crate::pane_tree::PaneId>,
+        /// The pane it was asked from and the connection it had.
+        connection: Option<super::edit::Connection>,
         /// The answer, when it arrives.
         handle: crate::file_dialog::PickHandle,
     },
@@ -2048,8 +2134,8 @@ pub(crate) enum SftpPick {
     Upload {
         /// The remote folder the files go into.
         remote: String,
-        /// The session the dialog was opened **for** — the browser's pane.
-        owner: Option<crate::pane_tree::PaneId>,
+        /// The pane it was asked from and the connection it had.
+        connection: Option<super::edit::Connection>,
         /// The answer, when it arrives.
         handle: crate::file_dialog::PickHandle,
     },

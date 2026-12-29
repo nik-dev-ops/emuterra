@@ -258,10 +258,10 @@ pub struct Macro {
     ///
     /// Because the window's own numbering is its **bookkeeping**: a pane that
     /// is closed makes every pane after it move one place down. The pane's
-    /// identity is never reused, so it names the same pane for as long as the
-    /// window lives — and a window that does not have that pane (a macro that
-    /// was written by hand, or a pane that is gone) plays the macro into the
-    /// **active** pane.
+    /// identity is never reused while the window lives. Another run numbers
+    /// its panes from the start again, so only the window that recorded the
+    /// macro goes to this pane; any other, and a window whose pane is gone,
+    /// plays into the **active** pane.
     pub pane: Option<u64>,
 }
 

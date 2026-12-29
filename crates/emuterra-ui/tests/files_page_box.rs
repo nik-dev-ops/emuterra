@@ -318,8 +318,16 @@ fn a_double_click_on_a_queue_separator_fits_the_column() {
     with_queue_rows(&mut app);
     // A wide window: at the test's usual size the table has no room to give.
     app.refresh_hits((2000, 900));
-    let layout = app.files_page_layout().expect("layout");
-    let fit = layout.queue_fit[1].ceil() as u32;
+    let cfg = emuterra_ui::chrome::ChromeConfig::from_settings(&Default::default());
+    let font = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/fonts/mono-test.ttf"
+    ))
+    .expect("the bundled font");
+    let font = emuterra_termgpu::atlas::load_font(&font).expect("the font loads");
+    let m = emuterra_ui::chrome::Measurer::new(&font, cfg.font_px);
+    let page = app.files_page_model().expect("the page");
+    let fit = emuterra_ui::chrome::files_queue_fit(&cfg, &m, &page)[1].ceil() as u32;
     let (x, y) = centre_of(&app, Hit::FilesQueueColumnEdge(1));
     app.on_pointer_moved(x, y);
     app.double_click_at(x, y);

@@ -665,3 +665,135 @@ fn the_windows_release_build_opens_no_console_window() {
         "a GUI program has no console: --version must attach to the parent's"
     );
 }
+
+fn a_window() -> emuterra_ui::app::TerminalApp {
+    let settings = emuterra_session::Settings::default();
+    let font_bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/fonts/mono-test.ttf"
+    ))
+    .expect("the bundled font");
+    emuterra_ui::app::TerminalApp::with_session(
+        "hosts",
+        emuterra_ui::session::Session::placeholder(80, 24),
+        emuterra_termgpu::RenderMetrics::for_test(),
+        emuterra_termgpu::Faces::single(
+            emuterra_termgpu::atlas::load_font(&font_bytes).expect("the font loads"),
+        ),
+        emuterra_ui::app::Bindings::from_settings(&settings).expect("the bindings parse"),
+        0,
+        emuterra_ui::chrome::ChromeConfig::from_settings(&settings),
+    )
+}
+
+/// A window nobody wired up shows no system dialog, and a second window
+/// asks through whatever the first one was given.
+#[test]
+fn only_a_wired_window_shows_the_system_file_dialog() {
+    let mut plain = a_window();
+    assert!(
+        !plain.file_picker_opens_system_dialog(),
+        "a new window must not reach the system's file dialog"
+    );
+    let second = plain.new_application().expect("a second window");
+    assert!(!second.file_picker_opens_system_dialog());
+
+    let mut wired =
+        a_window().with_file_picker(std::sync::Arc::new(emuterra_ui::file_dialog::OsPicker));
+    let second = wired.new_application().expect("a second window");
+    assert!(second.file_picker_opens_system_dialog());
+}
+
+/// The parts of the system a window can reach are installed by the program
+/// alone: no library code names them.
+#[test]
+fn only_the_program_installs_the_doors_to_the_system() {
+    let src = member_src("emuterra-ui");
+    let doors = [
+        "OsPicker",
+        "urls::SystemOpener",
+        "urls::SystemFileOpener",
+        "urls::system_bell",
+    ];
+    let wiring = read(&src.join("main.rs"));
+    for door in doors {
+        assert!(wiring.contains(door), "the program does not install {door}");
+    }
+    assert!(!rs_files(&src).is_empty());
+    let offenders: Vec<String> = rs_files(&src)
+        .into_iter()
+        .filter(|path| {
+            let own = ["file_dialog.rs", "urls.rs", "main.rs"];
+            !own.iter().any(|name| path.ends_with(name))
+                && !path.components().any(|part| part.as_os_str() == "main")
+        })
+        .flat_map(|path| {
+            let mut found = Vec::new();
+            for door in doors.iter().chain(&["MessageBeep"]) {
+                found.extend(code_lines_naming(&path, door));
+            }
+            found
+        })
+        .collect();
+    assert!(offenders.is_empty(), "{}", offenders.join("\n"));
+}
+
+/// A window nobody wired up has no file or folder of the person's, and the
+/// second window it opens has none either.
+#[test]
+fn an_unwired_window_has_no_path_of_the_persons() {
+    let mut plain = a_window();
+    let second = plain.new_application().expect("a second window");
+    for window in [&plain, &second] {
+        let real: Vec<_> = window
+            .default_state_paths()
+            .into_iter()
+            .filter(|(_, path)| !path.as_os_str().is_empty())
+            .collect();
+        assert!(real.is_empty(), "{real:?}");
+    }
+}
+
+/// The person's directories are resolved by the program alone.
+#[test]
+fn no_library_code_resolves_the_persons_directories() {
+    let src = member_src("emuterra-ui");
+    let doors = ["Paths::resolve", "platform_geometry_path"];
+    let offenders: Vec<String> = rs_files(&src)
+        .into_iter()
+        .filter(|path| {
+            path.file_name().is_some_and(|file| file != "main.rs")
+                && !path.components().any(|part| part.as_os_str() == "main")
+        })
+        .flat_map(|path| {
+            doors
+                .iter()
+                .flat_map(|door| code_lines_naming(&path, door))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(offenders.is_empty(), "{}", offenders.join("\n"));
+}
+
+/// Told where the person's directories are, a window uses them, and so does
+/// the second window it opens.
+#[test]
+fn a_wired_window_uses_the_paths_it_was_given() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = emuterra_session::Paths {
+        config: dir.path().join("config"),
+        data: dir.path().join("data"),
+        cache: dir.path().join("cache"),
+        portable_base: None,
+    };
+    let mut wired = a_window().with_state_paths(paths.clone());
+    let second = wired.new_application().expect("a second window");
+    let used = second.default_state_paths();
+    assert!(
+        used.contains(&("edit cache", paths.cache.join("edit"))),
+        "{used:?}"
+    );
+    assert!(used.contains(&("transfer journal", paths.cache.join("transfers.json"))));
+    let shell_default = emuterra_core::keygen_file::default_path("ed25519").expect("a home");
+    assert!(used.contains(&("new key file", shell_default)), "{used:?}");
+}

@@ -1016,7 +1016,8 @@ pub(crate) fn scp_report(
             sink(event);
         }
     };
-    let mut backend = emuterra_core::scp::ScpBackend::new(conn.channels.clone());
+    let mut backend =
+        emuterra_core::scp::ScpBackend::new(conn.channels.clone()).with_settings(&conn.settings);
     for (i, job) in planned.jobs.iter().enumerate() {
         say(TransferProgress::File {
             name: job.name.clone(),
@@ -1024,7 +1025,7 @@ pub(crate) fn scp_report(
             total: job.size,
         });
         let id = format!("cli-{}-{i}", std::process::id());
-        let result = run_job(&mut backend, &conn.channels, direction, job, &id);
+        let result = run_job(&mut backend, direction, job, &id);
         let ok = result.is_ok();
         if ok {
             say(TransferProgress::File {
@@ -1306,6 +1307,8 @@ pub(crate) struct ScpConn {
     pub channels: emuterra_core::transfer::SessionChannels,
     /// Keeps the connection up.
     _session: emuterra_core::transfer::SyncSession,
+    /// The settings the transfers are bounded by.
+    settings: Box<emuterra_session::Settings>,
 }
 
 /// The mode a command runs in: `--scp` forces SCP; otherwise the bookmark's
@@ -1420,6 +1423,9 @@ pub(crate) fn open_with(
         store_known_hosts,
         Arc::new(emuterra_core::host_key::NoDecider),
     ));
+    let legacy =
+        emuterra_core::connect::LegacyRule::from_settings(settings, files.bookmarks.clone())
+            .allows(alias);
     let opened_way = match sudo {
         Some(asker) => emuterra_core::transfer::open_remote_sudo(
             &resolved,
@@ -1428,6 +1434,7 @@ pub(crate) fn open_with(
             settings,
             Some(store.as_ref()),
             asker,
+            legacy,
         ),
         None => emuterra_core::transfer::open_remote(
             &resolved,
@@ -1435,6 +1442,7 @@ pub(crate) fn open_with(
             verifier.clone(),
             settings,
             mode,
+            legacy,
         ),
     };
     let way = opened_way.map_err(|error| match error {
@@ -1524,6 +1532,7 @@ pub(crate) fn open_with(
             }
             Ok(Opened::Scp(ScpConn {
                 channels,
+                settings: Box::new(settings.clone()),
                 _session: session,
             }))
         }
@@ -1678,6 +1687,20 @@ fn format_event(event: &TransferProgress, tracker: &mut progress::RateTracker) -
     }
 }
 
+/// The sentences of the folders a run refused to copy.
+pub(crate) fn refused_folders(report: &TransferReport) -> Vec<String> {
+    report
+        .refused_trees
+        .iter()
+        .map(|tree| {
+            crate::i18n::t_with(
+                tree.message_key(),
+                &[("destination", &tree.destination), ("reason", &tree.reason)],
+            )
+        })
+        .collect()
+}
+
 /// The result of a run, as the person reads it or as JSON.
 fn summary(json: bool, command: &str, alias: &str, report: &TransferReport) -> String {
     if json {
@@ -1706,6 +1729,7 @@ fn summary(json: bool, command: &str, alias: &str, report: &TransferReport) -> S
             "alias": alias,
             "files": files,
             "notes": report.notes,
+            "refused_folders": refused_folders(report),
         }))
         .unwrap_or_default()
             + "\n";
@@ -1768,6 +1792,9 @@ fn summary(json: bool, command: &str, alias: &str, report: &TransferReport) -> S
             Outcome::Cancelled => out.push_str(&format!("  ✗ {} — cancelled\n", file.name)),
             Outcome::Done => {}
         }
+    }
+    for sentence in refused_folders(report) {
+        out.push_str(&format!("  ✗ {sentence}\n"));
     }
     for note in &report.notes {
         out.push_str(&format!("  · {note}\n"));
@@ -2245,6 +2272,24 @@ mod not_sftp_tests {
 
 #[cfg(test)]
 mod interrupt_tests {
+    /// A refused folder fails the run and is said, even when no file had to
+    /// move.
+    #[test]
+    fn a_refused_folder_fails_the_run_and_is_said() {
+        let report = super::TransferReport {
+            refused_trees: vec![emuterra_core::transfer::RefusedTree {
+                destination: "/srv/docs".to_string(),
+                reason: "permission denied".to_string(),
+                source_unread: false,
+            }],
+            ..Default::default()
+        };
+        assert_eq!(super::code_of(&report), super::EXIT_TRANSFER_FAILED);
+        let text = super::summary(false, "put", "web-1", &report);
+        assert!(text.contains("/srv/docs"), "{text}");
+        assert!(text.contains("(permission denied)"), "{text}");
+    }
+
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
 

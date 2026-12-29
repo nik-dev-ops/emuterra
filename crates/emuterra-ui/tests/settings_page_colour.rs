@@ -53,6 +53,11 @@ struct ColourWindow {
 
 impl ColourWindow {
     fn new(body: &str) -> Self {
+        Self::scaled(body, None)
+    }
+
+    /// The same window with its chrome built at `scale`.
+    fn scaled(body: &str, scale: Option<f32>) -> Self {
         let dir = tempfile::tempdir().expect("a temp dir");
         let path = dir.path().join("settings.toml");
         std::fs::write(&path, body).expect("the settings file is written");
@@ -73,7 +78,12 @@ impl ColourWindow {
             ),
             bindings,
             0,
-            emuterra_ui::chrome::ChromeConfig::from_settings(&settings),
+            match scale {
+                Some(scale) => {
+                    emuterra_ui::chrome::ChromeConfig::from_settings_with_scale(&settings, scale)
+                }
+                None => emuterra_ui::chrome::ChromeConfig::from_settings(&settings),
+            },
         )
         .with_settings(&settings)
         .with_settings_path(&path);
@@ -775,4 +785,102 @@ fn a_press_in_the_middle_of_the_square_moves_the_draft_and_ok_writes_it() {
         pending, after,
         "OK wrote `{pending}` and the sheet held `{after}`"
     );
+}
+
+/// A window colour nobody changed says the colour that is drawn, muted, and
+/// the edit starts from it; leaving it alone writes nothing.
+#[test]
+fn an_unmodified_window_colour_shows_and_edits_the_drawn_colour() {
+    for theme in emuterra_session::themes::names() {
+        let mut window = ColourWindow::new(&format!("[ui]\ntheme = \"{theme}\"\n"));
+        window.open();
+        let key = "ui.accent";
+        let drawn = window.drawn(key).expect("the accent row draws a colour");
+        let muted = emuterra_ui::chrome::ChromeConfig::from_settings(&{
+            let mut s = Settings::default();
+            s.set("ui.theme", theme).expect("a theme");
+            s
+        })
+        .text_muted;
+        let painted = window.app.paint_frame(window.size);
+        assert!(
+            painted
+                .labels
+                .iter()
+                .any(|l| l.text == drawn && l.color == muted),
+            "{theme}: the {key} field does not say {drawn} as muted text"
+        );
+        window.app.settings_page_mut().selected_row = Some(key);
+        window.app.settings_page_mut().focus = emuterra_ui::settings_page::PageFocus::Rows;
+        window.app.refresh_hits(window.size);
+        window
+            .app
+            .press(a_plain_key(emuterra_termcore::KeyCode::Enter));
+        let edit = window
+            .app
+            .settings_page()
+            .edit
+            .as_ref()
+            .expect("Enter opens the field");
+        assert_eq!(
+            edit.field.value(),
+            drawn,
+            "{theme}: the edit starts elsewhere"
+        );
+        window
+            .app
+            .press(a_plain_key(emuterra_termcore::KeyCode::Enter));
+        assert!(
+            window.app.settings_page().pending.is_empty(),
+            "{theme}: leaving the colour alone made a change"
+        );
+    }
+}
+
+/// The side menu grows with the interface, so its names are whole at twice the
+/// scale; where a name is hidden, the row says it on hover.
+#[test]
+fn the_side_menu_scales_and_a_hidden_name_has_a_tooltip() {
+    use emuterra_ui::chrome::{ChromeConfig, Measurer};
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/fonts/mono-test.ttf"
+    ))
+    .expect("the bundled font");
+    let font = emuterra_termgpu::atlas::load_font(&bytes).expect("the font loads");
+    let title = |index: usize| {
+        emuterra_ui::settings_page::category_title(emuterra_session::sections::SECTIONS[index])
+    };
+    for scale in [1.0f32, 1.5, 2.0] {
+        let cfg = ChromeConfig::from_settings_with_scale(&Settings::default(), scale);
+        let mut window = ColourWindow::scaled("", Some(scale));
+        window.size = ((1600.0 * scale) as u32, (900.0 * scale) as u32);
+        window.app.set_window_size(window.size);
+        window.open();
+        let m = Measurer::new(&font, cfg.font_px);
+        for item in window.app.settings_page_layout().nav.items {
+            assert!(
+                m.width(&title(item.index)) <= item.title.w + 0.5,
+                "{:?} is cut at {scale}: {} px",
+                title(item.index),
+                item.title.w
+            );
+        }
+        // Narrow: icons only, and the pointer asks for the name.
+        window.size = ((700.0 * scale) as u32, (900.0 * scale) as u32);
+        window.app.set_window_size(window.size);
+        window.app.refresh_hits(window.size);
+        let layout = window.app.settings_page_layout();
+        assert!(layout.nav.icons_only, "{scale}: a narrow page shows icons");
+        let item = &layout.nav.items[1];
+        window.app.on_pointer_moved(
+            item.band.x + item.band.w * 0.5,
+            item.band.y + item.band.h * 0.5,
+        );
+        assert_eq!(
+            window.app.tooltip().map(|t| t.text),
+            Some(title(item.index)),
+            "{scale}: a hidden name has no tooltip"
+        );
+    }
 }

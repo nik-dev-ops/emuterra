@@ -47,6 +47,30 @@ fn set_aside_note(file: &Path, aside: &Path, detail: &str) -> String {
     )
 }
 
+/// The sentence for private copies of edited files that are still under
+/// `directory`, as a process that was killed leaves them. Nothing is removed.
+pub fn left_edit_copies(directory: &Path) -> Option<String> {
+    let left = |path: &Path| {
+        std::fs::read_dir(path).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|entry| entry.file_name() != emuterra_core::edit::COPY_LOCK)
+        }) && !emuterra_core::edit::copy_is_in_use(path)
+    };
+    let count = std::fs::read_dir(directory)
+        .ok()?
+        .flatten()
+        .filter(|entry| left(&entry.path()))
+        .count();
+    (count > 0).then(|| {
+        tr!(
+            "status.edit-copies-left",
+            "count" => &count.to_string(),
+            "path" => &emuterra_session::display_path(directory)
+        )
+    })
+}
+
 /// Reads the **other** files the window loads at start and says what is wrong with each.
 ///
 /// `window.toml`, `tunnels.toml` and every macro file are read through their own readers —
@@ -54,6 +78,7 @@ fn set_aside_note(file: &Path, aside: &Path, detail: &str) -> String {
 /// finds them whole.
 pub fn file_notes(paths: &Paths, settings: &Settings) -> Vec<String> {
     let mut notes = settings_warnings(settings);
+    notes.extend(left_edit_copies(&paths.cache.join("edit")));
     let geometry = paths.window_geometry_file();
     if let Err(error) = crate::geometry::read(&geometry) {
         notes.push(match &error {
@@ -93,6 +118,34 @@ pub fn file_notes(paths: &Paths, settings: &Settings) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copies_left_by_an_edit_are_listed_and_kept() {
+        let dir = tempfile::tempdir().expect("temporary cache");
+        let edit = dir.path().join("edit");
+        assert_eq!(left_edit_copies(&edit), None);
+        std::fs::create_dir_all(edit.join("edit-1-0")).expect("an empty folder");
+        assert_eq!(left_edit_copies(&edit), None);
+        let copy = edit.join("edit-1-1").join("a.conf");
+        std::fs::create_dir_all(copy.parent().expect("parent")).expect("folder");
+        std::fs::write(&copy, "mine").expect("a copy");
+        let said = left_edit_copies(&edit).expect("a sentence");
+        assert!(said.contains('1'), "{said}");
+        assert!(
+            said.contains(&emuterra_session::display_path(&edit)),
+            "{said}"
+        );
+        assert!(copy.is_file(), "nothing is removed");
+
+        // A copy another program is editing is not left over.
+        let held = emuterra_core::edit::PrivateCopy::create(&edit, "b.conf").expect("a copy");
+        std::fs::write(held.path(), "theirs").expect("its file");
+        let said = left_edit_copies(&edit).expect("a sentence");
+        assert!(said.contains("(1)"), "{said}");
+        drop(held);
+        let said = left_edit_copies(&edit).expect("a sentence");
+        assert!(said.contains("(2)"), "{said}");
+    }
 
     #[test]
     fn successful_settings_warnings_enter_the_startup_notes() {

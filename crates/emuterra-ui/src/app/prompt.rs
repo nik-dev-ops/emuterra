@@ -513,6 +513,7 @@ impl TerminalApp {
         if let Some((id, request)) = reopen {
             if let Some(modal) = crate::prompt::prompt_modal_with(id, &request, self.prompt_details)
             {
+                self.park_panel();
                 self.open_prompt_modal_for(id, &request, modal);
                 // Neither the disclosure nor a copy is a closed panel: the strip
                 // says only what the copy did, and nothing at all for the link
@@ -533,21 +534,107 @@ impl TerminalApp {
     /// by somebody typing in the other dialog.
     pub(super) fn open_next_prompt(&mut self) -> bool {
         self.keep_the_refusal_selected_off_the_foot();
-        if self.modal.is_some() || self.prompt_open.is_some() {
+        if self.prompt_open.is_some() {
             return false;
         }
+        // Over an open panel only the questions of its own work are shown.
+        let panel = match self.modal.as_ref() {
+            Some(_) => match self.panel_that_asks() {
+                Some(panel) => Some(panel),
+                None => return false,
+            },
+            None => None,
+        };
         let Some((_, inbox)) = self.prompts.as_mut() else {
             return false;
         };
-        let Some((id, request)) = inbox.poll() else {
+        let next = match panel {
+            Some((origin, running)) => inbox.poll_over(origin, running),
+            None => inbox.poll(),
+        };
+        let Some((id, request)) = next else {
             return false;
         };
         let Some(modal) = crate::prompt::prompt_modal(id, &request) else {
             return false;
         };
         self.prompt_details = false;
+        self.park_panel();
         self.open_prompt_modal_for(id, &request, modal);
         self.prompt_open = Some((id, request));
+        true
+    }
+
+    /// Whether the open panel has work that may ask a question over it: which
+    /// bridge it asks through, and whether the work is running.
+    fn panel_that_asks(&self) -> Option<(Option<crate::prompt::PanelOrigin>, bool)> {
+        use crate::prompt::PanelOrigin;
+        if let Some(state) = self.rotation.as_ref() {
+            let running = self.rotation_worker.is_some() && !state.finished();
+            return Some((Some(PanelOrigin::KeyRun), running));
+        }
+        if self.remote_keys.is_some() {
+            return Some((Some(PanelOrigin::ServerKeys), true));
+        }
+        if let Some(batch) = self.key_batch.as_ref() {
+            return Some((Some(PanelOrigin::Checklist), batch.is_running()));
+        }
+        if self.parallel.is_some() && self.parallel_worker.is_some() {
+            return Some((None, true));
+        }
+        None
+    }
+
+    /// Sets the open panel aside, with its state, while a question is shown in
+    /// its place; [`Self::restore_parked_panel`] puts it back.
+    fn park_panel(&mut self) {
+        if self.panel_that_asks().is_none() {
+            return;
+        }
+        let Some(modal) = self.modal.take() else {
+            return;
+        };
+        self.parked = Some(Box::new(ParkedPanel {
+            modal,
+            icon: self.modal_icon,
+            scroll: self.modal_scroll,
+            origin: self.modal_origin,
+            parallel: self.parallel.take(),
+            rotation: self.rotation.take(),
+            remote_keys: self.remote_keys.take(),
+            key_batch: self.key_batch.take(),
+        }));
+    }
+
+    /// Puts the parked panel back in place of the question that was over it.
+    /// `false` when there is none, or the open panel is not a question.
+    pub(super) fn restore_parked_panel(&mut self) -> bool {
+        if !matches!(
+            self.modal_purpose(),
+            Some(crate::modal::ModalPurpose::Prompt(_))
+        ) {
+            return false;
+        }
+        let Some(parked) = self.parked.take() else {
+            return false;
+        };
+        if let Some(question) = self.modal.as_mut() {
+            question.clear_masked_fields();
+        }
+        let parked = *parked;
+        self.modal = Some(parked.modal);
+        self.modal_icon = parked.icon;
+        self.modal_scroll = parked.scroll;
+        self.modal_origin = parked.origin;
+        self.modal_drag = None;
+        self.modal_resize = None;
+        self.parallel = parked.parallel;
+        self.rotation = parked.rotation;
+        self.remote_keys = parked.remote_keys;
+        self.key_batch = parked.key_batch;
+        self.focus = Focus::Modal;
+        self.dialog_panel_opened();
+        self.request_redraw();
         true
     }
 
@@ -963,4 +1050,18 @@ impl TerminalApp {
             Err(e) => self.note = tr!("status.session-refused-command", "e" => &e.to_string()),
         }
     }
+}
+
+/// A panel set aside while a question of its own work is shown over it. Its
+/// state leaves the window with it, so no key, button or tick meant for the
+/// question reaches it.
+pub(super) struct ParkedPanel {
+    modal: crate::modal::Modal,
+    icon: crate::icons::IconId,
+    scroll: usize,
+    origin: Option<(f32, f32)>,
+    parallel: Option<crate::parallel_dialog::ParallelDialog>,
+    rotation: Option<crate::rotate_dialog::RotationState>,
+    remote_keys: Option<crate::remote_keys_dialog::Dialog>,
+    key_batch: Option<crate::key_batch_dialog::KeyBatch>,
 }

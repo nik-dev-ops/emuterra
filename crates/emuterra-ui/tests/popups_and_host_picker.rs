@@ -1121,6 +1121,7 @@ fn the_settings_focus_is_the_fields_own_ring_and_not_the_whole_row() {
             key,
             field: emuterra_ui::field::Field::with_text("#4fc3f7"),
             current: "#4fc3f7".to_string(),
+            shown: None,
         });
     });
     let row = pl

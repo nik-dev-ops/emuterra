@@ -73,7 +73,7 @@ fn an_app_with(rows: u16, limit: Option<usize>, count: usize) -> TerminalApp {
     let font = font_bytes();
     let mut app = TerminalApp::with_session(
         "hosts",
-        emuterra_ui::session::Session::spawn_local_with(&s, 20, rows).expect("a local shell"),
+        emuterra_ui::session::Session::spawn_local_with(&s, None, 20, rows).expect("a local shell"),
         // The **schema's** metrics: the two match colours come from
         // `terminal.search_match` and `terminal.search_current`, and a test that
         // cannot tell them apart is a test of nothing.
@@ -367,7 +367,7 @@ fn a_bad_pattern_says_why_and_searches_nothing() {
     let font = font_bytes();
     let mut app = TerminalApp::with_session(
         "hosts",
-        emuterra_ui::session::Session::spawn_local_with(&s, 80, 24).expect("a local shell"),
+        emuterra_ui::session::Session::spawn_local_with(&s, None, 80, 24).expect("a local shell"),
         emuterra_termgpu::RenderMetrics::from_settings(&s),
         emuterra_termgpu::Faces::single(
             emuterra_termgpu::atlas::load_font(&font).expect("the font loads"),

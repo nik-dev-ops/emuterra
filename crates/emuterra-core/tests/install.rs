@@ -301,13 +301,18 @@ impl Fixture {
             .bookmark_identity(alias)
             .map(|f| emuterra_core::connect::expand_identity(&f));
         let context = RotationContext {
+            legacy_algorithms: false,
             resolved: &resolved,
             passwords: Box::new(source),
             passphrases: None,
             verifier: &verifier,
             key_dir: self.key_dir.clone(),
             old_identity,
-            target: Some(Box::new(BookmarkTarget::new(self.bookmarks(), alias))),
+            target: Some(Box::new(BookmarkTarget::new(
+                self.bookmarks(),
+                alias,
+                &self.config,
+            ))),
         };
         let plan = RotationPlan {
             key_type: KeyType::Ed25519,
@@ -370,7 +375,10 @@ impl Outcome {
         self.steps
             .iter()
             .find(|(s, _)| *s == step)
-            .map(|(_, r)| format!("{r:?}"))
+            .map(|(_, r)| match r {
+                StepResult::Done { detail } | StepResult::Failed { detail } => detail.to_string(),
+                StepResult::Skipped { reason } => reason.to_string(),
+            })
             .unwrap_or_default()
     }
 }
@@ -502,7 +510,7 @@ fn an_install_on_a_host_with_a_key_is_refused_pointing_at_rotate() {
     let error = outcome.result.expect_err("the second install is refused");
     assert_eq!(error.kind, RotationErrorKind::Refused);
     assert!(
-        error.detail.contains("rotate"),
+        error.detail.to_string().contains("rotate"),
         "the sentence points at the rotation: {}",
         error.detail
     );
@@ -523,7 +531,11 @@ fn a_rotation_of_a_host_without_a_key_points_at_install() {
         .result
         .expect_err("there is nothing to rotate");
     assert_eq!(error.kind, RotationErrorKind::Refused);
-    assert!(error.detail.contains("install"), "{}", error.detail);
+    assert!(
+        error.detail.to_string().contains("install"),
+        "{}",
+        error.detail
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -942,13 +954,18 @@ fn the_password_never_reaches_the_log_or_a_projection() {
             key: KeyTarget::Own,
         },
         RotationContext {
+            legacy_algorithms: false,
             resolved: &resolved,
             passwords: Box::new(source),
             passphrases: None,
             verifier: &verifier,
             key_dir: fixture.key_dir.clone(),
             old_identity: None,
-            target: Some(Box::new(BookmarkTarget::new(fixture.bookmarks(), "web-1"))),
+            target: Some(Box::new(BookmarkTarget::new(
+                fixture.bookmarks(),
+                "web-1",
+                &fixture.config,
+            ))),
         },
         &move |step, result| {
             let _ = writeln!(sink.lock().expect("steps"), "{step:?} {result:?}");

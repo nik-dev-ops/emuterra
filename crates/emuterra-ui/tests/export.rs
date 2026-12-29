@@ -327,3 +327,56 @@ fn focus_row_by_key(app: &mut emuterra_ui::app::TerminalApp, wanted: &str) {
         app.press(key(KeyCode::Down));
     }
 }
+
+/// An existing file is replaced only after the panel has asked.
+#[test]
+fn an_existing_file_is_asked_about_before_it_is_replaced() {
+    let fixture = Fixture::new();
+    std::fs::write(fixture.path("settings.toml"), "").expect("the settings");
+    let out = fixture.path("old.backup");
+    std::fs::write(&out, "last month").expect("the old file");
+    let mut app = an_app_with(&fixture);
+    assert!(app.open_export_dialog());
+    let rows = app.modal_rows().to_vec();
+    let row = rows
+        .iter()
+        .position(|r| matches!(r, ModalRow::Input { key, .. } if key == panel::PATH))
+        .expect("the file row");
+    for _ in 0..downs_to(&rows, row) {
+        app.press(key(KeyCode::Down));
+    }
+    for c in out.to_str().expect("a path").chars() {
+        app.press(key(KeyCode::Char(c)));
+    }
+    // The native format needs a passphrase.
+    let rows = app.modal_rows().to_vec();
+    let phrase = rows
+        .iter()
+        .position(|r| matches!(r, ModalRow::Input { key, .. } if key == panel::PASSPHRASE))
+        .expect("the passphrase row");
+    while app.modal_focus() != phrase {
+        app.press(key(KeyCode::Down));
+    }
+    for c in "a long export passphrase".chars() {
+        app.press(key(KeyCode::Char(c)));
+    }
+    let press_export = |app: &mut emuterra_ui::app::TerminalApp| {
+        let ordinal = app
+            .modal_buttons()
+            .into_iter()
+            .find(|(_, _, key)| key == panel::EXPORT)
+            .map(|(n, _, _)| n)
+            .expect("the button");
+        app.modal_button_press(ordinal);
+    };
+
+    press_export(&mut app);
+    assert_eq!(std::fs::read(&out).unwrap(), b"last month");
+    assert!(app.export_dialog_is_open(), "the panel asks");
+    let text = app.modal_lines().join("\n");
+    assert!(text.contains("already there"), "{text}");
+
+    press_export(&mut app);
+    assert!(!app.export_dialog_is_open(), "{}", app.note());
+    assert_ne!(std::fs::read(&out).unwrap(), b"last month");
+}

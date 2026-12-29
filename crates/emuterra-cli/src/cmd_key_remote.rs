@@ -217,6 +217,11 @@ fn open(
         )),
         verifier,
         key_dir: key_scope::key_dir_of(&env.files.ssh_config),
+        legacy_algorithms: emuterra_core::connect::LegacyRule::from_settings(
+            &env.files.settings,
+            Some(env.files.bookmarks.path.clone()),
+        )
+        .allows(alias),
     };
     match Connection::open(input) {
         Ok(connection) => {

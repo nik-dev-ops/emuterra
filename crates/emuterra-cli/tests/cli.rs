@@ -1762,6 +1762,14 @@ const PARITY: &[Entry] = &[
     },
     Entry {
         file: "menu_bar.rs",
+        label: "Command palette…",
+        parity: Parity::Visual(
+            "the palette is a search over what this window can do and show; in a \
+             shell `emt --help` lists the commands",
+        ),
+    },
+    Entry {
+        file: "menu_bar.rs",
         label: "Keybindings…",
         parity: Parity::Command {
             command: &["keybinds", "export"],
@@ -4338,6 +4346,50 @@ const PARITY: &[Entry] = &[
             "a host key is pinned by the person who **connects**, and the CLI has \
              no connection of its own: `emt known-hosts ls` reads the file \
              the answer wrote, and it never writes one",
+        ),
+    },
+    Entry {
+        file: "export_dialog.rs",
+        label: "button-replace",
+        parity: Parity::Command {
+            command: &["export"],
+            mentions: "--force",
+            note: "replacing a file that is already there",
+        },
+    },
+    Entry {
+        file: "app.rs",
+        label: "notice.run-finished",
+        parity: Parity::Visual(
+            "the end of a run whose panel was closed; `emt run` prints its rows itself",
+        ),
+    },
+    Entry {
+        file: "app.rs",
+        label: "notice.key-installed",
+        parity: Parity::Visual(
+            "the end of a run whose panel was closed; the command prints its own outcome",
+        ),
+    },
+    Entry {
+        file: "app.rs",
+        label: "notice.key-install-failed",
+        parity: Parity::Visual(
+            "the end of a run whose panel was closed; the command prints its own outcome",
+        ),
+    },
+    Entry {
+        file: "app.rs",
+        label: "notice.key-rotated",
+        parity: Parity::Visual(
+            "the end of a run whose panel was closed; the command prints its own outcome",
+        ),
+    },
+    Entry {
+        file: "app.rs",
+        label: "notice.key-rotate-failed",
+        parity: Parity::Visual(
+            "the end of a run whose panel was closed; the command prints its own outcome",
         ),
     },
     // The **Commands page**'s own words.
